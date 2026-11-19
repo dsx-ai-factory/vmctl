@@ -22,7 +22,7 @@ lab details.
 | [Manage a stack](manage-stacks.md) | Validate, start, inspect, and stop stack resources. |
 | [Build and reuse images](build-images.md) | Build images and understand how to reuse them. |
 | [Transfer images](../image-transfer.md) | Export and import images between Vmctl state directories. |
-| [Publish a port](publish-ports.md) | Make a VM's TCP service available on host loopback. |
+| [Publish a port](publish-ports.md) | Forward a host TCP or UDP port to a VM service. |
 | [Connect hosts](connect-hosts.md) | Pair managed networks across two hosts. |
 | [Private network lab](examples/getting-started.md) | Run an Ubuntu VM with private networking, DHCP, and NAT. |
 | [PXE boot lab](examples/pxe.md) | Boot a workload VM over the network. |

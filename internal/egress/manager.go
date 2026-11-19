@@ -27,6 +27,9 @@ const manifestName = "egress.json"
 type manifest struct {
 	Version  int             `json:"version"`
 	Forwards []passt.Forward `json:"forwards"`
+	// During a live replacement, Forwards records the last accepted bindings.
+	// They can be restored even if the worker exits before the new helper is ready.
+	Restore bool `json:"restore,omitempty"`
 }
 
 type Manager struct {
@@ -40,19 +43,14 @@ func Socket(directory string) string { return filepath.Join(directory, "egress.s
 func (m *Manager) Start(ctx context.Context, directory string, forwards []passt.Forward) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if err := m.Client.Stop(ctx, directory); err != nil {
+	desired := manifest{Version: 1, Forwards: slices.Clone(forwards), Restore: true}
+	if _, err := passt.Arguments(passt.Config{Forwards: desired.Forwards}); err != nil {
 		return err
 	}
-	desired := manifest{Version: 1, Forwards: slices.Clone(forwards)}
 	if err := save(directory, desired); err != nil {
 		return err
 	}
-	if err := m.start(ctx, directory, desired); err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		return errors.Join(err, m.Client.Stop(cleanupCtx, directory))
-	}
-	return nil
+	return m.replace(ctx, directory, desired)
 }
 func (m *Manager) start(ctx context.Context, directory string, desired manifest) (returnErr error) {
 	root, err := os.OpenRoot(directory)
@@ -136,11 +134,18 @@ func (m *Manager) Present(ctx context.Context, directory string, forward passt.F
 	if err != nil || !found {
 		return false, err
 	}
+	if desired.Restore {
+		return false, failure("external network publications are awaiting recovery", directory, nil)
+	}
 	running, err := m.Client.Running(ctx, directory)
 	if err != nil {
 		return false, err
 	}
-	return running && slices.Contains(desired.Forwards, forward), nil
+	listed := slices.Contains(desired.Forwards, forward)
+	if listed && !running {
+		return false, failure("external network helper is stopped with a saved publication", directory, nil)
+	}
+	return listed, nil
 }
 
 func load(directory string) (value manifest, found bool, returnErr error) {
@@ -224,6 +229,12 @@ func (m *Manager) Update(ctx context.Context, directory string, forward passt.Fo
 	if !found {
 		return failure("external network configuration is missing", directory, os.ErrNotExist)
 	}
+	if previous.Restore {
+		if err := m.replace(ctx, directory, previous); err != nil {
+			return err
+		}
+		previous.Restore = false
+	}
 	desired := manifest{Version: 1, Forwards: slices.Clone(previous.Forwards)}
 	index := slices.Index(desired.Forwards, forward)
 	if add && index < 0 {
@@ -244,25 +255,38 @@ func (m *Manager) Update(ctx context.Context, directory string, forward passt.Fo
 	if _, err := passt.Arguments(passt.Config{Forwards: desired.Forwards}); err != nil {
 		return err
 	}
-	if err := m.Client.Stop(ctx, directory); err != nil {
+	previous.Restore = true
+	if err := save(directory, previous); err != nil {
 		return err
 	}
-	changeErr := save(directory, desired)
-	if changeErr == nil {
-		changeErr = m.start(ctx, directory, desired)
-	}
+	changeErr := m.replace(ctx, directory, desired)
 	if changeErr == nil {
 		return nil
 	}
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	if err := m.Client.Stop(rollbackCtx, directory); err != nil {
-		return errors.Join(changeErr, err)
+	// A failed manifest sync can follow a successful rename. Restore the
+	// recovery intent before attempting to replace the helper again.
+	markerErr := save(directory, previous)
+	rollbackErr := m.replace(rollbackCtx, directory, previous)
+	return errors.Join(changeErr, markerErr, rollbackErr)
+}
+
+func (m *Manager) replace(ctx context.Context, directory string, desired manifest) error {
+	if err := m.Client.Stop(ctx, directory); err != nil {
+		return err
 	}
-	if err := save(directory, previous); err != nil {
-		return errors.Join(changeErr, err)
+	err := m.start(ctx, directory, desired)
+	if err == nil {
+		desired.Restore = false
+		err = save(directory, desired)
 	}
-	return errors.Join(changeErr, m.start(rollbackCtx, directory, previous))
+	if err == nil {
+		return nil
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	return errors.Join(err, m.Client.Stop(cleanupCtx, directory))
 }
 
 // Keep every artifact operation relative to the opened runtime directory,
@@ -276,21 +300,44 @@ func closeRoot(root *os.Root, directory string, returnErr *error) {
 
 // Ensure repairs a lost transport only for a runtime the caller has verified is
 // still running. The daemon's reconciliation runner owns retries and logging.
-func (m *Manager) Ensure(ctx context.Context, directory string) error {
+func (m *Manager) Ensure(ctx context.Context, directory string, forwards []passt.Forward) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	desired, found, err := load(directory)
+	saved, found, err := load(directory)
 	if err != nil || !found {
 		return err
 	}
-	running, err := m.Client.Running(ctx, directory)
-	if err != nil || running {
+	if !saved.Restore && sameForwards(saved.Forwards, forwards) {
+		running, err := m.Client.Running(ctx, directory)
+		if err != nil || running {
+			return err
+		}
+	}
+	// SQLite is authoritative under the machine claim. The runtime manifest
+	// can be ahead of SQLite if the daemon exited after replacing the helper.
+	desired := manifest{Version: 1, Forwards: slices.Clone(forwards), Restore: true}
+	if err := save(directory, desired); err != nil {
 		return err
 	}
-	if err := m.start(ctx, directory, desired); err != nil {
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		return errors.Join(err, m.Client.Stop(cleanupCtx, directory))
+	return m.replace(ctx, directory, desired)
+}
+
+func sameForwards(saved, current []passt.Forward) bool {
+	if len(saved) != len(current) {
+		return false
 	}
-	return nil
+	if slices.Equal(saved, current) {
+		return true
+	}
+	seen := make(map[passt.Forward]bool, len(saved))
+	for _, forward := range saved {
+		seen[forward] = true
+	}
+	for _, forward := range current {
+		if !seen[forward] {
+			return false
+		}
+		delete(seen, forward)
+	}
+	return true
 }

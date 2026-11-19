@@ -105,4 +105,31 @@ fi
 attach_and_verify
 vm stack up --force -f "$TEST_DIR/vm.yaml" >/dev/null
 
-printf 'dynamic-network-attachments proved live discovery, traffic, reconciliation, detach cleanup, and retry.\n'
+# Stack membership removal above changes the hardware definition. Imperative
+# detach keeps a standalone guest's PCI device in place and changes carrier.
+readonly STANDALONE_MAC="02:00:00:90:00:04"
+standalone=$(vm create --image integration/dynamic-network-attachments/node \
+  --network data --mac "data:$STANDALONE_MAC")
+trap 'vm rm --force "$standalone" >/dev/null' EXIT
+vm start "$standalone" >/dev/null
+iface=$(wait_for_interface "$standalone" "$STANDALONE_MAC")
+configure_interface "$standalone" "$iface" 10.90.0.4/24
+wait_for_ping "$standalone" 10.90.0.3
+boot_id=$(vm shell "$standalone" -- cat /proc/sys/kernel/random/boot_id)
+vm network detach data "$standalone" >/dev/null
+vm shell "$standalone" -- sh -ceu '
+  iface=$1
+  for i in $(seq 1 15); do
+    [ "$(cat "/sys/class/net/$iface/carrier")" = 0 ] && exit 0
+    sleep 1
+  done
+  exit 1
+' check-carrier "$iface"
+vm network attach data "$standalone" >/dev/null
+wait_for_ping "$standalone" 10.90.0.3
+if [[ "$(vm shell "$standalone" -- cat /proc/sys/kernel/random/boot_id)" != "$boot_id" ]]; then
+  printf 'network link change rebooted the standalone guest\n' >&2
+  exit 1
+fi
+
+printf 'dynamic-network-attachments verified stack membership changes and standalone link transitions.\n'

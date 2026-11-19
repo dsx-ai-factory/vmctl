@@ -361,13 +361,11 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		}
 		nic := toolqemu.NIC{
 			AttachmentID: desired.AttachmentID, Slot: desired.Slot, DeviceID: deviceID(desired.Slot), NetdevID: netdevID(desired.Slot),
-			Model: machine.NICModel, Tap: attachmentNIC.Tap, File: attachmentNIC.TapFile, NamespacePID: attachmentNIC.NamespacePID, MAC: desired.MAC,
+			LinkDown: desired.LinkDown, Model: machine.NICModel, Tap: attachmentNIC.Tap, File: attachmentNIC.TapFile, NamespacePID: attachmentNIC.NamespacePID, MAC: desired.MAC,
 		}
 		request.NICs = append(request.NICs, nic)
 	}
-	for _, publication := range machine.Publications {
-		request.PortForwards = append(request.PortForwards, portForward(publication))
-	}
+	request.PortForwards = portForwards(machine.Publications)
 	for _, attached := range machine.Devices {
 		if attached.Descriptor.Ports[attached.Port].Chip {
 			continue
@@ -492,6 +490,24 @@ func (b *Backend) AttachNetwork(ctx context.Context, machine domain.Machine, nic
 		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: attachment.Tap,
 		NamespacePID: attachment.NamespacePID, DeviceID: request.DeviceID, NetdevID: request.NetdevID, Phase: domain.RuntimeNICAttached,
 	}, nil
+}
+
+func (b *Backend) SetNetworkLink(ctx context.Context, machine domain.Machine, nic domain.RuntimeNIC, up bool) error {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return err
+	}
+	setter, ok := b.tool().(toolqemu.NICLinkSetter)
+	if !ok {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network link control is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "device ID", Value: nic.DeviceID}}}
+	}
+	if err := setter.SetNICLink(ctx, target, nic.DeviceID, up); err != nil {
+		if errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+			return processIdentityDiagnostic(machine, err)
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network link could not be changed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "device ID", Value: nic.DeviceID}}, Cause: err}
+	}
+	return nil
 }
 
 func (b *Backend) ObserveNetworkAttachment(ctx context.Context, machine domain.Machine, nic domain.RuntimeNIC) (backend.NetworkAttachmentObservation, error) {
@@ -1014,9 +1030,9 @@ func (b *Backend) ReconcileTransport(ctx context.Context, machine domain.Machine
 		return err
 	}
 	if transport, ok := b.tool().(interface {
-		ReconcileTransport(context.Context, toolqemu.Target) error
+		ReconcileTransport(context.Context, toolqemu.Target, []toolqemu.PortForward) error
 	}); ok {
-		return transport.ReconcileTransport(ctx, target)
+		return transport.ReconcileTransport(ctx, target, portForwards(machine.Publications))
 	}
 	return nil
 }

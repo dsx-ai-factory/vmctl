@@ -100,6 +100,11 @@ func (m qmpMonitor) Status(ctx context.Context, socket string) (RuntimeState, er
 	}
 }
 
+func (m qmpMonitor) SetNICLink(ctx context.Context, socket, deviceID string, up bool) error {
+	_, err := m.execute(ctx, socket, "set_link", map[string]any{"name": deviceID, "up": up})
+	return err
+}
+
 func (m qmpMonitor) AttachNIC(ctx context.Context, socket string, nic NIC) (returnErr error) {
 	if nic.File == nil {
 		return errors.New("attach QMP NIC: TAP descriptor is missing")

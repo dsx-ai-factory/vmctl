@@ -37,6 +37,10 @@ type StatusMonitor interface {
 	Status(context.Context, string) (RuntimeState, error)
 }
 
+type NICLinkMonitor interface {
+	SetNICLink(ctx context.Context, socket, deviceID string, up bool) error
+}
+
 type NICMonitor interface {
 	AttachNIC(context.Context, string, NIC) error
 }

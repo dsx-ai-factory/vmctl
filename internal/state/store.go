@@ -51,23 +51,30 @@ func resolveNetworkCandidate(target string, networks []domain.Network) (identifi
 }
 
 func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, excludeID string) error {
-	localPublications := make(map[string]struct{}, len(machine.Publications))
-	for _, publication := range machine.Publications {
-		if publication.ListenAddress != "127.0.0.1" || publication.Protocol != "tcp" || publication.HostPort < 1 || publication.HostPort > 65535 || publication.GuestPort < 1 || publication.GuestPort > 65535 {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publication is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "guest endpoint", Value: fmt.Sprintf("%d/%s", publication.GuestPort, publication.Protocol)}}}
+	for index, publication := range machine.Publications {
+		address, err := domain.ParsePublicationAddress(publication.ListenAddress)
+		if err != nil {
+			return err
 		}
-		key := fmt.Sprintf("%s:%d/%s", publication.ListenAddress, publication.HostPort, publication.Protocol)
-		if _, duplicate := localPublications[key]; duplicate {
-			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(publication.GuestPort)}}, Hint: "choose another host port or remove the existing publication"}
+		if address.String() != publication.ListenAddress {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication bind address is not in canonical form",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "received address", Value: publication.ListenAddress}, {Label: "expected address", Value: address.String()}}}
 		}
-		localPublications[key] = struct{}{}
+		if (publication.Protocol != "tcp" && publication.Protocol != "udp") || publication.HostPort < 1 || publication.HostPort > 65535 || publication.GuestPort < 1 || publication.GuestPort > 65535 {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publication is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: publication.Endpoint().HostPort()}, {Label: "guest endpoint", Value: fmt.Sprintf("%d/%s", publication.GuestPort, publication.Protocol)}}}
+		}
+		for _, earlier := range machine.Publications[:index] {
+			if earlier.Endpoint().ConflictsWith(publication.Endpoint()) {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: publication.Endpoint().HostPort()}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(publication.GuestPort)}}, Hint: "choose another host port or remove the existing publication"}
+			}
+		}
 		for _, other := range existing {
 			if other.ID == excludeID {
 				continue
 			}
 			for _, occupied := range other.Publications {
-				if publication.ListenAddress == occupied.ListenAddress && publication.Protocol == occupied.Protocol && publication.HostPort == occupied.HostPort {
-					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "existing machine", Value: other.Name}, {Label: "existing guest port", Value: strconv.Itoa(occupied.GuestPort)}}, Hint: "choose another host port or remove the existing publication"}
+				if publication.Endpoint().ConflictsWith(occupied.Endpoint()) {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: publication.Endpoint().HostPort()}, {Label: "existing machine", Value: other.Name}, {Label: "existing guest port", Value: strconv.Itoa(occupied.GuestPort)}}, Hint: "choose another host port or remove the existing publication"}
 				}
 			}
 		}

@@ -320,11 +320,14 @@ func TestRunRejectsNonPositiveReadinessTimeoutBeforeMutation(t *testing.T) {
 func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	configDirectory := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDirectory)
+	server := httptest.NewServer(registry.New())
+	defer server.Close()
+	host := server.Listener.Addr().String()
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	c.Stdin = strings.NewReader("sensitive-token\n")
-	if code := c.Run(t.Context(), []string{"login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"login", host, "--username", "alice", "--password-stdin"}); code != 0 {
 		t.Fatalf("login code = %d, stderr = %q", code, stderr.String())
 	}
 	if strings.Contains(stdout.String()+stderr.String(), "sensitive-token") {
@@ -340,7 +343,7 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"logout", "registry.example.com"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"logout", host}); code != 0 {
 		t.Fatalf("logout code = %d, stderr = %q", code, stderr.String())
 	}
 	data, err := os.ReadFile(credentialPath)
@@ -353,10 +356,28 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 }
 
 func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"missing push source", []string{"push"}, "vm: source image is required\n  command: vm push\n  usage: vm push <name|hash> [destination] [--replace]\n"},
+		{"extra push arguments", []string{"image", "push", "name", "remote", "extra", "another"}, "vm: command does not accept these arguments\n  command: vm image push\n  unexpected arguments: extra another\n  usage: vm image push <name|hash> [destination] [--replace]\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			c := newTestCLI(&stdout, &stderr)
+			c.Reconciler = nil
+			if code := c.Run(t.Context(), tc.args); code != 2 || stderr.String() != tc.want {
+				t.Fatalf("code = %d, stderr = %q, want usage error %q", code, stderr.String(), tc.want)
+			}
+		})
+	}
+
 	t.Run("preserves parser cause", func(t *testing.T) {
 		cause := errors.New("invalid registry reference")
-		if err := registryInputError("vm image push", "bad", cause); !errors.Is(err, cause) {
-			t.Fatalf("registryInputError() = %v, want wrapped parser cause", err)
+		if err := ociregistry.InvalidReferenceError("vm image push", "bad", cause); !errors.Is(err, cause) {
+			t.Fatalf("InvalidReferenceError() = %v, want wrapped parser cause", err)
 		}
 	})
 
@@ -377,6 +398,20 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 		}
 	})
 
+	t.Run("inferred push destination needs a registry", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		c := newTestCLI(&stdout, &stderr)
+		c.Reconciler = nil
+		code := c.Run(t.Context(), []string{"push", "team/image:v1"})
+		want := "vm: source image tag cannot be used as a push destination\n" +
+			"  command: vm push\n  source image: team/image:v1\n" +
+			"  problem: registry reference must include an explicit registry host\n" +
+			"  hint: provide a destination as the second argument, such as registry.example.com/team/image:tag\n"
+		if code != 2 || stderr.String() != want || stdout.Len() != 0 {
+			t.Fatalf("code = %d, stdout = %q, stderr = %q; want usage error %q", code, stdout.String(), stderr.String(), want)
+		}
+	})
+
 	t.Run("multiline secret", func(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		var stdout, stderr bytes.Buffer
@@ -393,6 +428,39 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 		}
 	})
+}
+
+func TestImagePushUsesLocalTagAsDestination(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	server := httptest.NewServer(registry.New())
+	defer server.Close()
+	host := strings.TrimPrefix(server.URL, "http://")
+	for _, tc := range []struct {
+		command         []string
+		tag             string
+		defaultRegistry string
+		destination     string
+	}{
+		{[]string{"push"}, host + "/team/worker:v1", "", host + "/team/worker:v1"},
+		{[]string{"image", "push"}, "team/worker", host, host + "/team/worker:latest"},
+	} {
+		t.Run(tc.tag, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			c := newImageFixtureCLI(&stdout, &stderr, "qcow2")
+			c.Reconciler = nil
+			c.VMDConfig.DefaultImageRegistry = tc.defaultRegistry
+			c.Store = state.MustNew(t.TempDir())
+			defer closeTestStore(t, c.Store)
+			publishMachineSpecImage(t, c.Store, tc.tag, false)
+			if code := c.Run(t.Context(), append(tc.command, tc.tag)); code != 0 {
+				t.Fatalf("push code = %d, stderr = %q", code, stderr.String())
+			}
+			wantProgress := "Exporting " + tc.tag + " for " + tc.destination + "\nPushing " + tc.destination + "\n"
+			if stderr.String() != wantProgress || !strings.HasPrefix(stdout.String(), "sha256:") {
+				t.Fatalf("progress = %q, want %q; manifest digest = %q", stderr.String(), wantProgress, stdout.String())
+			}
+		})
+	}
 }
 
 func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
@@ -480,6 +548,56 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 	if got.Hash != want.Hash || got.Arch != want.Arch || got.CPUs != want.CPUs || got.MemoryMiB != want.MemoryMiB {
 		t.Fatalf("pulled image = %#v, want identity %#v", got, want)
+	}
+}
+
+func TestImageInspectReturnsLocalCatalogMetadata(t *testing.T) {
+	server := httptest.NewServer(registry.New())
+	defer server.Close()
+	tag := strings.TrimPrefix(server.URL, "http://") + "/team/base:v1"
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	c.Reconciler = nil
+	c.Store = state.MustNew(t.TempDir())
+	defer closeTestStore(t, c.Store)
+	want := publishMachineSpecImage(t, c.Store, tag, false)
+	for _, target := range []string{tag, want.Hash, strings.TrimPrefix(want.Hash, "sha256:")[:12]} {
+		stdout.Reset()
+		if code := c.Run(t.Context(), []string{"image", "inspect", target}); code != 0 {
+			t.Fatalf("inspect %q = %d, stderr = %q", target, code, stderr.String())
+		}
+		var got domain.Image
+		if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Hash != want.Hash || got.Tag != want.Tag || got.ID != want.ID || !got.Current ||
+			got.DiskPath != want.DiskPath || got.Format != want.Format || got.Arch != want.Arch || got.MemoryMiB != want.MemoryMiB {
+			t.Fatalf("inspect %q returned unexpected local metadata: %#v", target, got)
+		}
+	}
+}
+
+func TestImageInspectDiagnostics(t *testing.T) {
+	const usage = "vm image inspect [--remote] <name|hash|reference>"
+	for _, tc := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{nil, 2, "vm: image is required\n  command: vm image inspect\n  usage: " + usage + "\n"},
+		{[]string{"one", "two"}, 2, "vm: command does not accept these arguments\n  command: vm image inspect\n  unexpected arguments: two\n  usage: " + usage + "\n"},
+		{[]string{"missing"}, 1, "vm: image not found\n  requested image: missing\n  hint: run 'vm image list' to see available images\n"},
+		{[]string{"--remote", "missing"}, 2, "vm: registry reference is invalid\n  command: vm image inspect\n  received reference: missing\n  problem: registry reference must include an explicit registry host\n  system error: registry reference must include an explicit registry host\n"},
+	} {
+		var stdout, stderr bytes.Buffer
+		c := newTestCLI(&stdout, &stderr)
+		c.Reconciler = nil
+		c.Store = state.MustNew(t.TempDir())
+		code := c.Run(t.Context(), append([]string{"image", "inspect"}, tc.args...))
+		closeTestStore(t, c.Store)
+		if code != tc.code || stderr.String() != tc.want {
+			t.Errorf("inspect %v returned %d, %q; want %d, %q", tc.args, code, stderr.String(), tc.code, tc.want)
+		}
 	}
 }
 
@@ -695,6 +813,7 @@ func TestImageRMRefusesDependentsAndForceRemovesMachinesAndOverlays(t *testing.T
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
+	defer closeTestStore(t, c.Store)
 	c.Reconciler = nil
 	c.Network = nil
 	backend := &fakeVMBackend{}
@@ -736,7 +855,7 @@ func TestImageRMRefusesDependentsAndForceRemovesMachinesAndOverlays(t *testing.T
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"image", "rm", "--force", "base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"rmi", "-f", "base"}); code != 0 {
 		t.Fatalf("force rm code = %d, stderr = %q", code, stderr.String())
 	}
 	if len(backend.killed) != 1 || backend.killed[0] != machineID {

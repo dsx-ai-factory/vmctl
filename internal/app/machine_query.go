@@ -17,7 +17,7 @@ type ListMachinePublications func(context.Context, ListMachinePublicationsReques
 
 type ResolveMachine func(context.Context, string) (domain.Machine, error)
 type PublishResolvedMachinePort func(context.Context, string, domain.PortPublication) (lifecycle.PublicationResult, error)
-type UnpublishResolvedMachinePort func(context.Context, int) (lifecycle.PublicationResult, error)
+type UnpublishResolvedMachinePort func(context.Context, domain.PublicationEndpoint) (lifecycle.PublicationResult, error)
 type ListResolvedMachinePublications func(context.Context, string) ([]lifecycle.PublicationResult, error)
 
 type PublishMachinePortRequest struct {
@@ -26,7 +26,7 @@ type PublishMachinePortRequest struct {
 }
 
 type UnpublishMachinePortRequest struct {
-	HostPort int
+	Endpoint domain.PublicationEndpoint
 }
 
 type ListMachinePublicationsRequest struct {
@@ -87,7 +87,7 @@ func (s machineApplication) unpublish(ctx context.Context, request UnpublishMach
 	}
 	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.PublicationTimeout)
 	defer cancel()
-	result, err := s.config.UnpublishResolved(opCtx, request.HostPort)
+	result, err := s.config.UnpublishResolved(opCtx, request.Endpoint)
 	if err != nil {
 		return MachinePublicationResponse{}, err
 	}

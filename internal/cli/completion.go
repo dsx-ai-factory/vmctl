@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -33,13 +34,17 @@ complete -F __vm_complete vm
 		script = `#compdef vm
 __vm_complete() {
   local -a replies
-  replies=("${(@f)$(vm __complete ${words[2,-1]})}")
+  replies=("${(@f)$(vm __complete "${(@)words[2,CURRENT-1]}" "$PREFIX")}")
   compadd -- $replies
 }
 compdef __vm_complete vm
 `
 	case "fish":
-		script = `complete -c vm -f -a '(vm __complete (commandline -opc)[2..-1])'
+		script = `function __vm_complete
+  set -l prefix (commandline -ct)
+  vm __complete (commandline -opc)[2..-1] "$prefix"
+end
+complete -c vm -f -a '(__vm_complete)'
 `
 	default:
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "completion shell is not supported", Fields: []diagnostic.Field{{Label: "received shell", Value: args[0]}, {Label: "supported shells", Value: "bash, zsh, fish"}}})
@@ -55,8 +60,26 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 	}
 
 	prefix := args[len(args)-1]
-	if c.completeCommandNames(args[:len(args)-1], prefix) {
+	parent := args[:len(args)-1]
+	if c.completeCommandNames(parent, prefix) {
+		if len(parent) == 1 && parent[0] == "publish" {
+			return c.completeNetworkNames(ctx, c.completionApplicationService(), prefix)
+		}
 		return 0
+	}
+	// Route aliases through the same argument completion as their canonical path.
+	args = append([]string(nil), args...)
+	command := c.harness()
+	for index := 0; index < len(args)-1; index++ {
+		child := command.Command(args[index])
+		if child == nil {
+			break
+		}
+		args[index] = child.Name
+		command = child
+	}
+	if args[0] == "machine" && len(args) >= 3 {
+		args = args[1:]
 	}
 	if args[0] == "stack" {
 		handled, err := c.completeStackImageArguments(args)
@@ -78,16 +101,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 	}
 	service := c.completionApplicationService()
 	if args[len(args)-2] == "--network" {
-		response, err := service.Networks(ctx, app.CompletionRequest{})
-		if err != nil {
-			return c.fail(err)
-		}
-		for _, network := range response.Networks {
-			if strings.HasPrefix(network.Name, prefix) {
-				c.printStdout(network.Name)
-			}
-		}
-		return 0
+		return c.completeNetworkNames(ctx, service, prefix)
 	}
 	if args[len(args)-2] == "--ip" {
 		response, err := service.Networks(ctx, app.CompletionRequest{})
@@ -103,13 +117,17 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		return 0
 	}
 	switch args[0] {
-	case "start", "stop", "restart", "kill", "pause", "unpause", "rm", "clone", "shell", "health", "inspect", "logs":
+	case "start", "stop", "restart", "kill", "pause", "unpause", "rm", "clone", "shell", "health", "inspect", "logs", "console", "detach-config-drive":
 		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
 		}
 		for _, machine := range response.Machines {
-			if strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
+			idMatches := strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix))
+			if strings.HasPrefix(machine.Name, prefix) || (args[0] == "console" && idMatches) {
+				c.printStdout(machine.Name)
+			}
+			if args[0] != "console" && idMatches && machine.Name != machine.ID {
 				c.printStdout(machine.ID)
 			}
 		}
@@ -125,18 +143,6 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				}
 			}
 		}
-	case "machine":
-		if len(args) == 3 && args[1] == "console" {
-			response, err := service.Machines(ctx, app.CompletionRequest{})
-			if err != nil {
-				return c.fail(err)
-			}
-			for _, machine := range response.Machines {
-				if strings.HasPrefix(machine.Name, prefix) || strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
-					c.printStdout(machine.Name)
-				}
-			}
-		}
 	case "unpublish":
 		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {
@@ -145,11 +151,15 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		for _, machine := range response.Machines {
 			for _, publication := range machine.Publications {
 				candidate := fmt.Sprintf("%d/%s", publication.HostPort, publication.Protocol)
+				if publication.ListenAddress != "127.0.0.1" {
+					candidate = publication.Endpoint().HostPort() + "/" + publication.Protocol
+				}
 				if strings.HasPrefix(candidate, prefix) {
 					c.printStdout(candidate)
 				}
 			}
 		}
+		return c.completeNetworkNames(ctx, service, prefix)
 	case "run":
 		response, err := service.Images(ctx, app.CompletionRequest{})
 		if err != nil {
@@ -161,7 +171,10 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "image":
-		if args[1] == "rm" || args[1] == "export" || args[1] == "push" || args[1] == "tag" {
+		if args[1] == "inspect" && slices.Contains(args[2:], "--remote") {
+			return 0
+		}
+		if args[1] == "rm" || args[1] == "export" || args[1] == "push" || args[1] == "tag" || args[1] == "inspect" {
 			response, err := service.Images(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
@@ -267,6 +280,19 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 	return 0
 }
 
+func (c *CLI) completeNetworkNames(ctx context.Context, service app.CompletionService, prefix string) int {
+	response, err := service.Networks(ctx, app.CompletionRequest{})
+	if err != nil {
+		return c.fail(err)
+	}
+	for _, network := range response.Networks {
+		if strings.HasPrefix(network.Name, prefix) {
+			c.printStdout(network.Name)
+		}
+	}
+	return 0
+}
+
 func (c *CLI) completionApplicationService() app.CompletionService {
 	service := c.application.Completion
 	if service.Machines == nil {
@@ -313,13 +339,13 @@ func (c *CLI) completeStackImageArguments(args []string) (bool, error) {
 			case argument == "--":
 				positionalOnly = true
 				continue
-			case argument == "-f" || argument == "--f":
+			case argument == "-f" || argument == "--f" || argument == "--file":
 				valueOption = "f"
 				continue
 			case argument == "--pull":
 				valueOption = "pull"
 				continue
-			case strings.HasPrefix(argument, "-f=") || strings.HasPrefix(argument, "--f="):
+			case strings.HasPrefix(argument, "-f=") || strings.HasPrefix(argument, "--f=") || strings.HasPrefix(argument, "--file="):
 				_, file, _ = strings.Cut(argument, "=")
 				continue
 			case argument == "--replace" || strings.HasPrefix(argument, "--replace=") || argument == "--build" || argument == "--no-cache" || argument == "--force" || strings.HasPrefix(argument, "--pull="):

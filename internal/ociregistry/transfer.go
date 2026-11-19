@@ -53,10 +53,11 @@ type TransferProgress struct {
 type ProgressObserver func(TransferProgress)
 
 type PushRequest struct {
-	Target    string
-	Reference name.Reference
-	Replace   bool
-	Progress  ProgressObserver
+	Target           string
+	Reference        name.Reference
+	RequireTargetTag bool
+	Replace          bool
+	Progress         ProgressObserver
 }
 
 type PullRequest struct {
@@ -124,6 +125,13 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metad
 	bundle, err := s.Images.ResolveExportBundle(operationContext, request.Target)
 	if err != nil {
 		return Metadata{}, err
+	}
+	if request.RequireTargetTag && (bundle.Image.Tag != request.Target || !bundle.Image.Current) {
+		return Metadata{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "image push requires a destination for this source",
+			Fields: []diagnostic.Field{{Label: "source image", Value: request.Target}, {Label: "resolved image tag", Value: bundle.Image.Tag}},
+			Hint:   "provide a destination as the second argument, such as registry.example.com/team/image:tag",
+		}
 	}
 	temporary, err := s.temporaryDirectory("push")
 	if err != nil {
@@ -269,14 +277,6 @@ func invalidTransfer(problem string) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInternal, Summary: "registry transfer service is unavailable",
 		Fields: []diagnostic.Field{{Label: "problem", Value: problem}},
-	}
-}
-
-func credentialError(summary, registry string, cause error) error {
-	return &diagnostic.Error{
-		Code: diagnostic.CodeUnavailable, Summary: summary,
-		Fields: []diagnostic.Field{{Label: "registry", Value: registry}},
-		Hint:   "inspect the owner-only vm registry credential file and retry", Cause: cause,
 	}
 }
 

@@ -230,7 +230,7 @@ default route through `10.78.0.1`, and DNS through the DHCP service at
 
 ## 4. Open a VM-hosted web page from the host
 
-Port publishing maps a TCP port on host loopback to a port in a running VM.
+This example maps a TCP port on host loopback to a port in a running VM.
 The `nat` VM already has the required `allow_egress: true` setting, so it can
 host a small page for this example. Create the page and start a temporary
 Python web server inside that VM:
@@ -282,7 +282,7 @@ only the Ubuntu VM, inspect its state, and start it again:
 
 ```sh
 vm stop ubuntu
-vm ps
+vm ps -a
 vm start ubuntu
 vm stack up -f examples/getting-started/stack.yaml
 vm shell ubuntu -- uptime

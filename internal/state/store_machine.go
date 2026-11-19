@@ -21,8 +21,15 @@ func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
 }
 
 func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
+	_, err := s.RegisterMachine(ctx, machine)
+	return err
+}
+
+// RegisterMachine selects an available name and inserts the machine in the
+// same write transaction, so concurrent creates cannot claim the same name.
+func (s *Store) RegisterMachine(ctx context.Context, machine domain.Machine) (domain.Machine, error) {
 	if err := machine.ValidateDiskAttachments(); err != nil {
-		return err
+		return domain.Machine{}, err
 	}
 	domain.NormalizeMachineNICs(&machine)
 	err := s.write(ctx, "add machine state", func(conn *sql.Conn) error {
@@ -43,6 +50,7 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 		if err != nil {
 			return err
 		}
+		assignMachineName(&machine, machines)
 		if err := checkMachineConflicts(machine, machines, ""); err != nil {
 			return err
 		}
@@ -54,14 +62,17 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 		}
 		return nil
 	})
-	if err == nil && machine.Runtime != nil {
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if machine.Runtime != nil {
 		logMachineRuntimeTransition(ctx, "machine runtime state added", machine, runtimeLogState{}, runtimeLogStateOf(machine.Runtime))
 	}
-	return err
+	return machine, nil
 }
 
 // ValidateMachineRegistration checks every catalog constraint that is knowable
-// before machine storage is prepared. Add repeats the same check inside its
+// before machine storage is prepared. RegisterMachine repeats the check inside its
 // write transaction so a concurrent registration cannot race this preflight.
 func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.Machine) error {
 	if err := machine.ValidateDiskAttachments(); err != nil {
@@ -72,6 +83,7 @@ func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.
 	if err != nil {
 		return err
 	}
+	assignMachineName(&machine, machines)
 	if err := checkMachineConflicts(machine, machines, ""); err != nil {
 		return err
 	}
@@ -80,6 +92,12 @@ func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.
 		return err
 	}
 	return validateMachineVolumeReferencesFromList(machine, volumes)
+}
+
+func assignMachineName(machine *domain.Machine, existing []domain.Machine) {
+	if machine.Name == "" && machine.Stack == "" {
+		machine.Name = identifier.AvailableMachineName(machine.ID, candidates(existing))
+	}
 }
 
 func validateMachineVolumeReferences(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -154,7 +172,7 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 		}
 		candidate, err := identifier.Resolve(target, candidates(machines))
 		if err != nil {
-			return resourceLookupError("machine", target, "ID", "list", err)
+			return resourceLookupError("machine", target, "ID", "ps -a", err)
 		}
 		if err := checkMachineConflicts(clone, machines, ""); err != nil {
 			return err
@@ -274,14 +292,14 @@ func (s *Store) Resolve(ctx context.Context, target string) (domain.Machine, err
 	}
 	candidate, err := identifier.Resolve(target, candidates(machines))
 	if err != nil {
-		return domain.Machine{}, resourceLookupError("machine", target, "ID", "list", err)
+		return domain.Machine{}, resourceLookupError("machine", target, "ID", "ps -a", err)
 	}
 	for _, machine := range machines {
 		if machine.ID == candidate.ID {
 			return machine, nil
 		}
 	}
-	return domain.Machine{}, resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
+	return domain.Machine{}, resourceLookupError("machine", target, "ID", "ps -a", identifier.ErrNotFound)
 }
 
 // MachineByID reads one exact machine without resolving names or ID prefixes.
@@ -298,7 +316,7 @@ func (s *Store) MachineByID(ctx context.Context, id string) (domain.Machine, err
 		return machines[0], nil
 	})
 	if err != nil {
-		return domain.Machine{}, resourceLookupError("machine", id, "ID", "ps", err)
+		return domain.Machine{}, resourceLookupError("machine", id, "ID", "ps -a", err)
 	}
 	return machine, nil
 }
@@ -330,7 +348,7 @@ func (s *Store) Remove(ctx context.Context, target string) (domain.Machine, erro
 			removed = machine
 			return nil
 		}
-		return resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
+		return resourceLookupError("machine", target, "ID", "ps -a", identifier.ErrNotFound)
 	})
 	if err == nil && removed.Runtime != nil {
 		logMachineRuntimeTransition(ctx, "machine runtime state removed", removed, runtimeLogStateOf(removed.Runtime), runtimeLogState{})

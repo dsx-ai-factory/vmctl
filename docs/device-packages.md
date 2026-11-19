@@ -5,36 +5,37 @@ SPDX-License-Identifier: MIT
 
 # Native device packages
 
-`vm devices` builds native device libraries into a local package cache and
+`vm device package` builds native device libraries into a local package cache and
 distributes them through OCI registries, including NVCR. Pulling, listing, and
 republishing packages do not invoke Go, a C compiler, Docker, or device source
-code. Only `vm devices build` compiles source.
+code. Only `vm device package build` compiles source. The existing `vm devices`
+commands remain available.
 
 ```sh
 # Compile a device into the local cache; no registry is involved.
-vm devices build ./devices/simple --tag localhost/simple:dev
+vm device package build ./devices/simple --tag localhost/simple:dev
 
 # Uses the same registry credentials as image transfers.
 vm image login nvcr.io --username '$oauthtoken' --password-stdin
 
 # Select the package matching the host's OS and CPU architecture.
-vm devices pull nvcr.io/<org>/<team>/device-simple:1.0.0
+vm device package pull nvcr.io/<org>/<team>/device-simple:1.0.0
 
 # Show locally available packages, including version and compatibility metadata.
-vm devices list
-vm devices list --json
+vm device package list
+vm device package list --format json
 
 # Show published versions and host platforms in a specific repository.
-vm devices list nvcr.io/<org>/<team>/device-simple
+vm device package list nvcr.io/<org>/<team>/device-simple
 
 # Publish a prepared directory or republish a locally cached manifest digest.
-vm devices push ./release/simple nvcr.io/<org>/<team>/device-simple:1.0.0
-vm devices push sha256:<local-manifest-digest> nvcr.io/<org>/<team>/device-simple:copy
+vm device package push ./release/simple nvcr.io/<org>/<team>/device-simple:1.0.0
+vm device package push sha256:<local-manifest-digest> nvcr.io/<org>/<team>/device-simple:copy
 ```
 
 ## Build a package
 
-`vm devices build <directory>` compiles a device's Go main package with the
+`vm device package build <directory>` compiles a device's Go main package with the
 host Go toolchain and C compiler and installs the result in the local package
 cache. It prints the package's manifest digest. Install both tools with
 `sudo vm host setup --apply --device-builds`; see
@@ -96,10 +97,14 @@ devices:
 Like any image reference, an existing device stays pinned to the digest it was
 created with when the tag later moves. For continuous local development, use a
 `build` declaration instead; see [native devices](native-devices.md). Publish
-a local build with `vm devices push sha256:<digest> <registry/repository:tag>`.
+a local build with `vm device package push sha256:<digest> <registry/repository:tag>`.
 
-`vm device list` continues to inspect stack-owned device instances and their
-bindings. `vm devices list` lists reusable packages. Remote listing takes one
+`vm device list` shows stack-owned device instances. Use `vm device inspect
+<name-or-ID>` to see their port bindings. Both commands default to JSON and accept
+`--format text` for a table. A unique ID prefix also selects an instance.
+
+`vm device package list` lists reusable packages. Use `--format json` or
+`--json` for complete package metadata. Remote listing takes one
 device repository; it does not enumerate all repositories in an NVCR namespace.
 Registry hosts must be explicit. Remote listing reads manifests and metadata
 without downloading library layers.
@@ -247,7 +252,7 @@ without contacting the registry.
 
 The device identity saves the selected platform manifest digest, visible in
 `vm device inspect`. Existing instances retain that digest when a registry tag
-moves, including after `vm devices pull` refreshes the local reference. Use an
+moves, including after `vm device package pull` refreshes the local reference. Use an
 explicit digest in YAML for reproducible creation on other hosts.
 
 To update an existing device, change its YAML `image` reference to another tag

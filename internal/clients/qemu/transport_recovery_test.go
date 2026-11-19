@@ -5,6 +5,7 @@ package qemu
 
 import (
 	"context"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
 	process "github.com/NVIDIA/vmctl/internal/reconcile/process"
 	"testing"
 )
@@ -14,7 +15,10 @@ type recoveringEgress struct {
 	calls int
 }
 
-func (e *recoveringEgress) Ensure(context.Context, string) error { e.calls++; return nil }
+func (e *recoveringEgress) Ensure(context.Context, string, []passt.Forward) error {
+	e.calls++
+	return nil
+}
 func TestTransportRecoveryRequiresMatchingLiveQEMU(t *testing.T) {
 	for _, state := range []string{"alive", "dead", "reused"} {
 		t.Run(state, func(t *testing.T) {
@@ -24,7 +28,7 @@ func TestTransportRecoveryRequiresMatchingLiveQEMU(t *testing.T) {
 				identity.StartTime++
 			}
 			client := &Live{NativeExecutable: func(name string) (string, error) { return name, nil }, Egress: transport, InspectProcess: func(string) (process.Identity, bool, error) { return identity, state != "dead", nil }}
-			err := client.ReconcileTransport(t.Context(), Target{Runtime: Runtime{PID: 42, ProcessStartTime: 73, HostBootID: "boot", PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}})
+			err := client.ReconcileTransport(t.Context(), Target{Runtime: Runtime{PID: 42, ProcessStartTime: 73, HostBootID: "boot", PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"}}, nil)
 			if state == "reused" {
 				if err == nil {
 					t.Fatal("reused PID accepted")

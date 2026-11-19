@@ -4,14 +4,31 @@
 package ociregistry
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/registryhost"
 	"github.com/google/go-containerregistry/pkg/name"
 )
 
 const defaultImageTag = "latest"
+
+// ErrRegistryRequired indicates that a name has neither an explicit registry
+// host nor a configured default registry.
+var ErrRegistryRequired = errors.New("registry reference must include an explicit registry host")
+
+func InvalidReferenceError(command, received string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: "registry reference is invalid",
+		Fields: []diagnostic.Field{
+			{Label: "command", Value: command}, {Label: "received reference", Value: received},
+			{Label: "problem", Value: cause.Error()},
+		},
+		Cause: cause,
+	}
+}
 
 func ParseReference(raw string, push bool) (name.Reference, error) {
 	return parseReference(raw, push, "")
@@ -39,7 +56,7 @@ func parseReference(raw string, push bool, defaultRegistry string) (name.Referen
 	}
 	if host == "" {
 		if defaultRegistry == "" {
-			return nil, fmt.Errorf("registry reference must include an explicit registry host")
+			return nil, ErrRegistryRequired
 		}
 		registry, err := registryhost.Parse(defaultRegistry)
 		if err != nil {

@@ -5,9 +5,9 @@ SPDX-License-Identifier: MIT
 
 # Native virtual devices (prototype)
 
-Use [`vm devices` package commands](device-packages.md) to publish, pull, and
-list prebuilt native device packages. The instance commands below continue to
-manage stack declarations and their bindings.
+Use `vm device package` to publish, pull, and list prebuilt native device
+packages. Use `vm device list` and `vm device inspect` to see the instances
+and bindings in a stack. See [native device packages](device-packages.md).
 
 A virtual device declaration prepares an immutable Go shared library and peer
 identities. Each PCI binding creates a native endpoint inside that VM's QEMU
@@ -64,7 +64,7 @@ For local device development, replace `image` with `build: ./devices/simple`.
 `build` is relative to the stack file and names the device's Go main package,
 inside the device's own Go module.
 `vm stack build` and `vm stack up` build it into the local package cache on
-every run, exactly as [`vm devices build`](device-packages.md#build-a-package)
+every run, exactly as [`vm device package build`](device-packages.md#build-a-package)
 does. An unchanged module reuses the cached package without compiling. The
 interface always comes from the device's setup callbacks. The
 interface declares ABI version 2, the model name, and a nonempty map of
@@ -98,7 +98,7 @@ retained machines or networks keep the registration. Data volumes remain unless
 `--volumes` was selected, as before.
 
 Image declarations save the selected platform manifest digest with the device
-identity. Moving a registry tag or running `vm devices pull` does not change an
+identity. Moving a registry tag or running `vm device package pull` does not change an
 existing device while its declared reference stays the same. Existing devices
 can be reused offline; if their package cache is missing, recovery pulls the
 saved digest.
@@ -178,7 +178,7 @@ attachment to the other two within one local catalog; port names have meaning
 only to the model. The pairing CLI remains a two-port workflow.
 
 A device's main package calls `native.RegisterSetup` during `init` and
-`native.WriteDescriptor` from `main`, which `vm devices build` runs to record
+`native.WriteDescriptor` from `main`, which `vm device package build` runs to record
 the declared interface. The
 [native bootstrap](../pkg/device/native) owns all C/Go entrypoints, handles and
 shutdown. Device authors supply setup callbacks and handle registration errors.

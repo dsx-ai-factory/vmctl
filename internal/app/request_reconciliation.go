@@ -33,7 +33,7 @@ type recoveryTargets struct {
 	// Repair operations own cleanup under their claims; diagnostic reads must
 	// remain accessible without replaying broken target intent.
 	skipTargetRecovery bool
-	hostPort           int
+	endpoint           domain.PublicationEndpoint
 	link               string
 	machines           []string
 	networks           []string
@@ -105,7 +105,7 @@ func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) er
 	inventoryFailure(err, len(machineIDs) != 0 || targets.stack != "")
 	for _, machine := range machines {
 		for _, publication := range machine.Publications {
-			if targets.hostPort != 0 && publication.HostPort == targets.hostPort {
+			if targets.endpoint == publication.Endpoint() {
 				machineIDs[machine.ID] = true
 			}
 		}
@@ -268,7 +268,7 @@ func requestTargets(request any) recoveryTargets {
 	case HealthMachinesRequest:
 		return recoveryTargets{machines: q.Targets}
 	case UnpublishMachinePortRequest:
-		return recoveryTargets{hostPort: q.HostPort}
+		return recoveryTargets{endpoint: q.Endpoint}
 	case PublishMachinePortRequest:
 		return recoveryTargets{machines: []string{q.Target}}
 	case ListMachinePublicationsRequest:
@@ -280,8 +280,6 @@ func requestTargets(request any) recoveryTargets {
 	case CopyMachineFilesRequest:
 		return recoveryTargets{machines: []string{q.Target}}
 	case AttachMachineNetworkRequest:
-		return recoveryTargets{machines: []string{q.Target}, networks: []string{q.Network}}
-	case CheckMachineNetworkDetachRequest:
 		return recoveryTargets{machines: []string{q.Target}, networks: []string{q.Network}}
 	case DetachMachineNetworkRequest:
 		return recoveryTargets{machines: []string{q.Target}, networks: []string{q.Network}}

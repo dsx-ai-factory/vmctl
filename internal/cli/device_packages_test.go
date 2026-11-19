@@ -56,7 +56,7 @@ func TestDevicePackageCommandsRoundTrip(t *testing.T) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
 		c := NewWithRuntimeFactory(&stdout, &stderr, factory)
-		if code := c.Run(t.Context(), append([]string{"--state-dir", store.Dir(), "devices"}, args...)); code != 0 {
+		if code := c.Run(t.Context(), append([]string{"--state-dir", store.Dir()}, args...)); code != 0 {
 			t.Fatalf("%v code=%d stderr=%s", args, code, stderr.String())
 		}
 		if stderr.Len() != 0 {
@@ -66,14 +66,14 @@ func TestDevicePackageCommandsRoundTrip(t *testing.T) {
 	}
 	// Package publication and consumption must not execute compilers or Docker.
 	t.Setenv("PATH", t.TempDir())
-	digest := strings.TrimSpace(run("push", directory, repository+":1.0.0"))
+	digest := strings.TrimSpace(run("device", "package", "push", directory, repository+":1.0.0"))
 	if !deviceartifact.ValidDigest(digest) {
 		t.Fatalf("push output=%s", digest)
 	}
-	if got := strings.TrimSpace(run("pull", repository+"@"+digest)); got != digest {
+	if got := strings.TrimSpace(run("devices", "pull", repository+"@"+digest)); got != digest {
 		t.Fatalf("pull output=%s", got)
 	}
-	for _, args := range [][]string{{"list", "--json"}, {"list", repository, "--json"}} {
+	for _, args := range [][]string{{"device", "package", "list", "--format", "json"}, {"devices", "list", repository, "--json"}} {
 		var entries []deviceartifact.Entry
 		if err := json.Unmarshal([]byte(run(args...)), &entries); err != nil {
 			t.Fatal(err)
@@ -82,7 +82,7 @@ func TestDevicePackageCommandsRoundTrip(t *testing.T) {
 			t.Fatalf("entries=%+v", entries)
 		}
 	}
-	output := run("list")
+	output := run("devices", "list")
 	for _, part := range []string{"NAME", "VERSION", "HOST", "ABI", "QEMU", "simple", "1.0.0", "linux/amd64/v1", digest} {
 		if !strings.Contains(output, part) {
 			t.Fatalf("table missing %s: %s", part, output)
@@ -90,7 +90,7 @@ func TestDevicePackageCommandsRoundTrip(t *testing.T) {
 	}
 	server.Close()
 	packages.Registry = nil
-	if output := run("list"); !strings.Contains(output, "simple") {
+	if output := run("device", "package", "ls", "--format", "text"); !strings.Contains(output, "simple") {
 		t.Fatal("offline list lost package")
 	}
 }
@@ -107,7 +107,9 @@ func TestDeviceBuildCommandCachesAndTagsPackage(t *testing.T) {
 	})
 	sources := devicetest.Sources{}
 	source, _ := sources.Add(t, devicetest.Simple())
-	packages := &devicepackage.Service{Store: store, Platform: devicepackage.HostPlatform(), Compiler: sources}
+	platform := devicepackage.HostPlatform()
+	platform.OS = "linux" // The fixture compiler produces Linux ELF on every host.
+	packages := &devicepackage.Service{Store: store, Platform: platform, Compiler: sources}
 	factory := func(_ context.Context, _ app.Scope) (app.Runtime, error) {
 		return app.Runtime{StateDir: store.Dir(), DevicePackages: packages, Close: func() error { return nil }}, nil
 	}
@@ -115,18 +117,18 @@ func TestDeviceBuildCommandCachesAndTagsPackage(t *testing.T) {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
 		c := NewWithRuntimeFactory(&stdout, &stderr, factory)
-		if code := c.Run(t.Context(), append([]string{"--state-dir", store.Dir(), "devices"}, args...)); code != 0 {
+		if code := c.Run(t.Context(), append([]string{"--state-dir", store.Dir()}, args...)); code != 0 {
 			t.Fatalf("%v code=%d stderr=%s", args, code, stderr.String())
 		}
 		return stdout.String()
 	}
 	t.Chdir(filepath.Dir(source))
-	digest := strings.TrimSpace(run("build", filepath.Base(source), "--tag", "localhost/simple:dev", "--version", "1.2.3"))
+	digest := strings.TrimSpace(run("device", "package", "build", filepath.Base(source), "--tag", "localhost/simple:dev", "--version", "1.2.3"))
 	if !deviceartifact.ValidDigest(digest) {
 		t.Fatalf("build output=%q", digest)
 	}
 	var entries []deviceartifact.Entry
-	if err := json.Unmarshal([]byte(run("list", "--json")), &entries); err != nil {
+	if err := json.Unmarshal([]byte(run("devices", "list", "--json")), &entries); err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 1 || entries[0].Digest != digest || entries[0].Reference != "localhost/simple:dev" || entries[0].Metadata.Version != "1.2.3" {

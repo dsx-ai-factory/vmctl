@@ -39,11 +39,15 @@ migration.
 ## Package commands
 
 ```sh
-vm firmware push ./uefi-package registry.example.com/team/uefi:1.0.0
-vm firmware pull --arch x86_64 registry.example.com/team/uefi:1.0.0
-vm firmware list
-vm firmware list registry.example.com/team/uefi --json
+vm firmware package push ./uefi-package registry.example.com/team/uefi:1.0.0
+vm firmware package pull --arch x86_64 registry.example.com/team/uefi:1.0.0
+vm firmware package list
+vm firmware package list registry.example.com/team/uefi --format json
 ```
+
+The existing `vm firmware pull`, `vm firmware push`, and `vm firmware list` commands
+remain available. Both list spellings default to a table and accept `--format json`
+or `--json` for complete metadata.
 
 Pull defaults to the host architecture; use `--arch aarch64` for an ARM guest.
 Push accepts a package directory, a release directory containing one package

@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -146,15 +145,6 @@ func (c *CLI) printNetworkExport(network domain.Network, export domain.NetworkEx
 		export.NetworkInterface, export.HostMAC, export.MTU)
 	c.printTablef(w, "FORWARD LLDP\t%t\n", network.Options.ForwardLLDP)
 	if err := w.Flush(); err != nil {
-		return c.fail(err)
-	}
-	return 0
-}
-
-func (c *CLI) writeJSON(value any) int {
-	encoder := json.NewEncoder(c.Stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(value); err != nil {
 		return c.fail(err)
 	}
 	return 0

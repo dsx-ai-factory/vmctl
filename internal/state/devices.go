@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
@@ -17,6 +18,27 @@ import (
 
 func (s *Store) ListDevices(ctx context.Context) ([]domain.VirtualDevice, error) {
 	return readStore(ctx, s, func(r sqlRunner) ([]domain.VirtualDevice, error) { return listDevices(ctx, r) })
+}
+
+func (s *Store) ResolveDevice(ctx context.Context, target string) (domain.VirtualDevice, error) {
+	devices, err := s.ListDevices(ctx)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	candidates := make([]identifier.Candidate, len(devices))
+	byID := make(map[string]int, len(devices))
+	for i, dev := range devices {
+		candidates[i] = identifier.Candidate{ID: dev.ID, Name: dev.Name}
+		byID[dev.ID] = i
+	}
+	match, err := identifier.Resolve(target, candidates)
+	if errors.Is(err, identifier.ErrNotFound) {
+		return domain.VirtualDevice{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "virtual device not found", Fields: []diagnostic.Field{{Label: "device", Value: target}}, Hint: "run 'vm stack build' to prepare the device declaration", Cause: err}
+	}
+	if err != nil {
+		return domain.VirtualDevice{}, resourceLookupError("device", target, "ID", "device list", err)
+	}
+	return devices[byID[match.ID]], nil
 }
 
 func listDevices(ctx context.Context, r sqlRunner) ([]domain.VirtualDevice, error) {

@@ -177,7 +177,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			CopyFilesResolved:         copyFiles,
 			AttachNetworkResolved:     resourceService.AttachNetwork,
 			DetachNetworkResolved:     resourceService.DetachNetwork,
-			DetachRequiresRestart:     resourceService.NetworkDetachRequiresRestart,
 			DetachConfigDriveResolved: resourceService.DetachConfigDrive,
 			Emit:                      scope.Emit,
 
@@ -364,7 +363,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		machines.Console = withRequestRecovery(requestRecovery, machines.Console)
 		machines.Shell = withRequestRecovery(requestRecovery, machines.Shell)
 		machines.AttachNetwork = withRequestRecovery(requestRecovery, machines.AttachNetwork)
-		machines.CheckDetachNetwork = withRequestRecovery(requestRecovery, machines.CheckDetachNetwork)
 		machines.DetachNetwork = withRequestRecovery(requestRecovery, machines.DetachNetwork)
 		machines.DetachConfigDrive = withRequestRecovery(requestRecovery, machines.DetachConfigDrive)
 		setMachineType := machines.SetMachineType
@@ -387,7 +385,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		images.Logout = withRequestRecovery(requestRecovery, images.Logout)
 		images.Push = withRequestRecovery(requestRecovery, images.Push)
 		images.Pull = withRequestRecovery(requestRecovery, images.Pull)
-		images.InspectRemote = withRequestRecovery(requestRecovery, images.InspectRemote)
+		images.Inspect = withRequestRecovery(requestRecovery, images.Inspect)
 		networks.Create = withRequestRecovery(requestRecovery, networks.Create)
 		networks.List = withRequestRecovery(requestRecovery, networks.List)
 		networks.Inspect = withRequestRecovery(requestRecovery, networks.Inspect)

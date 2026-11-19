@@ -66,14 +66,14 @@ func TestFirmwarePackageCommandsRoundTrip(t *testing.T) {
 	}
 	// Package publication and consumption must not execute compilers or Docker.
 	t.Setenv("PATH", t.TempDir())
-	digest := strings.TrimSpace(run("push", directory, repository+":1.0.0"))
+	digest := strings.TrimSpace(run("package", "push", directory, repository+":1.0.0"))
 	if !firmwareartifact.ValidDigest(digest) {
 		t.Fatalf("push output=%s", digest)
 	}
-	if got := strings.TrimSpace(run("pull", "--arch", "x86_64", repository+"@"+digest)); got != digest {
+	if got := strings.TrimSpace(run("package", "pull", "--arch", "x86_64", repository+"@"+digest)); got != digest {
 		t.Fatalf("pull output=%s", got)
 	}
-	for _, args := range [][]string{{"list", "--json"}, {"list", repository, "--json"}} {
+	for _, args := range [][]string{{"package", "list", "--format", "json"}, {"list", repository, "--json"}} {
 		var entries []firmwareartifact.Entry
 		if err := json.Unmarshal([]byte(run(args...)), &entries); err != nil {
 			t.Fatal(err)
@@ -90,7 +90,7 @@ func TestFirmwarePackageCommandsRoundTrip(t *testing.T) {
 	}
 	server.Close()
 	packages.Registry = nil
-	if output := run("list"); !strings.Contains(output, "uefi") {
+	if output := run("package", "ls", "--format", "text"); !strings.Contains(output, "uefi") {
 		t.Fatal("offline list lost package")
 	}
 }

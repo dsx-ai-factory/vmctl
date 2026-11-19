@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net"
@@ -15,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/app"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmd"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 type interactiveConsoleConnectorFunc func(context.Context, domain.Machine) (io.ReadWriteCloser, error)
@@ -118,6 +122,106 @@ func TestMachineConsoleAttachesAndDetachesWithSSHStyleEscape(t *testing.T) {
 	wantStderr := "Connected to node. Escape character is '~'.\n\r\nConnection to node closed.\r\n"
 	if stderr.String() != wantStderr {
 		t.Fatalf("console stderr = %q, want %q", stderr.String(), wantStderr)
+	}
+}
+
+func TestRunConsoleModesThroughDaemon(t *testing.T) {
+	machine := domain.Machine{ID: "machine-id", Name: "generated-name"}
+	started := app.MachineResponse{Machine: machine}
+	for _, tc := range []struct {
+		name      string
+		options   []string
+		grouped   bool
+		attach    bool
+		conflict  bool
+		openError bool
+	}{
+		{name: "default detached"},
+		{name: "explicit detached", options: []string{"--detach"}},
+		{name: "short detached", options: []string{"-d"}},
+		{name: "attached", options: []string{"--attach"}, attach: true},
+		{name: "grouped attached", options: []string{"--attach"}, grouped: true, attach: true},
+		{name: "conflicting modes", options: []string{"--attach", "-d"}, conflict: true},
+		{name: "console unavailable after startup", options: []string{"--attach"}, attach: true, openError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var runs, connections int
+			guestDone := make(chan error, 1)
+			service := app.MachineService{
+				Run: func(_ context.Context, request app.RunMachineRequest) (app.MachineResponse, error) {
+					runs++
+					if request.Image != "demo/base" {
+						t.Fatalf("run image = %q", request.Image)
+					}
+					return started, nil
+				},
+				Console: func(_ context.Context, request app.MachineTargetRequest) (app.MachineConsoleResponse, error) {
+					connections++
+					if runs != 1 || request.Target != machine.ID {
+						t.Fatalf("console target = %q after %d runs", request.Target, runs)
+					}
+					if tc.openError {
+						return app.MachineConsoleResponse{}, errors.New("console disconnected")
+					}
+					client, guest := net.Pipe()
+					go func() {
+						_, err := io.WriteString(guest, "guest login: ")
+						if err == nil {
+							var input []byte
+							input, err = io.ReadAll(guest)
+							if err == nil && string(input) != "root\r" {
+								err = fmt.Errorf("guest input = %q, want root and carriage return", input)
+							}
+						}
+						guestDone <- errors.Join(err, guest.Close())
+					}()
+					return app.MachineConsoleResponse{Machine: machine, Connection: client}, nil
+				},
+			}
+			factory := func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+				return app.Runtime{StateDir: scope.StateDir, Machines: service, Close: func() error { return nil }}, nil
+			}
+			var stdout, stderr bytes.Buffer
+			client := New(&stdout, &stderr)
+			client.executionMode = executionClient
+			client.daemonDispatch = func(_ context.Context, arguments []string, stateDir string, cfg vmdconfig.VMDConfig) (int, error) {
+				// The daemon starts a new request context across the Unix socket.
+				return RunDaemonCommand(t.Context(), factory, vmd.CommandInvocation{
+					Arguments: arguments, Directory: stateDir, StateDir: stateDir, Configuration: cfg,
+					Stdin: strings.NewReader("root\r~."), Stdout: &stdout, Stderr: &stderr,
+				})
+			}
+			args := []string{"--state-dir", t.TempDir()}
+			if tc.grouped {
+				args = append(args, "machine")
+			}
+			args = append(args, "run")
+			args = append(args, tc.options...)
+			code := client.Run(t.Context(), append(args, "demo/base"))
+			switch {
+			case tc.conflict:
+				want := "vm: machine run modes are incompatible\n  command: vm run\n  options: --attach, --detach\n  hint: choose either '--attach' or '--detach'\n"
+				if code != 2 || runs != 0 || connections != 0 || stdout.Len() != 0 || stderr.String() != want {
+					t.Fatalf("conflicting run = %d, runs=%d consoles=%d stdout=%q stderr=%q", code, runs, connections, stdout.String(), stderr.String())
+				}
+			case tc.openError:
+				want := "vm: machine started but its console session failed\n  machine: generated-name\n  machine ID: machine-id\n  reason:\n    console disconnected\n  hint: reconnect with 'vm machine console machine-id'\n"
+				if code != 1 || runs != 1 || connections != 1 || stdout.Len() != 0 || stderr.String() != want {
+					t.Fatalf("console failure = %d, runs=%d consoles=%d stdout=%q stderr=%q", code, runs, connections, stdout.String(), stderr.String())
+				}
+			case tc.attach:
+				if code != 0 || runs != 1 || connections != 1 || stdout.String() != "guest login: " {
+					t.Fatalf("attached run = %d, runs=%d consoles=%d stdout=%q stderr=%q", code, runs, connections, stdout.String(), stderr.String())
+				}
+				if err := <-guestDone; err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if code != 0 || runs != 1 || connections != 0 || stdout.String() != machine.ID+"\n" || stderr.Len() != 0 {
+					t.Fatalf("detached run = %d, runs=%d consoles=%d stdout=%q stderr=%q", code, runs, connections, stdout.String(), stderr.String())
+				}
+			}
+		})
 	}
 }
 

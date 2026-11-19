@@ -148,7 +148,7 @@ func TestInjectedRuntimeMachineRunReceivesTypedIntent(t *testing.T) {
 	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
 	code := command.Run(t.Context(), []string{
 		"--state-dir", stateDir, "run", "--name", "node", "--network", "data",
-		"--allow-egress", "--publish", "8080:80", "--wait-ready", "--ready-timeout", "45s", "demo/base",
+		"--allow-egress", "--publish", "8080:80", "-p", "[::1]:8053:53/udp", "--wait-ready", "--ready-timeout", "45s", "demo/base",
 	})
 	if code != 0 {
 		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
@@ -156,7 +156,11 @@ func TestInjectedRuntimeMachineRunReceivesTypedIntent(t *testing.T) {
 	if received.Name != "node" || received.Image != "demo/base" || !received.WaitReady || received.ReadinessTimeout != 45*time.Second {
 		t.Fatalf("request = %#v", received)
 	}
-	if !reflect.DeepEqual(received.Networks, []string{"data"}) || len(received.Publications) != 1 || received.Publications[0].HostPort != 8080 {
+	wantPublications := []domain.PortPublication{
+		{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"},
+		{ListenAddress: "::1", HostPort: 8053, GuestPort: 53, Protocol: "udp"},
+	}
+	if !reflect.DeepEqual(received.Networks, []string{"data"}) || !reflect.DeepEqual(received.Publications, wantPublications) {
 		t.Fatalf("request = %#v", received)
 	}
 	if stdout.String() != "running-id\n" || stderr.Len() != 0 {

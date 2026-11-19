@@ -100,7 +100,7 @@ clean_catalog() {
 
   printf 'Resetting integration VM state in %s\n' "$state_directory"
 
-  output=$("$VM_BINARY" --state-dir "$state_directory" ps -q)
+  output=$("$VM_BINARY" --state-dir "$state_directory" ps -a -q)
   while IFS= read -r value; do
     [[ -z "$value" ]] || values+=("$value")
   done <<<"$output"

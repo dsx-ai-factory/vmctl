@@ -8,11 +8,14 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/google/go-containerregistry/pkg/name"
 )
 
@@ -55,7 +58,7 @@ func TestImageBuildForwardsTypedIntent(t *testing.T) {
 	}
 }
 
-func TestImageInspectRemoteForwardsTypedIntent(t *testing.T) {
+func TestImageInspectRemoteBypassesLocalCatalog(t *testing.T) {
 	reference := name.MustParseReference("registry.example.test/team/base:v1")
 	want := ociregistry.Metadata{VMHash: "sha256:image", ManifestDigest: "sha256:manifest"}
 	service := NewImageService(ImageServiceConfig{
@@ -66,12 +69,55 @@ func TestImageInspectRemoteForwardsTypedIntent(t *testing.T) {
 			return want, nil
 		},
 	})
-	response, err := service.InspectRemote(t.Context(), InspectRemoteImageRequest{Reference: reference})
+	response, err := service.Inspect(t.Context(), InspectImageRequest{Target: reference.Name(), Remote: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(response.Metadata, want) {
-		t.Fatalf("InspectRemote() = %#v, want %#v", response.Metadata, want)
+	if !reflect.DeepEqual(response.Remote, &want) || response.Local != nil {
+		t.Fatalf("Inspect() = %#v, want remote metadata %#v", response, want)
+	}
+}
+
+func TestImageInspectFallsBackOnlyForUnregisteredImages(t *testing.T) {
+	config := vmdconfig.Default()
+	config.DefaultImageRegistry = "registry.example.test"
+	ambiguous := &identifier.AmbiguousError{Target: "ab"}
+	for _, tc := range []struct {
+		target       string
+		localErr     error
+		wantRegistry bool
+	}{
+		{"team/base", identifier.ErrNotFound, true},
+		{"ab", ambiguous, false},
+		{"sha256:" + strings.Repeat("a", 64), identifier.ErrNotFound, false},
+		{"sha256:abcd", identifier.ErrNotFound, false},
+		{"SHA256:abC1", identifier.ErrNotFound, false},
+		{strings.Repeat("c", 64), identifier.ErrNotFound, false},
+		{"unreadable", errors.New("catalog is unavailable"), false},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			service := NewImageService(ImageServiceConfig{
+				VMDConfig: config,
+				Resolve: func(context.Context, string) (domain.Image, error) {
+					return domain.Image{}, tc.localErr
+				},
+				InspectResolved: func(_ context.Context, request ociregistry.InspectRequest) (ociregistry.Metadata, error) {
+					const want = "registry.example.test/team/base:latest"
+					if !tc.wantRegistry || request.Reference.Name() != want {
+						t.Fatalf("unexpected registry lookup %q", request.Reference.Name())
+					}
+					return ociregistry.Metadata{VMHash: "sha256:remote"}, nil
+				},
+			})
+			response, err := service.Inspect(t.Context(), InspectImageRequest{Target: tc.target})
+			if tc.wantRegistry {
+				if err != nil || response.Remote == nil || response.Local != nil {
+					t.Fatalf("missing local image = %#v, %v", response, err)
+				}
+			} else if !errors.Is(err, tc.localErr) {
+				t.Fatalf("Inspect() error = %v, want %v", err, tc.localErr)
+			}
+		})
 	}
 }
 

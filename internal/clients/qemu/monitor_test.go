@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -551,6 +552,32 @@ func TestQMPMonitorSendsHumanCommandAndReturnsText(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestQMPNetworkLinkBeforeGuestExecution(t *testing.T) {
+	request := StartRequest{Name: "node", Architecture: "x86_64", CPUs: 1, MemoryMiB: 512,
+		NICs: []NIC{{AttachmentID: "lab", Slot: 2, DeviceID: "nic-device-2", NetdevID: "nic-netdev-2", Tap: "tap", LinkDown: true}},
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "-S") {
+		t.Fatalf("launch must wait for the disconnected link: %q", args)
+	}
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{command: "set_link", arguments: map[string]any{"name": "nic-device-2", "up": false}, result: map[string]any{}},
+		qmpTestReply{command: "cont", result: map[string]any{}},
+		qmpTestReply{command: "set_link", arguments: map[string]any{"name": "nic-device-2", "up": true}, result: map[string]any{}},
+	)
+	client := &Live{Monitor: qmpMonitor{dial: dial}}
+	if err := client.configureOneShotBoot(t.Context(), request, Runtime{QMPPath: "ignored"}, "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.setLink(t.Context(), "ignored", "nic-device-2", true); err != nil {
+		t.Fatal(err)
+	}
+	wait()
 }
 
 func TestQMPMonitorObservesNestedManagedNICAndNetdevIdentity(t *testing.T) {

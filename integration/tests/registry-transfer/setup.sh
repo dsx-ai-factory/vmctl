@@ -16,7 +16,6 @@ readonly REGISTRY_HOST="127.0.0.1:$REGISTRY_PORT"
 readonly REGISTRY_REFERENCE="$REGISTRY_HOST/vm/integration-large:acceptance"
 readonly REGISTRY_USERNAME="vm-integration"
 readonly REGISTRY_PASSWORD="registry-test-password"
-readonly IMAGE_TAG="integration/registry-transfer/large"
 readonly IMAGE_BUILD_DIR="$TEST_DIR/images/large"
 readonly LAYER_SIZE_BYTES=4294967297
 readonly MINIMUM_FREE_BYTES=$((24 * 1024 * 1024 * 1024))
@@ -75,20 +74,25 @@ fi
 
 printf '%s\n' "$REGISTRY_PASSWORD" | vm image login "$REGISTRY_HOST" \
   --username "$REGISTRY_USERNAME" --password-stdin >/dev/null
+if printf '%s\n' 'incorrect-test-password' | vm login "$REGISTRY_HOST" \
+    --username "$REGISTRY_USERNAME" --password-stdin; then
+  printf 'registry-transfer: login accepted an incorrect password\n' >&2
+  exit 1
+fi
 
 remove_build_output
-vm image build -t "$IMAGE_TAG" \
+vm image build -t "$REGISTRY_REFERENCE" \
   --arg "registry_layer_size_bytes=$LAYER_SIZE_BYTES" \
   "$IMAGE_BUILD_DIR"
 remove_build_output
 
-expected_hash=$(vm image layers "$IMAGE_TAG")
+expected_hash=$(vm image layers "$REGISTRY_REFERENCE")
 if [[ ! "$expected_hash" =~ ^sha256:[0-9a-f]{64}$ ]]; then
   printf 'registry-transfer build returned an invalid image hash: %s\n' \
     "$expected_hash" >&2
   exit 1
 fi
-if ! manifest_digest=$(vm image push "$IMAGE_TAG" "$REGISTRY_REFERENCE"); then
+if ! manifest_digest=$(vm push "$REGISTRY_REFERENCE"); then
   printf 'registry-transfer: registry journal after failed push follows\n' >&2
   if ! journal=$(vm shell registry -- sudo journalctl \
       --unit vm-integration-registry --no-pager --lines 200); then

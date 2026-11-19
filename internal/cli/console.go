@@ -25,21 +25,28 @@ func (c *CLI) machineConsole(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm machine console", "vm machine console <machine>"))
 	}
-	service := c.machineApplicationService()
-	if service.Console == nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine interactive console capability is unavailable"})
-	}
-	response, err := service.Console(ctx, app.MachineTargetRequest{Target: args[0]})
-	if err != nil {
+	if err := c.connectMachineConsole(ctx, args[0]); err != nil {
 		return c.fail(err)
 	}
+	return 0
+}
+
+func (c *CLI) connectMachineConsole(ctx context.Context, target string) error {
+	service := c.machineApplicationService()
+	if service.Console == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine interactive console capability is unavailable"}
+	}
+	response, err := service.Console(ctx, app.MachineTargetRequest{Target: target})
+	if err != nil {
+		return err
+	}
 	if err := attachMachineConsole(ctx, response.Machine.Name, response.Connection, c.Stdin, c.Stdout, c.Stderr); err != nil {
-		return c.fail(&diagnostic.Error{
+		return &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "machine interactive console ended unexpectedly",
 			Fields: []diagnostic.Field{{Label: "machine", Value: response.Machine.Name}}, Cause: err,
-		})
+		}
 	}
-	return 0
+	return nil
 }
 
 func attachMachineConsole(ctx context.Context, machine string, connection io.ReadWriteCloser, input io.Reader, output, notices io.Writer) (returnErr error) {

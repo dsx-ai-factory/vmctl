@@ -101,9 +101,9 @@ type NetworkLinkTargetRequest struct {
 }
 
 type NetworkObservation struct {
-	Network domain.Network
-	Export  *domain.NetworkExport
-	Runtime domain.ExportRuntimeState
+	Network domain.Network            `json:"network"`
+	Export  *domain.NetworkExport     `json:"export,omitempty"`
+	Runtime domain.ExportRuntimeState `json:"runtime,omitempty"`
 }
 
 type NetworkResponse struct {

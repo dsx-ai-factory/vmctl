@@ -44,7 +44,7 @@ state-directory `flock` also preserves exclusion with explicitly privileged
 commands running in a separate process. Process exit releases the kernel claim;
 the empty lock file remains so the same machine ID always selects the same
 inode. Claims for different machines are independent, and composite operations
-such as restart and forced detach retain one claim across all of their phases.
+such as restart and network link changes retain one claim across all of their phases.
 Daemon force-stop and forced-restart requests cancel graceful control waits for
 the same canonical machine before waiting for this claim. They acquire the
 claim normally after the predecessor finishes bounded finalization. Different
@@ -71,7 +71,7 @@ catalog record.
 | pause / unpause | Recheck the required state, perform QMP control, then transactionally save the result state. | A concurrent state change fails before QMP. A state-write failure after QMP directs runtime inspection. |
 | publish / unpublish | Snapshot machine lifecycle and publications; recheck it; mutate live forwarding when needed; update the saved publication list. | Publish rolls back runtime after a failed save. Unpublish reports disagreement when its save fails after runtime removal. Stopped-machine clearing changes saved state only. |
 | network attach | Validate ownership, state, capacity, topology, and duplicate intent; prepare one TAP; save desired plus `prepared` runtime state; add the QEMU netdev/device; save `attached`. Stopped machines update intent only. | Pre-save failure releases the prepared TAP. QMP or final-save uncertainty retains inspectable `prepared` state. `vm network reconcile --machine` verifies boot, QEMU device/netdev, and owned TAP effects before completing, cleaning, or requiring stop/start. |
-| network detach | Validate ownership and presence. Stopped machines update intent only. Running machines require confirmation or `--force`, stop or kill the guest, remove intent while stopped, then start it. | A removal-save failure leaves the guest stopped with old intent. A restart failure leaves it stopped with the NIC absent. |
+| network detach | Validate ownership and presence. Save the desired link state. On a running machine, record a pending change, set the NIC link down through QMP, and acknowledge it. Attaching the same network reconnects the NIC. | The NIC keeps its slot, MAC, and TAP. After interruption the operation can reapply its saved link state. A cold start applies it before guest execution. |
 | stack NIC reconcile | Preflight every existing stack machine. Live-attach appended NICs when supported; otherwise stop or kill once, replace the complete stopped intent, and start. | Confirmation failure causes no effects. Earlier machines remain converged if a later change fails; stopped saved intent makes retry idempotent. |
 | rm | Snapshot identity, ownership, lifecycle, publications, and storage; validate explicit force/ownership policy; optionally clear publications and kill runtime; remove the row; remove storage. | Concurrent change fails before effects. Later failures can leave safe partial progress. Storage failure diagnoses an orphan after row removal. |
 

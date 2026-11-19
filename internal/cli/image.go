@@ -85,9 +85,15 @@ func parseImageBuildArguments(raw []string) (map[string]string, error) {
 	return arguments, nil
 }
 
-func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool, commandName string) int {
+func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool, commandName, format string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments(commandName, args, commandName+" [-q]"))
+	}
+	if err := validateOutputFormat(commandName, format); err != nil {
+		return c.usageFail(err)
+	}
+	if quiet && format == "json" {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "quiet and JSON output cannot be combined", Fields: []diagnostic.Field{{Label: "command", Value: commandName}}})
 	}
 	service := c.imageApplicationService()
 	if service.List == nil {
@@ -98,6 +104,9 @@ func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool, command
 		return c.fail(err)
 	}
 	images := response.Images
+	if format == "json" {
+		return c.writeJSON(nonNilList(images))
+	}
 	if quiet {
 		for _, image := range images {
 			c.printStdout(image.Hash)

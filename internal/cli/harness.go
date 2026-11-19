@@ -104,6 +104,38 @@ func commandLeaf(name, usage, argsUsage string, operation func(context.Context, 
 	}
 }
 
+func outputFormatFlag(defaultFormat string) urfavecli.Flag {
+	return stringOption("format", defaultFormat, "output format: text or json")
+}
+
+func validateOutputFormat(command, format string) error {
+	if format == "json" || format == "text" {
+		return nil
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: "output format is invalid",
+		Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "received format", Value: format}, {Label: "expected", Value: "text or json"}},
+	}
+}
+
+func outputCommand(name, usage, argsUsage, defaultFormat string, operation func(context.Context, []string, string) int, options ...urfavecli.Flag) *urfavecli.Command {
+	cmd := commandLeaf(name, usage, argsUsage, func(ctx context.Context, command *urfavecli.Command) int {
+		return operation(ctx, command.Args().Slice(), command.String("format"))
+	}, append(options, outputFormatFlag(defaultFormat))...)
+	cmd.Before = func(ctx context.Context, command *urfavecli.Command) (context.Context, error) {
+		if err := validateOutputFormat(command.FullName(), command.String("format")); err != nil {
+			return ctx, &commandExit{code: 2, cause: err}
+		}
+		return ctx, nil
+	}
+	return cmd
+}
+
+func withAliases(command *urfavecli.Command, aliases ...string) *urfavecli.Command {
+	command.Aliases = append(command.Aliases, aliases...)
+	return command
+}
+
 func commandAliases(name string) []string {
 	if name == "list" {
 		return []string{"ls"}

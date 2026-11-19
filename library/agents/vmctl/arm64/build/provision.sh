@@ -10,6 +10,10 @@ readonly VM_USER_ID="$(id -u vm)"
 export DEBIAN_FRONTEND=noninteractive
 
 cloud-init status --wait
+if [[ ! -c /dev/kvm || ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  printf '%s\n' 'nested KVM is unavailable in the ARM64 image builder' >&2
+  exit 1
+fi
 
 grow_output=''
 if ! grow_output=$(growpart /dev/vda 1 2>&1); then
@@ -34,7 +38,7 @@ apt-get install -y --no-install-recommends golang-go build-essential just ripgre
   GOTOOLCHAIN=go1.26.10 CGO_ENABLED=0 go build -buildvcs=false -trimpath \
     -o /usr/local/bin/vm ./cmd/vm
 )
-/usr/local/bin/vm host deps --install --build-tools
+/usr/local/bin/vm host deps --install --build-tools --native-devices
 usermod --append --groups kvm vm
 loginctl enable-linger vm
 /usr/local/bin/vm host setup --apply --skip-deps --device-builds --user-id "$VM_USER_ID"

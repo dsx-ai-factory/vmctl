@@ -13,12 +13,10 @@ import (
 )
 
 type AttachMachineNetwork func(context.Context, AttachMachineNetworkRequest) (MachineResponse, error)
-type CheckMachineNetworkDetach func(context.Context, CheckMachineNetworkDetachRequest) (CheckMachineNetworkDetachResponse, error)
 type DetachMachineNetwork func(context.Context, DetachMachineNetworkRequest) (MachineResponse, error)
 
 type AttachResolvedMachineNetwork func(context.Context, string, domain.MachineNIC) (domain.Machine, error)
-type DetachResolvedMachineNetwork func(context.Context, string, string, bool) (domain.Machine, error)
-type MachineNetworkDetachRequiresRestart func(context.Context, string, string) (bool, error)
+type DetachResolvedMachineNetwork func(context.Context, string, string) (domain.Machine, error)
 
 type AttachMachineNetworkRequest struct {
 	Network string
@@ -27,21 +25,9 @@ type AttachMachineNetworkRequest struct {
 	MAC     string
 }
 
-type CheckMachineNetworkDetachRequest struct {
-	Network string
-	Target  string
-}
-
-type CheckMachineNetworkDetachResponse struct {
-	Network         domain.Network
-	Machine         domain.Machine
-	RequiresRestart bool
-}
-
 type DetachMachineNetworkRequest struct {
 	Network string
 	Target  string
-	Force   bool
 }
 
 func (s machineApplication) attachNetwork(ctx context.Context, request AttachMachineNetworkRequest) (MachineResponse, error) {
@@ -52,6 +38,12 @@ func (s machineApplication) attachNetwork(ctx context.Context, request AttachMac
 	nic := domain.MachineNIC{
 		NetworkID: resolvedNetwork.ID, NetworkName: resolvedNetwork.Name,
 		MAC: network.MACForAttachment(machine.ID, resolvedNetwork.ID),
+	}
+	for _, existing := range machine.NICs {
+		if existing.NetworkID == resolvedNetwork.ID {
+			nic.MAC = existing.MAC
+			break
+		}
 	}
 	if request.IP != "" {
 		prefix, parseErr := netip.ParsePrefix(request.IP)
@@ -81,21 +73,6 @@ func (s machineApplication) attachNetwork(ctx context.Context, request AttachMac
 	return MachineResponse{Machine: updated}, nil
 }
 
-func (s machineApplication) checkDetachNetwork(ctx context.Context, request CheckMachineNetworkDetachRequest) (CheckMachineNetworkDetachResponse, error) {
-	resolvedNetwork, machine, err := s.resolveNetworkAndMachine(ctx, request.Network, request.Target)
-	if err != nil {
-		return CheckMachineNetworkDetachResponse{}, err
-	}
-	if s.config.DetachRequiresRestart == nil {
-		return CheckMachineNetworkDetachResponse{}, unavailableMachineOperation("check network detach")
-	}
-	restart, err := s.config.DetachRequiresRestart(ctx, machine.ID, resolvedNetwork.ID)
-	if err != nil {
-		return CheckMachineNetworkDetachResponse{}, err
-	}
-	return CheckMachineNetworkDetachResponse{Network: resolvedNetwork, Machine: machine, RequiresRestart: restart}, nil
-}
-
 func (s machineApplication) detachNetwork(ctx context.Context, request DetachMachineNetworkRequest) (MachineResponse, error) {
 	if s.config.ResolveNetwork == nil || s.config.DetachNetworkResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("detach network")
@@ -106,7 +83,7 @@ func (s machineApplication) detachNetwork(ctx context.Context, request DetachMac
 	}
 	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
-	updated, err := s.config.DetachNetworkResolved(opCtx, request.Target, resolvedNetwork.ID, request.Force)
+	updated, err := s.config.DetachNetworkResolved(opCtx, request.Target, resolvedNetwork.ID)
 	if err != nil {
 		return MachineResponse{}, err
 	}

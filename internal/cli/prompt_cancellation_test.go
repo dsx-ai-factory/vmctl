@@ -28,10 +28,6 @@ func cancellablePromptCases() []promptCancellationCase {
 			_, err := c.confirmStackGuestRestarts(ctx, []string{"node"})
 			return err
 		}},
-		{name: "network restart", stage: "read guest restart confirmation", run: func(ctx context.Context, c *CLI) error {
-			_, err := c.confirmGuestRestart(ctx, "network", "node")
-			return err
-		}},
 		{name: "peer fingerprint", stage: "read fingerprint confirmation", run: func(ctx context.Context, c *CLI) error {
 			_, err := c.confirmFingerprint(ctx, "fingerprint")
 			return err

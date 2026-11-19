@@ -5,10 +5,15 @@ package domain
 
 import (
 	"fmt"
+	"net"
+	"net/netip"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
@@ -118,6 +123,43 @@ type PortPublication struct {
 	Protocol      string `json:"protocol"`
 }
 
+// PublicationEndpoint identifies the host listener independently of its guest destination.
+type PublicationEndpoint struct {
+	Address  string
+	Port     int
+	Protocol string
+}
+
+func ParsePublicationAddress(address string) (netip.Addr, error) {
+	parsed, err := netip.ParseAddr(address)
+	if err != nil || parsed.Zone() != "" {
+		return netip.Addr{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication bind address is invalid",
+			Fields: []diagnostic.Field{{Label: "received address", Value: address}, {Label: "expected", Value: "numeric IPv4 or IPv6 address without a zone"}}, Cause: err}
+	}
+	return parsed.Unmap(), nil
+}
+
+func (p PortPublication) Endpoint() PublicationEndpoint {
+	return PublicationEndpoint{Address: p.ListenAddress, Port: p.HostPort, Protocol: p.Protocol}
+}
+
+func (e PublicationEndpoint) HostPort() string {
+	return net.JoinHostPort(e.Address, strconv.Itoa(e.Port))
+}
+
+func (e PublicationEndpoint) ConflictsWith(other PublicationEndpoint) bool {
+	if e.Port != other.Port || e.Protocol != other.Protocol {
+		return false
+	}
+	if e.Address == other.Address {
+		return true
+	}
+	if strings.Contains(e.Address, ":") != strings.Contains(other.Address, ":") {
+		return false
+	}
+	return e.Address == "0.0.0.0" || other.Address == "0.0.0.0" || e.Address == "::" || other.Address == "::"
+}
+
 // RuntimeVolumeAttachments records the ordered attachments used by a launch.
 // A nil record means an older runtime has no launch evidence; an empty record
 // means the runtime was launched without volumes.
@@ -168,6 +210,7 @@ const (
 )
 
 type MachineNIC struct {
+	LinkDown       bool   `json:"link_down,omitempty"`
 	AttachmentName string `json:"attachment_name,omitempty"`
 	NativeDevice   string `json:"native_device,omitempty"`
 	AttachmentID   string `json:"attachment_id"`
@@ -273,8 +316,9 @@ type RuntimeNIC struct {
 type RuntimeNICPhase string
 
 const (
-	RuntimeNICPrepared RuntimeNICPhase = "prepared"
-	RuntimeNICAttached RuntimeNICPhase = "attached"
+	RuntimeNICPrepared    RuntimeNICPhase = "prepared"
+	RuntimeNICAttached    RuntimeNICPhase = "attached"
+	RuntimeNICLinkPending RuntimeNICPhase = "link-pending"
 )
 
 // GuestNICCount excludes native device uplinks, which consume no managed PCI NIC slot.

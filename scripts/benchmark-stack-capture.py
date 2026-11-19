@@ -34,7 +34,7 @@ run.mkdir(mode=0o700)
 output = run / 'checkpoint'
 
 def members():
-    doc = json.loads(subprocess.check_output(['vm', 'ps', '--format', 'json']))
+    doc = json.loads(subprocess.check_output(['vm', 'ps', '-a', '--format', 'json']))
     return [{k:m.get(k) for k in ('id','name','state','disk_path')} | {'pid':(m.get('runtime') or {}).get('pid')} for m in doc['machines'] if m.get('stack')==args.stack]
 
 def health():

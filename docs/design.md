@@ -84,18 +84,21 @@ SPDX-License-Identifier: MIT
   preserve images used by any machine and required backing disk layers, and leave
   machines, networks, and volumes intact. See [cleanup
   commands](subcommand-debug-logs.md#clean-up-saved-failures-and-unused-images).
-- `vm ps -q` prints canonical machine UUIDs only. `vm rm` accepts one or
-  more targets, allowing `vm rm $(vm ps -q)` for bulk cleanup. Passing
-  `-f` immediately terminates running or frozen targets before removing them.
+- `vm ps` lists running and frozen machines. `vm ps -a` (or `--all`) also
+  includes stopped machines. Add `-q` to print only canonical machine UUIDs.
+  For bulk cleanup after stopping the machines, use `vm rm $(vm ps -a -q)`.
+  Passing `-f` to `vm rm` immediately terminates running or frozen targets
+  before removing them.
 - `vm ps --columns <names>` selects and orders text fields, overriding the
   nearest `.vm.cfg` `output.ps.columns` preference. `disk-used` is fresh host
   allocation for the machine-owned writable overlay only; `disk-capacity` is
   its guest-visible virtual capacity. `vm ps --format json` ignores text-column
   preferences and returns complete machine snapshots with both observations.
-- `vm run` is detached. The parser recognizes `--attach`, but the current
-  runtime rejects it with an unsupported diagnostic before mutation; there is
-  no run-time foreground attachment contract. A running machine has the
-  separate `vm machine console <machine>` attachment command.
+- `vm run <image>` starts a VM in the background and prints its ID.
+  `--detach` (or `-d`) selects this mode explicitly. Use
+  `vm run --attach <image>` to open the serial console after startup.
+  Type `~.` at the start of a line to leave the console and keep the VM running.
+  Reconnect with `vm machine console <machine>`.
 - `vm shell <machine>` opens an interactive shell over a host-private transport
   and must not require the caller to know the guest IP address. Supplying a
   `--` followed by a command and its arguments after the machine, for example
@@ -244,12 +247,13 @@ SPDX-License-Identifier: MIT
   timestamp, path, and internal database ID.
   Identical rebuilds therefore advance the local version while sharing one
   immutable artifact. See [image-transfer.md](image-transfer.md).
-- `vm image export` writes a verified, gzip-compressed `.vmi` chain by name or
-  hash. Its optional `--flatten` mode derives a parentless, standalone sparse
-  QCOW2 and exports it as one layer without registering it locally. `vm image
-  import` verifies every layer and atomically publishes the artifact's top hash
-  under a locally allocated name version; moving an existing name requires
-  explicit `--replace`.
+- `vm image save` (alias for `vm image export`) writes a verified,
+  zstd-compressed `.vmi` chain by name or hash. With `--flatten` it writes a
+  standalone sparse QCOW2 as one layer without registering the derived image.
+  `vm image load` (alias for
+  `vm image import`) verifies every layer and atomically publishes the
+  artifact's top hash under a locally allocated name version. Moving an
+  existing name requires `--replace`.
 - Creating or running a machine resolves its configured image name to the
   current version once. The machine retains the human-facing name and pins the
   resolved version identity for its qcow2 backing chain. Later rebuilds advance

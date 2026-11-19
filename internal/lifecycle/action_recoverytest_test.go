@@ -1010,7 +1010,7 @@ func TestMachineUnpublishRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			return fixture
 		},
 		Run: func(ctx context.Context, fixture publicationRecoveryFixture) error {
-			_, err := fixture.service.Unpublish(ctx, fixture.publication.HostPort)
+			_, err := fixture.service.Unpublish(ctx, fixture.publication.Endpoint())
 			return err
 		},
 		AcceptRecoveryError: func(err error) bool { return errors.Is(err, ErrPublicationNotFound) },

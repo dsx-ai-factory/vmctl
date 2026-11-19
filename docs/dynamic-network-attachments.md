@@ -5,14 +5,16 @@ SPDX-License-Identifier: MIT
 
 # Dynamic network attachments
 
-Managed flat-L2 networks can be attached to and detached from an existing
-machine:
+Use `vm network connect` to attach a managed Ethernet network to a standalone
+VM. Use `vm network disconnect` to bring its link down, then reconnect to
+bring the same interface back up. The `attach` and `detach` spellings are
+also supported.
 
 ```sh
-vm network attach lab node
-vm network attach --ip 10.80.0.12/24 --mac 02:00:00:80:00:12 dataplane node
-vm network detach dataplane node
-vm network detach --force dataplane node
+vm network connect lab node
+vm network connect --ip 10.80.0.12/24 --mac 02:00:00:80:00:12 dataplane node
+vm network disconnect dataplane node
+vm network connect dataplane node
 ```
 
 `ip` remains guest-address intent metadata. Attaching a NIC does not configure
@@ -76,19 +78,18 @@ runtime cannot receive an attachment prepared for an earlier boot.
 Other architectures, machine types, and NIC models can still attach a network
 while stopped, but do not claim live-attach support.
 
-## Detach and guest restart
+## Disconnect and reconnect a NIC
 
-Detaching from a running machine always recycles the guest. The normal command
-requires an interactive confirmation, requests a graceful guest shutdown,
-removes the desired attachment while stopped, and starts the guest again.
-Non-interactive callers must use `--force`; that option skips confirmation and
-force-stops QEMU before applying the same intent update and restart. No detach
-operation reboots the physical host.
+Use `vm network detach <network> <machine>` to bring the guest NIC's link
+down. The VM keeps running with the same PCI device, MAC address, and TAP.
+The saved link state also applies on the next boot. Use
+`vm network attach <network> <machine>` to bring that link up again with its
+original settings. The legacy `detach --force` spelling has the same effect.
 
-If the restart fails after the saved attachment is removed, the machine stays
-stopped with the network absent and the diagnostic directs the caller to run
-`vm start`. If saving the removal fails after shutdown, the machine stays
-stopped with its original desired NIC set.
+Inspect the NIC's `link_down` field with `vm inspect <machine>`. If the
+runtime update was interrupted, the saved runtime phase is `link-pending`.
+Repeat the network command to finish the update. On supported runtimes,
+`vm network reconcile --machine <machine>` also reapplies a pending change.
 
 Frozen machines must be unfrozen first. Imperative attach and detach reject
 stack-managed machines; edit and redeploy the stack instead. `vm stack up`
@@ -122,7 +123,9 @@ amd64 acceptance host with KVM when available and TCG otherwise. It uses the
 repository-built `vm` CLI to boot an x86_64/Q35 node and peer, attach the
 node's second NIC live, discover it in the guest by its requested MAC,
 configure addresses, and verify bidirectional Ethernet traffic. It reconciles
-the attached NIC twice, detaches it through the documented restart path,
+the attached NIC twice, removes it by redeploying the stack manifest,
 proves the guest NIC and old TAP are absent, and repeats the attach path before
-final cleanup. Deterministic protocol and lifecycle tests inject the partial
+final cleanup. A standalone guest then disconnects and reconnects its network
+without changing its boot ID. The test checks guest carrier and connectivity.
+Deterministic protocol and lifecycle tests inject the partial
 QMP, TAP, and saved-state boundaries that the live case cannot safely force.

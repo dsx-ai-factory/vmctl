@@ -6,9 +6,11 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -319,8 +321,10 @@ func TestDockerAlignedCommandTree(t *testing.T) {
 	if machine == nil {
 		t.Fatal("machine command is missing")
 	}
-	if commandAtPath(machine, []string{"cp"}) != nil {
-		t.Error("machine cp command is still registered")
+	for _, name := range []string{"create", "run", "ls", "list", "inspect", "start", "stop", "restart", "pause", "unpause", "kill", "rm", "clone", "health", "logs", "cp", "shell", "console", "detach-config-drive"} {
+		if commandAtPath(machine, []string{name}) == nil {
+			t.Errorf("machine %s command is missing", name)
+		}
 	}
 }
 
@@ -365,7 +369,7 @@ func TestRemovedDockerSupersededSpellingsFail(t *testing.T) {
 		{args: []string{"destroy", "node"}, want: "unknown command"},
 		{args: []string{"freeze", "node"}, want: "unknown command"},
 		{args: []string{"unfreeze", "node"}, want: "unknown command"},
-		{args: []string{"machine", "cp", "node:/tmp/source", "./destination"}, want: "unknown machine command"},
+		{args: []string{"machine", "unrecognized"}, want: "unknown machine command"},
 		{args: []string{"image", "delete", "base"}, want: "unknown image command"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -449,7 +453,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0\nstate schema: 63\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4, 5\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0\nstate schema: 65\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4, 5\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -467,7 +471,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\",\"0.5\",\"0.6\",\"0.7\",\"1.0\"],\"stateSchema\":63,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4,5],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\",\"0.4\",\"0.5\",\"0.6\",\"0.7\",\"1.0\"],\"stateSchema\":65,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4,5],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -485,7 +489,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0\nstate schema: 63\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4, 5\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0\nstate schema: 65\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4, 5\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -522,8 +526,9 @@ func TestAcceleratorOptionIsOnlyExposedByStart(t *testing.T) {
 		}
 	}
 	walk(nil, newTestCLI(io.Discard, io.Discard).harness().Commands)
-	if len(paths) != 1 || paths[0] != "start" {
-		t.Fatalf("commands with --accelerator = %v, want [start]", paths)
+	sort.Strings(paths)
+	if strings.Join(paths, ", ") != "machine start, start" {
+		t.Fatalf("commands with --accelerator = %v, want [machine start, start]", paths)
 	}
 }
 
@@ -828,11 +833,11 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"ps"}); code != 0 {
-		t.Fatalf("ps code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"ps", "-a"}); code != 0 {
+		t.Fatalf("ps -a code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "node") || !strings.Contains(output, "copy") {
-		t.Fatalf("ps output missing machines: %q", output)
+		t.Fatalf("ps -a output missing machines: %q", output)
 	}
 
 	stdout.Reset()
@@ -848,33 +853,79 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 }
 
+func TestCreateAndRunGenerateUniqueMachineNames(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	defer closeTestStore(t, c.Store)
+	c.Backend = &fakeVMBackend{}
+	c.Disk = fakeDiskCloner{path: filepath.Join(t.TempDir(), "disk.qcow2")}
+	c.Network, c.Reconciler = nil, nil
+	image := publishMachineSpecImage(t, c.Store, "test/node", false)
+
+	names := make(map[string]bool)
+	for _, tt := range []struct {
+		args  []string
+		state domain.MachineState
+	}{
+		{[]string{"create"}, domain.MachineStopped},
+		{[]string{"run", image.Tag}, domain.MachineRunning},
+	} {
+		stdout.Reset()
+		if code := c.Run(t.Context(), tt.args); code != 0 {
+			t.Fatalf("%v = %d, stderr = %q", tt.args, code, stderr.String())
+		}
+		id := strings.TrimSpace(stdout.String())
+		machine, err := c.Store.Resolve(t.Context(), id)
+		if err != nil {
+			t.Fatalf("resolve output of %v: %v", tt.args, err)
+		}
+		if machine.ID != id || machine.State != tt.state {
+			t.Fatalf("%v returned %q for machine %q in state %q, want %q", tt.args, id, machine.ID, machine.State, tt.state)
+		}
+		if machine.Name == "" || machine.Name == id || names[machine.Name] {
+			t.Fatalf("%v assigned invalid or duplicate name %q", tt.args, machine.Name)
+		}
+		names[machine.Name] = true
+		byName, err := c.Store.Resolve(t.Context(), machine.Name)
+		if err != nil || byName.ID != id {
+			t.Fatalf("resolve generated name %q = %q, %v; want %q", machine.Name, byName.ID, err, id)
+		}
+	}
+}
+
 func TestMachineListDisplaysCreatedTimeAndRuntimeStatus(t *testing.T) {
 	now := time.Date(2026, time.September, 2, 20, 45, 0, 0, time.UTC)
 	createdAt := time.Date(2026, time.September, 1, 15, 30, 0, 0, time.UTC)
 	startedAt := now.Add(-2*time.Hour - 15*time.Minute - 42*time.Second)
-	machines := []domain.Machine{
-		{ID: "aaaaaaaa-0000-4000-8000-000000000000", Name: "running", Image: "ubuntu", State: domain.MachineRunning, Runtime: &domain.Runtime{StartedAt: startedAt}, CreatedAt: createdAt},
-		{ID: "bbbbbbbb-0000-4000-8000-000000000000", Name: "frozen", Image: "ubuntu", State: domain.MachineFrozen, Runtime: &domain.Runtime{StartedAt: startedAt}, CreatedAt: createdAt},
-		{ID: "cccccccc-0000-4000-8000-000000000000", Name: "stopped", Image: "ubuntu", State: domain.MachineStopped, CreatedAt: createdAt},
-	}
-	var stdout, stderr bytes.Buffer
-	c := NewWithRuntimeFactory(&stdout, &stderr, func(_ context.Context, scope app.Scope) (app.Runtime, error) {
-		return app.Runtime{
-			StateDir: scope.StateDir,
-			Machines: app.MachineService{List: func(context.Context, app.ListMachinesRequest) (app.ListMachinesResponse, error) {
-				return app.ListMachinesResponse{Machines: machines}, nil
-			}},
-			Close: func() error { return nil },
-		}, nil
+	service := app.NewMachineService(app.MachineServiceConfig{
+		ListResolved: func(context.Context) ([]domain.Machine, error) {
+			return []domain.Machine{
+				{ID: "aaaaaaaa-0000-4000-8000-000000000000", Name: "running", Image: "ubuntu", State: domain.MachineRunning, Runtime: &domain.Runtime{StartedAt: startedAt}, CreatedAt: createdAt},
+				{ID: "bbbbbbbb-0000-4000-8000-000000000000", Name: "frozen", Image: "ubuntu", State: domain.MachineFrozen, Runtime: &domain.Runtime{StartedAt: startedAt}, CreatedAt: createdAt},
+				{ID: "cccccccc-0000-4000-8000-000000000000", Name: "stopped", Image: "ubuntu", State: domain.MachineStopped, CreatedAt: createdAt},
+			}, nil
+		},
 	})
+	c, stdout, stderr := machineListTestCommand(t, service.List)
 	c.Now = func() time.Time { return now }
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
-		t.Fatalf("ps code = %d, stderr = %q", code, stderr.String())
-	}
-	output := stdout.String()
-	for _, want := range []string{"CREATED", "STATUS", "2026-09-01T15:30:00Z", "Up 2h15m", "Up 2h15m (Frozen)", "Stopped"} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("ps output missing %q:\n%s", want, output)
+	for _, all := range []bool{false, true} {
+		stdout.Reset()
+		args := []string{"--state-dir", t.TempDir(), "ps"}
+		if all {
+			args = append(args, "--all")
+		}
+		if code := c.Run(t.Context(), args); code != 0 {
+			t.Fatalf("%v code = %d, stderr = %q", args, code, stderr.String())
+		}
+		output := stdout.String()
+		for _, want := range []string{"CREATED", "STATUS", "2026-09-01T15:30:00Z", "running", "Up 2h15m", "Up 2h15m (Frozen)"} {
+			if !strings.Contains(output, want) {
+				t.Fatalf("%v output missing %q:\n%s", args, want, output)
+			}
+		}
+		if strings.Contains(output, "Stopped") != all {
+			t.Fatalf("%v should show stopped = %t, got:\n%s", args, all, output)
 		}
 	}
 }
@@ -933,20 +984,26 @@ func TestQuietPSFeedsMultiMachineRM(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"ps", "-q"}); code != 0 {
 		t.Fatalf("ps -q code = %d, stderr = %q", code, stderr.String())
 	}
+	if stdout.Len() != 0 {
+		t.Fatalf("ps -q returned stopped machines: %q", stdout.String())
+	}
+	if code := c.Run(t.Context(), []string{"ps", "-a", "-q"}); code != 0 {
+		t.Fatalf("ps -a -q code = %d, stderr = %q", code, stderr.String())
+	}
 	ids := strings.Fields(stdout.String())
 	if len(ids) != 3 {
-		t.Fatalf("ls -q returned %d IDs, want 3: %q", len(ids), stdout.String())
+		t.Fatalf("ps -a -q returned %d IDs, want 3: %q", len(ids), stdout.String())
 	}
 	for _, id := range ids {
 		if len(id) != 36 {
-			t.Fatalf("ls -q returned non-canonical ID %q", id)
+			t.Fatalf("ps -a -q returned non-canonical ID %q", id)
 		}
 	}
 
 	stdout.Reset()
 	rmArgs := append([]string{"rm"}, ids...)
 	if code := c.Run(t.Context(), rmArgs); code != 0 {
-		t.Fatalf("rm $(vm ps -q) code = %d, stderr = %q", code, stderr.String())
+		t.Fatalf("rm $(vm ps -a -q) code = %d, stderr = %q", code, stderr.String())
 	}
 	machines, err := c.Store.List(t.Context())
 	if err != nil {
@@ -1120,13 +1177,34 @@ func TestPublishListUnpublishAndForceRM(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"publish", "ls", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
 		t.Fatalf("publish list code/output = %d %q", code, stdout.String())
 	}
+	if code := c.Run(t.Context(), []string{"publish", "127.0.0.2:8888:web:53/udp"}); code != 0 {
+		t.Fatalf("publish UDP = %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"publish", "ls", "--format", "json", "web"}); code != 0 {
+		t.Fatalf("publish ls --format json = %d: %s", code, stderr.String())
+	}
+	var entries []publicationView
+	decoder := json.NewDecoder(&stdout)
+	decoder.DisallowUnknownFields()
+	want := domain.PortPublication{ListenAddress: "127.0.0.2", HostPort: 8888, GuestPort: 53, Protocol: "udp"}
+	if err := decoder.Decode(&entries); err != nil || len(entries) != 2 || entries[1].PortPublication != want || entries[1].Machine != "web" || entries[1].MachineID != machine.ID {
+		t.Fatalf("publication JSON = %+v, %v", entries, err)
+	}
+	if code := c.Run(t.Context(), []string{"unpublish", "127.0.0.2:8888/udp"}); code != 0 {
+		t.Fatalf("unpublish UDP = %d: %s", code, stderr.String())
+	}
+	stored, err = c.Store.Resolve(t.Context(), "web")
+	if err != nil || len(stored.Publications) != 1 || stored.Publications[0].Protocol != "tcp" {
+		t.Fatalf("unpublish removed the wrong endpoint: %+v, %v", stored.Publications, err)
+	}
 	if code := c.Run(t.Context(), []string{"rm", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
 		t.Fatalf("ordinary rm code/stderr = %d %q", code, stderr.String())
 	}
 	if code := c.Run(t.Context(), []string{"rm", "-f", "web"}); code != 0 {
 		t.Fatalf("rm -f code = %d, stderr = %q", code, stderr.String())
 	}
-	if len(vmBackend.published) != 1 || len(vmBackend.unpublished) != 1 || len(vmBackend.killed) != 1 {
+	if len(vmBackend.published) != 2 || len(vmBackend.unpublished) != 2 || len(vmBackend.killed) != 1 {
 		t.Fatalf("backend calls = publish %#v unpublish %#v kill %#v", vmBackend.published, vmBackend.unpublished, vmBackend.killed)
 	}
 }
@@ -1528,6 +1606,19 @@ func TestCompletionFollowsDockerAlignedMachineAndImageCommands(t *testing.T) {
 			t.Fatalf("%s completion = %q, want base", command, stdout.String())
 		}
 	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"image", "inspect", "ba"}, "base\n"},
+		{[]string{"images", "inspect", "sha256:b"}, image.Hash + "\n"},
+		{[]string{"image", "inspect", "--remote", "ba"}, ""},
+	} {
+		stdout.Reset()
+		if code := c.complete(t.Context(), tc.args); code != 0 || stdout.String() != tc.want {
+			t.Fatalf("complete(%q) = %d, %q, want %q", tc.args, code, stdout.String(), tc.want)
+		}
+	}
 }
 
 func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
@@ -1549,6 +1640,9 @@ func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
 				sort.Strings(names)
 				var stdout, stderr bytes.Buffer
 				c := newTestCLI(&stdout, &stderr)
+				c.application.Completion.Networks = func(context.Context, app.CompletionRequest) (app.NetworkCompletions, error) {
+					return app.NetworkCompletions{}, nil
+				}
 				args := append(append([]string(nil), path...), "")
 				if code := c.complete(t.Context(), args); code != 0 {
 					t.Fatalf("complete(%q) code = %d, stderr = %q", args, code, stderr.String())
@@ -1601,6 +1695,7 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestStore(t, c.Store) })
 	c.Reconciler = nil
 	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
 		t.Fatal(err)
@@ -1611,6 +1706,16 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	stdout.Reset()
 	if code := c.Run(t.Context(), []string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
 		t.Fatalf("network name completion = %d, %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"__complete", "publish", ""}); code != 0 || stdout.String() != "list\nls\nprovisioning\n" {
+		t.Fatalf("empty publish completion = %d, %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	for _, command := range []string{"publish", "unpublish"} {
+		stdout.Reset()
+		if code := c.Run(t.Context(), []string{"__complete", command, "pro"}); code != 0 || stdout.String() != "provisioning\n" {
+			t.Fatalf("%s network completion = %d, %q", command, code, stdout.String())
+		}
 	}
 }
 
@@ -1661,6 +1766,48 @@ func TestCompletionScripts(t *testing.T) {
 		if code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
 			t.Fatalf("completion %s = %d, %q, %q", shell, code, stdout.String(), stderr.String())
 		}
+	}
+}
+
+func TestCompletionScriptsPassCurrentPublishArgument(t *testing.T) {
+	// Print a candidate only when the generated adapter passes the current word,
+	// including the empty word immediately after "vm publish ".
+	bin := t.TempDir()
+	const stub = `#!/bin/sh
+if [ "$#" = 3 ] && [ "$1" = __complete ] && [ "$2" = publish ] && [ "$3" = "$VM_TEST_PREFIX" ]; then
+  printf 'provisioning\n'
+fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "vm"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, shell := range []struct{ name, setup, invoke string }{
+		{"bash", "", `COMP_WORDS=(vm publish "$VM_TEST_PREFIX"); COMP_CWORD=2; __vm_complete; printf '%s\n' "${COMPREPLY[@]}"`},
+		{"zsh", "compdef() { :; }\ncompadd() { shift; print -rl -- \"$@\"; }\n", `words=(vm publish "$VM_TEST_PREFIX"); CURRENT=3; PREFIX=$VM_TEST_PREFIX; __vm_complete`},
+		{"fish", "", `complete -C "vm publish $VM_TEST_PREFIX"`},
+	} {
+		t.Run(shell.name, func(t *testing.T) {
+			path, err := exec.LookPath(shell.name)
+			if errors.Is(err, exec.ErrNotFound) {
+				t.Skipf("%s is unavailable", shell.name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var script, stderr bytes.Buffer
+			if code := newTestCLI(&script, &stderr).Run(t.Context(), []string{"completion", shell.name}); code != 0 {
+				t.Fatalf("generate completion: code %d, stderr %q", code, &stderr)
+			}
+			for _, prefix := range []string{"", "pro"} {
+				cmd := exec.CommandContext(t.Context(), path, "-c", shell.setup+script.String()+shell.invoke)
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bin, "VM_TEST_PREFIX=" + prefix}
+				output, err := cmd.CombinedOutput()
+				if err != nil || string(output) != "provisioning\n" {
+					t.Fatalf("complete publish %q: output %q, error %v", prefix, output, err)
+				}
+			}
+		})
 	}
 }
 
@@ -1717,6 +1864,33 @@ func TestUnsupportedOptionIsStructured(t *testing.T) {
 	}
 	if reconciled {
 		t.Fatal("invalid command options reconciled runtime state")
+	}
+}
+
+func TestMachineCreationUsageErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"create empty name", []string{"create", "--name="},
+			"vm: machine name is empty\n  command: vm create\n  option: --name\n  hint: provide a name or omit '--name' to generate one\n"},
+		{"run blank name", []string{"run", "--name", " ", "base"},
+			"vm: machine name is empty\n  command: vm run\n  option: --name\n  hint: provide a name or omit '--name' to generate one\n"},
+		{"run missing image", []string{"run"},
+			"vm: image is required\n  command: vm run\n  usage: vm run [options] <image>\n  expected: one image argument\n"},
+		{"create unexpected argument", []string{"create", "base"},
+			"vm: command does not accept these arguments\n  command: vm create\n  unexpected arguments: base\n  usage: vm create [--name <name>] [--image <image>]\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			c := newTestCLI(&stdout, &stderr)
+			c.Store = state.MustNew(t.TempDir())
+			defer closeTestStore(t, c.Store)
+			if code := c.Run(t.Context(), tt.args); code != 2 || stderr.String() != tt.want {
+				t.Fatalf("Run() = %d, %q; want 2, %q", code, stderr.String(), tt.want)
+			}
+		})
 	}
 }
 

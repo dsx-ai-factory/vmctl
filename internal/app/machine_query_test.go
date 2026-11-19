@@ -43,7 +43,10 @@ func TestMachinePublicationCapabilitiesOwnDeadlines(t *testing.T) {
 			actions = append(actions, "publish "+target)
 			return lifecycle.PublicationResult{Machine: domain.Machine{Name: target}, Publication: got}, nil
 		},
-		UnpublishResolved: func(ctx context.Context, hostPort int) (lifecycle.PublicationResult, error) {
+		UnpublishResolved: func(ctx context.Context, endpoint domain.PublicationEndpoint) (lifecycle.PublicationResult, error) {
+			if endpoint != publication.Endpoint() {
+				t.Fatalf("unpublish endpoint = %+v", endpoint)
+			}
 			if _, ok := ctx.Deadline(); !ok {
 				t.Fatal("unpublish context has no deadline")
 			}
@@ -63,7 +66,7 @@ func TestMachinePublicationCapabilitiesOwnDeadlines(t *testing.T) {
 	if published.Result.Machine.Name != "node" || published.Result.Publication.GuestPort != 80 {
 		t.Fatalf("publish response = %#v", published)
 	}
-	if _, err := service.Unpublish(t.Context(), UnpublishMachinePortRequest{HostPort: 8080}); err != nil {
+	if _, err := service.Unpublish(t.Context(), UnpublishMachinePortRequest{Endpoint: publication.Endpoint()}); err != nil {
 		t.Fatal(err)
 	}
 	listed, err := service.ListPublications(t.Context(), ListMachinePublicationsRequest{Target: "node"})

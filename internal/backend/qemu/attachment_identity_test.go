@@ -17,7 +17,7 @@ func TestStartRequestRetainsNamedAttachmentIdentity(t *testing.T) {
 	machine := domain.Machine{
 		NICs: []domain.MachineNIC{
 			{AttachmentName: "left", AttachmentID: "named:left", NetworkID: "shared", Slot: 2, MAC: "02:00:00:00:00:02"},
-			{AttachmentName: "right", AttachmentID: "named:right", NetworkID: "shared", Slot: 5, MAC: "02:00:00:00:00:05"},
+			{LinkDown: true, AttachmentName: "right", AttachmentID: "named:right", NetworkID: "shared", Slot: 5, MAC: "02:00:00:00:00:05"},
 		},
 		Volumes: []domain.VolumeAttachment{{AttachmentName: "data", AttachmentSlot: &five, VolumeID: "disk-id", Path: "/data.raw"}},
 		Devices: []domain.DeviceAttachment{{Name: "accelerator", Port: "pci0", PCIAddress: "0000:05:00.0", Descriptor: domain.DeviceDescriptor{Ports: map[string]device.PCIInterface{"pci0": {}}}}},
@@ -34,6 +34,9 @@ func TestStartRequestRetainsNamedAttachmentIdentity(t *testing.T) {
 	request := startRequest(machine, attachment, vmbackend.StartOptions{})
 	if len(request.NICs) != 2 || request.NICs[0].Slot != 5 || request.NICs[0].MAC != machine.NICs[1].MAC || request.NICs[1].Slot != 2 || request.NICs[1].MAC != machine.NICs[0].MAC {
 		t.Fatalf("same-network attachments were collapsed: %+v", request.NICs)
+	}
+	if !request.NICs[0].LinkDown || request.NICs[1].LinkDown {
+		t.Fatalf("saved carrier state applied to the wrong named attachment: %+v", request.NICs)
 	}
 	if request.Volumes[0].AttachmentSlot == nil || *request.Volumes[0].AttachmentSlot != 5 {
 		t.Fatalf("disk identity dropped: %+v", request.Volumes[0])

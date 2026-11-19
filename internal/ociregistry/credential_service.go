@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/NVIDIA/vmctl/internal/clients/registryauth"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
@@ -56,6 +57,12 @@ func (s CredentialService) Login(ctx context.Context, request LoginRequest) (str
 			Fields: []diagnostic.Field{{Label: "registry", Value: request.Registry}},
 			Hint:   "provide one non-empty token or password through standard input", Cause: err,
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := registryauth.Verify(ctx, request.Registry, request.Username, secret); err != nil {
+		return "", err
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -118,5 +125,13 @@ func invalidCredentialService(problem string) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInternal, Summary: "registry credential service is unavailable",
 		Fields: []diagnostic.Field{{Label: "problem", Value: problem}},
+	}
+}
+
+func credentialError(summary, registry string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: summary,
+		Fields: []diagnostic.Field{{Label: "registry", Value: registry}},
+		Hint:   "inspect the owner-only vm registry credential file and retry", Cause: cause,
 	}
 }

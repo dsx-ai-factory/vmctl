@@ -5,8 +5,8 @@ SPDX-License-Identifier: MIT
 
 # Publish a port
 
-Port publishing makes a TCP service inside a VM reachable from the same host
-at `127.0.0.1`. The machine must be running with `allow_egress: true`, and its
+Port publishing forwards TCP or UDP traffic from a host address to a VM.
+The default bind is `127.0.0.1` over TCP. The machine must be running with `allow_egress: true`, and its
 service must listen on a wildcard address or its egress interface.
 
 ## Publish an additional host port
@@ -23,9 +23,9 @@ curl --fail http://127.0.0.1:8889/
 The argument order is **host port : machine name : guest port**. You should see
 the same `vm port publishing reached nginx` page as on port 8888.
 
-The listener is available only on host loopback. This does not expose the
-service to other computers or add routing to the VM's private lab network.
-Only TCP is supported.
+This example listens on host loopback. To serve UDP on a specific interface,
+supply its address and append `/udp`, as in `vm publish 192.0.2.10:8053:dns:53/udp`.
+To connect the host directly to a managed network, use `vm publish <network>`.
 
 ## Remove the added listener
 

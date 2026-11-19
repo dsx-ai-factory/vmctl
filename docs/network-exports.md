@@ -5,9 +5,15 @@ SPDX-License-Identifier: MIT
 
 # Host network exports
 
-`vm network export <network>` publishes one stable veth from a managed flat-L2
-network into the host network namespace. Existing VMs remain running while the
-port is added to their bridge.
+`vm publish <network>` creates a host interface on a managed Ethernet segment.
+With shell completion enabled, type `vm publish` followed by a space and press
+Tab to see managed network names alongside the `list` and `ls` subcommands.
+If you installed a generated completion script, regenerate it with
+`vm completion bash`, `vm completion zsh`, or `vm completion fish` and reload
+it in your shell.
+Use `vm unpublish <network>` to withdraw the interface. Existing VMs keep
+running through both operations. The equivalent grouped commands are
+`vm network export` and `vm network unexport`.
 
 Publishing and withdrawing host interfaces requires `CAP_NET_ADMIN` in the
 host network namespace. `vm` attempts the operation as invoked and never runs
@@ -30,11 +36,11 @@ reboot. A visible export retains only its network's isolated namespace, even
 when no VM is running.
 
 ```sh
-vm network export default
+vm publish default
 vm network inspect default
 vm network list
 vm network reconcile
-vm network unexport default
+vm unpublish default
 ```
 
 Export and repeated unexport of a previously exported network are idempotent.

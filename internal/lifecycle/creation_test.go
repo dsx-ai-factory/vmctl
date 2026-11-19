@@ -32,13 +32,13 @@ func (s *creationMemoryStore) ValidateMachineRegistration(context.Context, domai
 	return nil
 }
 
-func (s *creationMemoryStore) Add(_ context.Context, machine domain.Machine) error {
+func (s *creationMemoryStore) RegisterMachine(_ context.Context, machine domain.Machine) (domain.Machine, error) {
 	*s.events = append(*s.events, "register-machine")
 	if s.addErr != nil {
-		return s.addErr
+		return domain.Machine{}, s.addErr
 	}
 	s.machines[machine.ID] = machine
-	return nil
+	return machine, nil
 }
 
 func (s *creationMemoryStore) Resolve(_ context.Context, target string) (domain.Machine, error) {
@@ -147,6 +147,16 @@ func TestCreationRejectsCatalogConflictBeforeStoragePreparation(t *testing.T) {
 	}
 	if len(events) != 0 {
 		t.Fatalf("conflicting creation prepared storage: %#v", events)
+	}
+}
+
+func TestUnnamedMachineCleanupErrorIdentifiesUnregisteredMachine(t *testing.T) {
+	prepareErr := errors.New("disk preparation failed")
+	removeErr := errors.New("disk cleanup failed")
+	err := creationCleanupError(domain.Machine{ID: "new-id"}, "prepare machine disk", prepareErr, removeErr)
+	want := "machine creation failed and cleanup was incomplete\n  machine ID: new-id\n  failed stage: prepare machine disk\n  recovery: machine registration or storage was preserved for inspection\n  hint: inspect saved machine state and its storage directory before retrying"
+	if err == nil || err.Error() != want || !errors.Is(err, prepareErr) || !errors.Is(err, removeErr) {
+		t.Fatalf("cleanup error = %v, want %q with both causes", err, want)
 	}
 }
 

@@ -5,13 +5,13 @@ SPDX-License-Identifier: MIT
 
 # Local image transfer
 
-`vm image export` and `vm image import` move immutable images between state
-directories without requiring Packer on the receiving host:
+`vm image save` writes a local image to a `.vmi` archive. On the receiving
+host, use `vm image load` to add it to the local catalog. These commands are
+aliases for `vm image export` and `vm image import` and accept the same flags.
 
 ```sh
-vm image export <name-or-hash> --output image.vmi
-vm image export <name-or-hash> --flatten --output standalone.vmi
-vm image import image.vmi [--tag <name>] [--replace]
+vm image save applications/web --output web.vmi
+vm image load web.vmi --tag applications/web
 ```
 
 Use export and import when moving an image between Vmctl state directories or
@@ -26,7 +26,7 @@ disk for iPXE HTTP SAN boot:
 ```sh
 vm image export <name-or-hash> --flatten --output ./file.vmi
 mkdir ./image
-tar -xzf ./file.vmi -C ./image
+tar -xf ./file.vmi -C ./image
 disk=$(find ./image/layers -name disk.qcow2 -print -quit)
 qemu-img convert -f qcow2 -O raw "$disk" ./disk.raw
 ```
@@ -144,19 +144,28 @@ guest filesystem.
 
 ## OCI registries
 
-The same immutable image chain can be stored in a Docker-compatible OCI Distribution
-registry:
+A Docker-compatible OCI Distribution registry can store the same immutable
+image chain. To push a local image under a registry tag, tag it once and push
+using that name.
 
 ```sh
 printf '%s' "$REGISTRY_TOKEN" |
-vm image login registry.example.com --username <user> --password-stdin
+  vm login registry.example.com --username "$REGISTRY_USER" --password-stdin
 
-vm image push <name-or-hash> registry.example.com/team/image:<tag>
-vm image inspect registry.example.com/team/image:<tag>
-vm image pull registry.example.com/team/image:<tag> [--tag <local-name>]
+vm image tag applications/web registry.example.com/team/web:v1
+vm push registry.example.com/team/web:v1
+vm image inspect registry.example.com/team/web:v1
+vm image inspect --remote registry.example.com/team/web:v1
+```
+
+`vm image push` and `vm push` accept the same arguments. To publish from a
+different local name or an image hash, supply the source and destination.
+
+```sh
+vm image push applications/web registry.example.com/team/image:v1
+vm image pull registry.example.com/team/image:v1 --tag applications/downloaded
 vm image pull registry.example.com/team/image # uses :latest
-vm image pull registry.example.com/team/image@sha256:<manifest-digest> \
-  [--tag <local-name>]
+vm image pull "registry.example.com/team/image@$MANIFEST_DIGEST"
 vm image logout registry.example.com
 ```
 
@@ -168,7 +177,8 @@ default-registry: registry.example.com
 ```
 
 With that setting, `vm image pull team/image` resolves to
-`registry.example.com/team/image:latest`. An explicit registry always wins.
+`registry.example.com/team/image:latest`, and `vm push team/image` publishes
+the local tag `team/image` to that destination. An explicit registry always wins.
 Without the setting, registry hosts remain explicit and Vmctl does not infer
 Docker Hub. A push or pull reference without a tag or digest uses the `latest`
 tag. Push refuses to move an existing remote tag to a different manifest unless
@@ -176,22 +186,32 @@ tag. Push refuses to move an existing remote tag to a different manifest unless
 name unless `--tag` is supplied; an existing local name similarly requires
 `--replace` before it advances to a different artifact.
 
-`vm image inspect` reads only the remote OCI manifest and config. Its JSON
-output includes the immutable VM output hash, OCI manifest digest, physical
-blob descriptors, architecture, and build-input metadata when the image was
+`vm image inspect <name-or-hash>` looks in the local catalog first. Its JSON
+includes the local tag, version, immutable image hash, disk path, architecture,
+and configured CPU and memory. A unique hash prefix also selects a local image.
+The `sha256:` prefix restricts a hexadecimal hash lookup to the local catalog.
+If the image is absent locally and the name resolves to a registry reference,
+the command inspects the remote image. Use `--remote` to inspect the registry
+even when a local tag has the same name.
+
+Remote inspection reads the OCI manifest and config. Its JSON includes the
+immutable VM output hash, OCI manifest digest, physical blob descriptors,
+architecture, and build-input metadata when the image was
 built by a compatible `vm`. This permits cache decisions without downloading
 the image layers. Legacy registry objects remain inspectable but have no
 build-input metadata.
 
-Registry credentials supplied to `vm image login` are stored outside SQLite in
+`vm login` and `vm image login` contact the registry before saving credentials.
+A rejected login preserves any previously saved credential. Registries that
+allow anonymous access to their v2 endpoint can accept the login without
+challenging the credentials. Each push or pull checks repository permissions.
+Credentials are stored outside SQLite in
 `${XDG_CONFIG_HOME:-$HOME/.config}/vm/registry-auth.json`, with owner-only file
 and directory permissions. The file is protected by filesystem permissions,
 not encryption. If no `vm` credential exists for a registry, the client also
 uses the standard Docker or Podman credential configuration and configured
 credential helpers. `vm image logout` removes only the credential stored by
-`vm`; it does not modify Docker or Podman configuration. Login records a
-credential without probing repository permissions, which are checked by the
-subsequent push or pull.
+`vm`; it does not modify Docker or Podman configuration.
 
 HTTPS is required for remote registries. Plain HTTP is accepted only for an
 explicit loopback registry, supporting local integration and development.

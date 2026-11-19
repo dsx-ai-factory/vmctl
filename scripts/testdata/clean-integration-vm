@@ -16,7 +16,7 @@ shift 2
 printf '%s | %s\n' "$state_directory" "$*" >>"$CLEAN_INTEGRATION_VM_LOG"
 
 case "$*" in
-  'ps -q')
+  'ps -a -q')
     printf 'machine-id\n'
     ;;
   'rm --force machine-id')

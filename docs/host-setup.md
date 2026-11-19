@@ -206,9 +206,9 @@ preinstalled directory and a prebuilt URL are mutually exclusive.
 Activation atomically changes `/usr/local/lib/vm/qemu/current`. Older runtime
 directories stay installed. Running VMs keep their original executable; later
 starts use the selected default. `vm inspect` records the runtime identity and
-machine type; `vm ps` displays the QEMU version. Use
-`vm ps --columns name,qemu,qemu-build,machine-type` for more detail. A stopped
-VM retains its last runtime identity. Existing processes whose launch predates
+machine type. Use `vm ps -a --columns name,qemu,qemu-build,machine-type`
+to see the QEMU version and machine type for every VM. A stopped VM retains
+its last runtime identity. Existing processes whose launch predates
 identity recording display `unknown` until restarted.
 
 Machine creation resolves aliases such as `q35` and `virt` to versioned machine
@@ -238,7 +238,7 @@ is off by default and never bypasses build-ID checks in new bundles.
 
 ## Native device build tools
 
-Hosts that compile native devices, with `vm devices build` or a stack `build`
+Hosts that compile native devices, with `vm device package build` or a stack `build`
 declaration, need Go and a C compiler. Hosts that only run published device
 packages need neither. Opt in when reviewing or applying host setup:
 

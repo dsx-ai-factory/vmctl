@@ -2,12 +2,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: MIT
 name: deploy-vmctl-vm
-description: Deploy and clean up the disposable library/vmctl-dev outer VM used to test checkout-built vmctl itself with real nested KVM. Use when a feature test may restart or replace the daemon under test, changes setup or state migration, requires build/bin/vm, or cannot run with the installed development-host vm. Ordinary library and example development should use the matching vm from the host PATH instead. The library image has a doctor-verified current vm build, Go, just, ripgrep, complete image-build dependencies, and at least 200 GiB of root space.
+description: Deploy and clean up the native AMD64 or ARM64 vmctl development image for testing checkout-built vmctl with real nested KVM. Use when a feature test may restart or replace the daemon under test, changes setup or state migration, requires build/bin/vm, or cannot run with the installed development-host vm. Ordinary library and example development should use the matching vm from the host PATH instead. Each image has a doctor-verified vm build, Go, just, ripgrep, image-build dependencies, and at least 200 GiB of root space.
 ---
 
 # Deploy a vmctl test VM
 
-Use `library/vmctl-dev:latest` for a disposable outer test host. Its installed
+Use `library/vmctl-dev-amd64:latest` for a disposable AMD64 test host or
+`library/vmctl-dev-arm64:latest` for ARM64. The outer VM's installed
 `vm` is bootstrap infrastructure; after transferring the checkout, the
 checkout-built `build/bin/vm` inside it is the product under test.
 
@@ -54,10 +55,18 @@ scripts/deploy.sh up \
   --memory-mib 16384
 ```
 
-The launcher requires `library/vmctl-dev:latest` in the host daemon's image
-catalog. If it is absent, stop and report that the image must be built or pulled;
-never build the repository recipe on the development host. The image uses a
-220 GiB virtual disk so the root filesystem reliably has at least 200 GiB.
+The launcher selects the development image for the host's native architecture.
+Use `--image-tag` for a custom tag of the same architecture. If the selected
+image is absent from the host daemon's catalog, report the missing tag.
+Keep the repository image build off the development host unless the user
+explicitly authorizes it.
+
+The generated deployment uses stack format 0.3 and its `vms` field.
+Format 1.0 supports `vm stack validate` and `vm stack config`. Deployment
+requires a 0.x manifest.
+
+The image uses a 220 GiB virtual disk so the root filesystem reliably has
+at least 200 GiB.
 Image construction uses 4 vCPUs and 8 GiB RAM; those builder resources are
 independent of the outer VM's runtime resources. The launcher defaults the
 outer VM to 8 vCPUs and 16 GiB RAM, but agents must select explicit `--cpus`
@@ -68,9 +77,12 @@ cloud-init datasource, and readiness service instead.
 
 The launcher verifies Ubuntu 26.04, at least 200 GiB in the root filesystem,
 the installed Go, `just`, `ripgrep`, and `vm` tools, the baked doctor-success
-marker, a fresh successful `vm doctor`, `/dev/kvm`, `/dev/vhost-vsock`, and
-nested-virtualization CPU flags. Stop if those checks fail; do not fall back to
-TCG.
+marker, a fresh successful `vm doctor`, and read/write access to `/dev/kvm`
+and `/dev/vhost-vsock` inside the guest. On AMD64 it also checks for VMX or
+SVM. On ARM64 the host kernel and hardware must expose nested virtualization
+at EL2. The launcher requests `virt,virtualization=on`, `host,sve=off`, and
+the managed AArch64 firmware used by the ARM64 image. Stop if the host cannot
+provide nested KVM.
 
 ### Size the outer VM
 
@@ -89,11 +101,12 @@ Across all running VMs in the selected host daemon, keep configured memory
 below 70 percent of host physical memory and configured vCPUs below about 75
 percent of host logical CPUs. Stop unused outer VMs before a memory-heavy
 acceptance run. The launcher requests `name`, `status`, `cpus`, and `memory`
-explicitly from `vm ps`, so a project's display-column preference cannot hide
-resource inventory. With an older matching host client that predates selectable
-columns, it recognizes that client's fixed legacy table instead. It serializes
-concurrent admission checks, prints the resulting resource plan, and refuses a
-new start when any of these conditions is true:
+explicitly from `vm ps`, which lists running and frozen VMs. Use `vm ps -a`
+when an inventory should include stopped VMs. With an older matching host
+client that predates selectable columns, it recognizes that client's fixed
+legacy table instead. It serializes concurrent admission checks, prints the
+resulting resource plan, and refuses a new start when any of these conditions
+is true:
 
 - configured running-VM memory plus the request exceeds 70 percent of host
   physical memory;
@@ -145,12 +158,10 @@ changes are the code under test. Require the nested KVM and vsock checks to
 pass. The image already contains the full runtime and image-build dependency
 set; do not reinstall host packages during ordinary deployment.
 
-Native PCI device tests also need the managed QEMU frontend, whose build
-dependencies the image does not contain. For those tests, apply host setup with
-`--native-devices` and without `--skip-deps`; it installs the dependencies and
-builds QEMU, which takes several minutes. Device builds from source additionally
-need `--device-builds`; the image already contains its C compiler and Go
-toolchain.
+Native PCI device tests also need the managed QEMU frontend. The development
+images include its build dependencies. Add `--native-devices` to the checkout's
+host setup command to install the frontend. Include `--device-builds` when
+building device packages from source.
 
 ## Run real tests
 
@@ -163,7 +174,9 @@ bash library/run-test.sh roots/ubuntu-26.04-amd64/boots
 ```
 
 When an inner test needs an image already held by the host daemon, stream it
-through the supported CLIs. Do not access either catalog's QCOW files directly:
+through the supported CLIs. This AMD64 example uses `export` for compatibility
+with older host clients and the `load` alias in the checkout. On ARM64, use
+`library/ubuntu-26.04-arm64` at both ends.
 
 ```sh
 /absolute/path/to/matching/vm \
@@ -172,8 +185,8 @@ through the supported CLIs. Do not access either catalog's QCOW files directly:
 | /absolute/path/to/matching/vm \
     --state-dir /absolute/path/to/host-daemon-state \
     shell agent-vmctl-nested -- \
-    "$HOME/src/vmctl/build/bin/vm" --state-dir "$HOME/src/vmctl/.state" \
-    image import --tag library/ubuntu-26.04-amd64 -
+    sh -ceu 'cd "$HOME/src/vmctl"
+      exec build/bin/vm --state-dir .state image load --tag library/ubuntu-26.04-amd64 -'
 ```
 
 Never invoke Packer, QEMU, `qemu-img`, or another underlying tool directly.
