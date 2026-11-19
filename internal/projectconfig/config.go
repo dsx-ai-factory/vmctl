@@ -59,6 +59,10 @@ type fileSnapshotConfig struct {
 	CaptureWorkers        *int               `yaml:"capture-workers,omitempty"`
 }
 
+type fileReconciliationConfig struct {
+	Interval string `yaml:"interval"`
+}
+
 type fileNativeQEMUConfig struct {
 	PrebuiltURL    string `yaml:"prebuilt-url,omitempty"`
 	PrebuiltSHA256 string `yaml:"prebuilt-sha256,omitempty"`
@@ -73,15 +77,16 @@ type fileConfig struct {
 	QEMURuntimePath    string `yaml:"qemu_runtime_path,omitempty"`
 	QEMURuntimeBuildID string `yaml:"qemu_runtime_build_id,omitempty"`
 
-	NativeQEMU      *fileNativeQEMUConfig  `yaml:"native-qemu,omitempty"`
-	Snapshot        *fileSnapshotConfig    `yaml:"snapshot,omitempty"`
-	Compression     *fileCompressionConfig `yaml:"compression,omitempty"`
-	StateDir        *string                `yaml:"state-dir,omitempty"`
-	LogLevel        *string                `yaml:"log-level,omitempty"`
-	DefaultRegistry *string                `yaml:"default-registry,omitempty"`
-	Output          *fileOutputConfig      `yaml:"output,omitempty"`
-	Timeouts        map[string]string      `yaml:"timeouts,omitempty"`
-	SSH             *fileSSHConfig         `yaml:"ssh,omitempty"`
+	NativeQEMU      *fileNativeQEMUConfig     `yaml:"native-qemu,omitempty"`
+	Snapshot        *fileSnapshotConfig       `yaml:"snapshot,omitempty"`
+	Compression     *fileCompressionConfig    `yaml:"compression,omitempty"`
+	StateDir        *string                   `yaml:"state-dir,omitempty"`
+	LogLevel        *string                   `yaml:"log-level,omitempty"`
+	DefaultRegistry *string                   `yaml:"default-registry,omitempty"`
+	Output          *fileOutputConfig         `yaml:"output,omitempty"`
+	Timeouts        map[string]string         `yaml:"timeouts,omitempty"`
+	SSH             *fileSSHConfig            `yaml:"ssh,omitempty"`
+	Reconciliation  *fileReconciliationConfig `yaml:"reconciliation,omitempty"`
 }
 
 type fileSSHConfig struct {
@@ -159,6 +164,22 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.Reconciliation != nil {
+		interval, err := time.ParseDuration(strings.TrimSpace(raw.Reconciliation.Interval))
+		if err != nil || interval <= 0 {
+			return Config{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "project reconciliation interval is invalid",
+				Fields: []diagnostic.Field{
+					{Label: "source", Value: path},
+					{Label: "setting", Value: "reconciliation.interval"},
+					{Label: "received interval", Value: fmt.Sprintf("%q", raw.Reconciliation.Interval)},
+					{Label: "expected", Value: "a duration greater than zero, such as 30s or 2m"},
+				},
+				Cause: err,
+			}
+		}
+		config.VMDConfig.ReconciliationInterval = interval
+	}
 	config.VMDConfig.QEMURuntimePath = raw.QEMURuntimePath
 	config.VMDConfig.QEMURuntimeBuildID = raw.QEMURuntimeBuildID
 	if raw.NativeQEMU != nil {

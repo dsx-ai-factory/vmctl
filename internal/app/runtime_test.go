@@ -132,8 +132,12 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAft
 	defer done()
 	cause := errors.New("command failed")
 	commandFinished := false
+	configured := false
 	requested := make(chan vmd.CommandInvocation, 1)
 	runner := prioritizedDaemonCommandRunner(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
+		if !configured {
+			t.Fatal("command started before runtime configuration was installed")
+		}
 		select {
 		case <-backgroundCtx.Done():
 		case <-time.After(5 * time.Second):
@@ -142,6 +146,14 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAft
 		commandFinished = true
 		return 23, cause
 	}, priority, func(directory string, config vmdconfig.VMDConfig) {
+		if commandFinished {
+			t.Fatal("runtime configuration installed after command completion")
+		}
+		if directory != "/state/project" || config != vmdconfig.Default() {
+			t.Fatalf("runtime configuration = %q, %+v", directory, config)
+		}
+		configured = true
+	}, func(directory string, config vmdconfig.VMDConfig) {
 		if !commandFinished {
 			t.Fatal("runtime watches refreshed before command completion")
 		}

@@ -85,7 +85,7 @@ func TestRequestsIsolateUnrelatedReconciliationFailures(t *testing.T) {
 						t.Fatalf("targeted=%t error=%v", targeted, err)
 					}
 					wantObservations := 1
-					if daemonRequest || name == "inspect machine" || name == "inspect exact machine" {
+					if daemonRequest && name != "start machine" || name == "inspect machine" || name == "inspect exact machine" {
 						wantObservations = 0
 					}
 					if runtimeBackend.observations != wantObservations {

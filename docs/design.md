@@ -345,9 +345,14 @@ SPDX-License-Identifier: MIT
   recreated or reconciled by daemon background workers. Daemon-served CLI and
   BMC requests do not force catalog-wide recovery before their operation or
   queue a full sweep after every command. Startup recovery, process-exit
-  notifications, and the 30-second periodic fallback own global convergence;
-  command completion refreshes process watches. Mutations retain their focused
-  validation and operation claims. In-process callers outside daemon mode
+  notifications, and a per-state-directory periodic fallback own global
+  convergence (`reconciliation.interval` in `.vm.cfg`, default `30s`). Lifecycle
+  requests recover only their selected targets before the operation; list and
+  diagnostic reads skip recovery. Machine lookup resolves names and prefixes
+  from identity rows and hydrates only the selected VM. Targeted network work
+  validates anchor identity without reclaiming namespaces whose consumers may
+  still be uncertain. Command completion refreshes process watches. Mutations
+  retain focused validation and operation claims. In-process callers outside daemon mode
   retain request recovery, which tolerates unrelated failures but stops on
   target recovery failures. Machine and
   namespace PIDs are persisted with process start time and host boot ID as

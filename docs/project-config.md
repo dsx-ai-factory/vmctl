@@ -214,6 +214,41 @@ and observed process identities, lifecycle publication and clearing, machine
 operation claim timing, and reconciliation retries. Host boot IDs and runtime
 paths are included; environment values and guest payload data are not logged.
 
+## Daemon reconciliation interval
+
+The optional `reconciliation.interval` controls how often the daemon queues a
+full background recovery sweep for this project's state directory:
+
+```yaml
+reconciliation:
+  interval: 30s
+```
+
+The default is `30s`. Values use Go duration syntax, such as `750ms`, `30s`, or
+`2m`, and must be greater than zero; zero does not disable reconciliation.
+Each state directory has its own interval. After editing `.vm.cfg`, run a
+daemon-served command such as `vm ps` to refresh that directory's configuration
+snapshot. The interval is measured from the previous periodic sweep, or from
+first registration when no sweep has run yet. Repeated commands and
+runtime-watch refreshes do not postpone it.
+Sweeps are scheduled on the monitor's polling cadence and can be delayed by
+foreground work; this is not a strict execution deadline.
+
+Startup recovery and process-exit recovery do not wait for this interval.
+Lifecycle requests also recover their selected targets before the operation,
+without running a catalog-wide pass. List and diagnostic requests skip recovery.
+Repair operations such as force-restart, kill, destroy, and stack down retain
+their own cleanup path so broken intent cannot prevent repair. In-process
+operations outside daemon mode retain synchronous recovery without a background
+timer.
+
+This interval is independent of `timeouts.reconciliation`, which limits how
+long a reconciliation pass may run. It is not bounded by the action or request
+timeouts. Existing project files retain the 30-second interval, and older
+persisted daemon configuration snapshots are upgraded to that default while
+preserving their other settings. This adds request configuration version 6;
+upgrade both client and daemon together and restart `vm-daemon.service`.
+
 ## Daemon timeouts
 
 The optional `timeouts` map controls daemon-owned operation ceilings. Values

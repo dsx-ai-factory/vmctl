@@ -24,7 +24,6 @@ import (
 
 const (
 	defaultRuntimeMonitorPollInterval = 25 * time.Millisecond
-	defaultRuntimeMonitorSweep        = 30 * time.Second
 )
 
 type runtimeWatchKey struct {
@@ -53,13 +52,13 @@ type RuntimeExitMonitor struct {
 	Priority                *BackgroundPriority
 	Inspector               runtimeprocess.Inspector
 	PollInterval            time.Duration
-	SweepInterval           time.Duration
 	OpenPIDFD               func(int, int) (int, error)
 	watchRegistered         func(runtimeWatch)
 
 	mu          sync.Mutex
 	pending     map[string]vmdconfig.VMDConfig
 	directories map[string]vmdconfig.VMDConfig
+	lastSweep   map[string]time.Time
 }
 
 func NewRuntimeExitMonitor(open state.StoreOpener, request func(string, vmdconfig.VMDConfig), priority *BackgroundPriority) *RuntimeExitMonitor {
@@ -71,8 +70,19 @@ func NewRuntimeExitMonitor(open state.StoreOpener, request func(string, vmdconfi
 }
 
 // Request asks the monitor to refresh pidfds for one state directory. It is a
-// non-blocking hint and repeated requests coalesce.
+// non-blocking hint and repeated requests coalesce. Updating a configuration
+// does not reset the last periodic sweep, so busy clients cannot postpone it.
 func (m *RuntimeExitMonitor) Request(directory string, config vmdconfig.VMDConfig) {
+	m.request(directory, config, true)
+}
+
+// Refresh updates process watches without replacing a configuration installed
+// by a newer foreground request. Older background/BMC operations may finish later.
+func (m *RuntimeExitMonitor) Refresh(directory string, config vmdconfig.VMDConfig) {
+	m.request(directory, config, false)
+}
+
+func (m *RuntimeExitMonitor) request(directory string, config vmdconfig.VMDConfig, replaceConfig bool) {
 	if m == nil {
 		return
 	}
@@ -82,6 +92,11 @@ func (m *RuntimeExitMonitor) Request(directory string, config vmdconfig.VMDConfi
 	}
 	m.mu.Lock()
 	m.initializeLocked()
+	if previous, registered := m.directories[directory]; !registered {
+		m.lastSweep[directory] = time.Now()
+	} else if !replaceConfig {
+		config = previous
+	}
 	m.pending[directory] = config
 	m.directories[directory] = config
 	m.mu.Unlock()
@@ -129,21 +144,13 @@ func (m *RuntimeExitMonitor) Run(ctx context.Context) (returnErr error) {
 	if pollInterval <= 0 {
 		pollInterval = defaultRuntimeMonitorPollInterval
 	}
-	sweepInterval := m.SweepInterval
-	if sweepInterval <= 0 {
-		sweepInterval = defaultRuntimeMonitorSweep
-	}
-	nextSweep := time.Now().Add(sweepInterval)
 	events := make([]unix.EpollEvent, 128)
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if !time.Now().Before(nextSweep) {
-			for _, request := range m.queueSweep() {
-				m.RequestReconcile(request.directory, request.config)
-			}
-			nextSweep = time.Now().Add(sweepInterval)
+		for _, request := range m.queueSweep(time.Now()) {
+			m.RequestReconcile(request.directory, request.config)
 		}
 		if request, ok := m.take(); ok {
 			workCtx, done, _, available := m.Priority.BeginBackground(ctx, request.directory)
@@ -329,6 +336,9 @@ func (m *RuntimeExitMonitor) initializeLocked() {
 	if m.directories == nil {
 		m.directories = make(map[string]vmdconfig.VMDConfig)
 	}
+	if m.lastSweep == nil {
+		m.lastSweep = make(map[string]time.Time)
+	}
 }
 
 func (m *RuntimeExitMonitor) take() (backgroundRequest, bool) {
@@ -358,18 +368,21 @@ func (m *RuntimeExitMonitor) requeue(request backgroundRequest) {
 	}
 }
 
-func (m *RuntimeExitMonitor) queueSweep() []backgroundRequest {
+func (m *RuntimeExitMonitor) queueSweep(now time.Time) []backgroundRequest {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.initializeLocked()
-	directories := make([]string, 0, len(m.directories))
-	for directory := range m.directories {
-		directories = append(directories, directory)
+	var directories []string
+	for directory, config := range m.directories {
+		if !now.Before(m.lastSweep[directory].Add(config.ReconciliationInterval)) {
+			directories = append(directories, directory)
+		}
 	}
 	sort.Strings(directories)
 	requests := make([]backgroundRequest, 0, len(directories))
 	for _, directory := range directories {
 		config := m.directories[directory]
+		m.lastSweep[directory] = now
 		m.pending[directory] = config
 		requests = append(requests, backgroundRequest{directory: directory, config: config})
 	}
