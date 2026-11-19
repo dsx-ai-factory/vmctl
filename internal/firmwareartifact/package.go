@@ -15,10 +15,10 @@ import (
 	"fmt"
 	"io"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 const (
@@ -102,16 +102,28 @@ func (m Metadata) Validate() error {
 	return nil
 }
 
+// CheckRequestedGuest rejects impossible selections while allowing an unresolved
+// family alias to defer an exact-version constraint until stack-up preflight.
+func CheckRequestedGuest(m Metadata, architecture, machine string) error {
+	return checkGuest(m, architecture, machine, true)
+}
+
 func CheckGuest(m Metadata, architecture, machine string) error {
-	architecture = OCIArchitecture(architecture)
-	machine = strings.Split(machine, ",")[0]
-	if machine == "" {
-		machine = "q35"
-		if architecture == "arm64" {
-			machine = "virt"
-		}
+	return checkGuest(m, architecture, machine, false)
+}
+
+func checkGuest(m Metadata, architecture, machine string, requested bool) error {
+	platform, err := domain.ParseRequestedPlatform(architecture, machine)
+	if err != nil {
+		return err
 	}
-	if m.Platform.Architecture != architecture || !slices.Contains(m.GuestMachines, machine) {
+	architecture = OCIArchitecture(platform.Architecture)
+	machine = platform.Machine
+	constraints, err := domain.ParsePlatformConstraints([]string{m.Platform.Architecture}, m.GuestMachines)
+	if err != nil {
+		return err
+	}
+	if !constraints.Accepts(platform) && !(requested && constraints.MayAccept(platform)) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "firmware package is incompatible with this guest", Fields: []diagnostic.Field{{Label: "guest architecture", Value: architecture}, {Label: "guest machine", Value: machine}, {Label: "package architecture", Value: m.Platform.Architecture}, {Label: "supported machines", Value: strings.Join(m.GuestMachines, ", ")}}}
 	}
 	return nil

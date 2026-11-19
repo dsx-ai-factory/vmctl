@@ -61,7 +61,7 @@ func (o origin) kind() string {
 	return "image"
 }
 
-func (s Service) prepare(ctx context.Context, stack, name string, declared origin, allowUpdate bool) (_ domain.VirtualDevice, returnErr error) {
+func (s Service) prepare(ctx context.Context, stack, name string, declared origin, allowUpdate bool, preview ...bool) (_ domain.VirtualDevice, returnErr error) {
 	release, err := s.Store.ClaimStackOperation(ctx, stack)
 	if err != nil {
 		return domain.VirtualDevice{}, err
@@ -113,6 +113,9 @@ func (s Service) prepare(ctx context.Context, stack, name string, declared origi
 		return empty, err
 	}
 	if existing.ID == "" {
+		if len(preview) != 0 && preview[0] {
+			return planDevice(stack, name, declared, entry)
+		}
 		return s.create(ctx, stack, name, declared, entry)
 	}
 	return s.adopt(ctx, existing, declared, entry)
@@ -192,22 +195,74 @@ func (s Service) adopt(ctx context.Context, existing domain.VirtualDevice, decla
 	return existing, s.checkFilesystem(existing)
 }
 
-func (s Service) create(ctx context.Context, stack, name string, declared origin, entry deviceartifact.Entry) (domain.VirtualDevice, error) {
-	var empty domain.VirtualDevice
+// PlanImage and PlanBuild resolve packages and guest-visible descriptors without
+// registering a device or creating its state directory.
+func (s Service) PlanImage(ctx context.Context, stack, name, image string, parameters map[string]string) (domain.VirtualDevice, error) {
+	return s.prepare(ctx, stack, name, origin{image: image, parameters: maps.Clone(parameters)}, true, true)
+}
+
+func (s Service) PlanBuild(ctx context.Context, stack, name, source string, parameters map[string]string) (domain.VirtualDevice, error) {
+	return s.prepare(ctx, stack, name, origin{build: source, parameters: maps.Clone(parameters)}, true, true)
+}
+
+func planDevice(stack, name string, declared origin, entry deviceartifact.Entry) (domain.VirtualDevice, error) {
 	id, err := identifier.New()
 	if err != nil {
-		return empty, unavailable("device identity could not be created", err)
+		return domain.VirtualDevice{}, unavailable("device identity could not be created", err)
 	}
 	d := domain.VirtualDevice{Parameters: maps.Clone(declared.parameters), ID: id, Name: stack + "/" + name, Stack: stack, Image: declared.image, Build: declared.build, ImageDigest: entry.Digest, Library: entry.LibraryPath, Descriptor: entry.Metadata.Device}
-	directory := filepath.Join(s.Store.Dir(), "devices", id)
-	if err := s.prepareFilesystem(d); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
-	}
 	if err := preparePorts(&d); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
+		return domain.VirtualDevice{}, err
+	}
+	for i := range d.Ports {
+		port := &d.Ports[i]
+		port.PeerID, port.Network, port.Address, port.Server = port.Policy.PeerID, port.Policy.Network, port.Policy.Address, port.Policy.Server
+		port.Lifecycle = []string{}
+	}
+	if err := d.HydrateLocalPeers(); err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	return d, nil
+}
+
+func (s Service) create(ctx context.Context, stack, name string, declared origin, entry deviceartifact.Entry) (domain.VirtualDevice, error) {
+	d, err := planDevice(stack, name, declared, entry)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	return s.materialize(ctx, d)
+}
+
+// Materialize registers a new, fully checked plan, retaining its port identities.
+// Store.AddDevice rejects a concurrently registered name or identity.
+func (s Service) Materialize(ctx context.Context, d domain.VirtualDevice) (_ domain.VirtualDevice, returnErr error) {
+	release, err := s.Store.ClaimStackOperation(ctx, d.Stack)
+	if err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	defer func() { returnErr = errors.Join(returnErr, release()) }()
+	if err := s.Store.CheckStackActive(ctx, d.Stack); err != nil {
+		return domain.VirtualDevice{}, err
+	}
+	for _, target := range []string{d.ID, d.Name} {
+		existing, err := s.Resolve(ctx, target)
+		if err == nil {
+			return domain.VirtualDevice{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "planned device identity is already registered", Fields: []diagnostic.Field{{Label: "device", Value: d.Name}, {Label: "registered device ID", Value: existing.ID}}}
+		}
+		if !errors.Is(err, identifier.ErrNotFound) {
+			return domain.VirtualDevice{}, err
+		}
+	}
+	return s.materialize(ctx, d)
+}
+
+func (s Service) materialize(ctx context.Context, d domain.VirtualDevice) (domain.VirtualDevice, error) {
+	directory := filepath.Join(s.Store.Dir(), "devices", d.ID)
+	if err := s.prepareFilesystem(d); err != nil {
+		return domain.VirtualDevice{}, errors.Join(err, os.RemoveAll(directory))
 	}
 	if err := s.Store.AddDevice(ctx, d); err != nil {
-		return empty, errors.Join(err, os.RemoveAll(directory))
+		return domain.VirtualDevice{}, errors.Join(err, os.RemoveAll(directory))
 	}
 	return s.Resolve(ctx, d.ID)
 }

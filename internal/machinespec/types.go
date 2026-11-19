@@ -95,9 +95,10 @@ type Provenance struct {
 }
 
 type ResolvedMachineSpec struct {
-	ID    string
-	Name  string
-	Stack string
+	Platform *domain.ResolvedPlatform
+	ID       string
+	Name     string
+	Stack    string
 
 	Image ImageIdentity
 

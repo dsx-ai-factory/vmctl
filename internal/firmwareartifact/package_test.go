@@ -79,3 +79,33 @@ func TestMetadataRejectsInvalidAndUnknownFields(t *testing.T) {
 		t.Fatalf("diagnostic=%v", err)
 	}
 }
+
+func TestCheckGuestAcceptsPinnedMachineFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		name, arch, machine, supported string
+		wantError                      bool
+	}{
+		{"arm family", "arm64", "virt-11.1", "virt", false},
+		{"arm alias and options", "aarch64", "virt-11.1,gic-version=3", "virt", false},
+		{"x86 family", "amd64", "pc-q35-11.1", "q35", false},
+		{"exact version", "arm64", "virt-11.1", "virt-11.1", false},
+		{"different explicit version", "arm64", "virt-11.1", "virt-11.0", true},
+		{"different family", "arm64", "virt-11.1", "q35", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			arch := tc.arch
+			if arch == "aarch64" {
+				arch = "arm64"
+			}
+			b, err := firmwaretest.Bundle(arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Metadata.GuestMachines = []string{tc.supported}
+			err = firmwareartifact.CheckGuest(b.Metadata, tc.arch, tc.machine)
+			if (err != nil) != tc.wantError {
+				t.Fatalf("CheckGuest(%s, %s), supported %s: %v", tc.arch, tc.machine, tc.supported, err)
+			}
+		})
+	}
+}

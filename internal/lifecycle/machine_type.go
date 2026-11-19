@@ -24,10 +24,15 @@ func (s MachineService) SetMachineType(ctx context.Context, target, machineType 
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine type selection is unavailable"}
 		}
 		machine.MachineType = machineType
+		machine.QEMU = nil
 		selected, err := pinner.PinMachine(ctx, machine)
 		if err != nil {
 			return domain.Machine{}, err
 		}
-		return s.store.Update(ctx, id, func(current *domain.Machine) error { current.MachineType = selected.MachineType; return nil })
+		return s.store.Update(ctx, id, func(current *domain.Machine) error {
+			current.MachineType = selected.MachineType
+			current.QEMU = selected.QEMU
+			return nil
+		})
 	})
 }

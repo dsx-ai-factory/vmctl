@@ -70,23 +70,13 @@ func checkImageGuest(metadata deviceartifact.Metadata, machine domain.Machine) e
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device guest architecture is unsupported", Cause: err}
 	}
-	guestMachine := strings.Split(machine.MachineType, ",")[0]
-	if guestMachine == "" {
-		guestMachine = "q35"
-		if isa == architecture.AArch64 {
-			guestMachine = "virt"
-		}
-	}
-	if err := deviceartifact.CheckGuest(metadata, isa, guestMachine); err != nil {
-		return err
-	}
-	return nil
+	return deviceartifact.CheckGuest(metadata, isa, machine.MachineType)
 }
 
 // CheckImageGuest validates the candidate package against a planned consumer,
 // before stack reconciliation stops any existing guests.
 func (s Service) CheckImageGuest(ctx context.Context, d domain.VirtualDevice, machine domain.Machine) error {
-	if d.Image == "" {
+	if d.ImageDigest == "" {
 		return nil
 	}
 	if s.Packages == nil {

@@ -23,6 +23,16 @@ func (s *Service) ForArchitecture(arch string) *Service {
 
 // Prepare honors a saved machine pin even when the registry tag has moved.
 func (s *Service) Prepare(ctx context.Context, reference, digest, architecture, machine string) (firmwareartifact.Entry, error) {
+	return s.prepare(ctx, reference, digest, architecture, machine, false)
+}
+
+// PrepareRequested caches build inputs before a local runtime is selected.
+// Exact machine compatibility is enforced by Prepare after platform resolution.
+func (s *Service) PrepareRequested(ctx context.Context, reference, digest, architecture, machine string) (firmwareartifact.Entry, error) {
+	return s.prepare(ctx, reference, digest, architecture, machine, true)
+}
+
+func (s *Service) prepare(ctx context.Context, reference, digest, architecture, machine string, requested bool) (firmwareartifact.Entry, error) {
 	if s == nil {
 		return firmwareartifact.Entry{}, localError("firmware package management is unavailable", "", nil)
 	}
@@ -46,7 +56,11 @@ func (s *Service) Prepare(ctx context.Context, reference, digest, architecture, 
 	if err != nil {
 		return firmwareartifact.Entry{}, err
 	}
-	if err := firmwareartifact.CheckGuest(entry.Metadata, architecture, machine); err != nil {
+	check := firmwareartifact.CheckGuest
+	if requested {
+		check = firmwareartifact.CheckRequestedGuest
+	}
+	if err := check(entry.Metadata, architecture, machine); err != nil {
 		return firmwareartifact.Entry{}, err
 	}
 	return entry, nil

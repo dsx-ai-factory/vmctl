@@ -430,3 +430,76 @@ func TestPrepareImageDoesNotCheckGuestArchitectureForChipAttachments(t *testing.
 		t.Fatal("chip attachment prevented image update")
 	}
 }
+
+func TestPlanImageDefersDeviceStateAndRetainsBindings(t *testing.T) {
+	s, ref, _ := imageService(t, true)
+	planned, err := s.PlanImage(t.Context(), "lab", "planned", ref.Name(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices, err := s.Store.ListDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 0 {
+		t.Fatal("planning registered a device")
+	}
+	if _, err := os.Stat(filepath.Join(s.Store.Dir(), "devices", planned.ID)); !os.IsNotExist(err) {
+		t.Fatalf("planning created a state directory: %v", err)
+	}
+	materialized, err := s.Materialize(t.Context(), planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if materialized.ID != planned.ID || !reflect.DeepEqual(materialized.Ports, planned.Ports) {
+		t.Fatal("materialization changed planned port identities")
+	}
+	if err := s.checkFilesystem(materialized); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(s.Store.Dir(), "devices", planned.ID, "files", "retained")
+	if err := os.WriteFile(marker, []byte("guest configuration"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Materialize(t.Context(), planned)
+	want := "planned device identity is already registered\n  device: " + planned.Name + "\n  registered device ID: " + planned.ID
+	if err == nil || err.Error() != want {
+		t.Fatalf("reused plan diagnostic = %v", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "guest configuration" {
+		t.Fatalf("reusing plan damaged existing state: %v", err)
+	}
+}
+
+func TestPlanMultiportDeviceHydratesPeersBeforeMaterialization(t *testing.T) {
+	s, ref, _ := imageService(t)
+	bundle, err := devicetest.Bundle("amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle.Metadata.Device.Ports = devicetest.Ports("one", "two", "three", "four")
+	bundle.Config, err = deviceartifact.Encode(bundle.Metadata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := ref.Context().Tag("multiport")
+	if _, err := s.Packages.Registry.Push(t.Context(), target, []deviceartifact.Bundle{bundle}, false); err != nil {
+		t.Fatal(err)
+	}
+	planned, err := s.PlanImage(t.Context(), "lab", "multiport", target.Name(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range planned.Ports {
+		if len(port.Peers) != 3 || len(port.PeerIDs) != 3 {
+			t.Fatalf("port %s has %d planned peers", port.Name, len(port.Peers))
+		}
+	}
+	saved, err := s.Materialize(t.Context(), planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved.Ports, planned.Ports) {
+		t.Fatal("materialization changed multiport membership")
+	}
+}

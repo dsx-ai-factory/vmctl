@@ -8,6 +8,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 )
 
@@ -40,19 +41,55 @@ func (c *Live) ResolveMachineType(ctx context.Context, arch, requested, director
 
 func resolveMachineType(requested, listing string) (string, error) {
 	name, options, hasOptions := strings.Cut(requested, ",")
+	types := map[string]string{}
 	for _, line := range strings.Split(listing, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 2 || fields[0] != name {
+		if len(fields) < 2 || strings.TrimSpace(line) == "Supported machines are:" {
 			continue
 		}
-		resolved := name
+		target := fields[0]
 		if _, alias, ok := strings.Cut(line, "(alias of "); ok {
-			resolved, _, _ = strings.Cut(alias, ")")
+			var closed bool
+			target, _, closed = strings.Cut(alias, ")")
+			if !closed || len(strings.Fields(target)) != 1 {
+				return "", invalidMachineListing(fields[0], "alias target is malformed")
+			}
 		}
-		if hasOptions {
-			resolved += "," + options
+		if _, exists := types[fields[0]]; exists {
+			return "", invalidMachineListing(fields[0], "machine type is repeated")
 		}
-		return resolved, nil
+		types[fields[0]] = target
 	}
-	return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "QEMU machine type is unavailable", Fields: []diagnostic.Field{{Label: "machine type", Value: requested}}, Hint: "choose a machine type supported by the selected QEMU runtime"}
+	choices := make([]string, 0, len(types))
+	for name := range types {
+		choices = append(choices, name)
+	}
+	sort.Strings(choices)
+	if _, exists := types[name]; !exists {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "QEMU machine type is unavailable", Fields: []diagnostic.Field{{Label: "machine type", Value: requested}, {Label: "available machine types", Value: strings.Join(choices, ", ")}}, Hint: "choose a machine type supported by the selected QEMU runtime"}
+	}
+	resolved := name
+	visited := map[string]bool{}
+	for {
+		target, exists := types[resolved]
+		if !exists {
+			return "", invalidMachineListing(name, "alias target is not advertised")
+		}
+		if target == resolved {
+			break
+		}
+		if visited[resolved] {
+			return "", invalidMachineListing(name, "aliases contain a cycle")
+		}
+		visited[resolved] = true
+		resolved = target
+	}
+	if hasOptions {
+		resolved += "," + options
+	}
+	return resolved, nil
+}
+
+func invalidMachineListing(machine, problem string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU machine type listing is invalid", Fields: []diagnostic.Field{{Label: "machine type", Value: machine}, {Label: "problem", Value: problem}}}
 }
