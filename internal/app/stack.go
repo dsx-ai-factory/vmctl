@@ -226,6 +226,9 @@ func (s stackApplication) build(ctx context.Context, request StackBuildRequest) 
 }
 
 func (s stackApplication) buildImages(ctx context.Context, request StackBuildRequest, prepareAssets bool) (StackBuildResponse, error) {
+	if err := request.Config.RequireRuntimeSupport("build"); err != nil {
+		return StackBuildResponse{}, err
+	}
 	if request.Config.Version == vmstack.FormatVersionV7 {
 		if err := request.Config.Validate(); err != nil {
 			return StackBuildResponse{}, err
@@ -293,6 +296,9 @@ func (s stackApplication) buildImages(ctx context.Context, request StackBuildReq
 
 func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest) (StackUpPlan, error) {
 	plan := StackUpPlan{config: request.Config}
+	if err := request.Config.RequireRuntimeSupport("up"); err != nil {
+		return plan, err
+	}
 	pullPolicy, err := stackPullPolicy(request.Config, request.PullPolicy)
 	if err != nil {
 		return plan, err
@@ -507,7 +513,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 				return plan, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack volume target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "machine", Value: name}, {Label: "volume", Value: configuredVolume.Source}}}
 			}
 			resolvedMachine.Volumes = append(resolvedMachine.Volumes, domain.VolumeAttachment{
-				VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly, Controller: configuredVolume.Controller,
+				AttachmentName: configuredVolume.Name, VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly, Controller: configuredVolume.Controller,
 			})
 		}
 		plan.request.Machines[name] = resolvedMachine
@@ -629,7 +635,7 @@ func (s stackApplication) resolveMachineNICs(ctx context.Context, config vmstack
 	attached := make(map[string]struct{}, len(vm.NICs))
 	for index, requested := range requests {
 		networkName := vmstack.NICNetworkName(requested.Network, config.Networks)
-		if _, duplicate := attached[networkName]; duplicate {
+		if _, duplicate := attached[networkName]; duplicate && config.Version != vmstack.FormatVersionV1 {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: networkName}}, Hint: "specify each network only once"}
 		}
 		resolved, ok := networks[networkName]
@@ -640,7 +646,11 @@ func (s stackApplication) resolveMachineNICs(ctx context.Context, config vmstack
 				return nil, err
 			}
 		}
-		mac := network.MACForAttachment(machineID, resolved.ID)
+		identity := resolved.ID
+		if requested.Name != "" {
+			identity = domain.NamedNICAttachmentID(requested.Name)
+		}
+		mac := network.MACForAttachment(machineID, identity)
 		if requested.MAC != "" {
 			requestedValue, err := requestedMAC(requested.MAC, machineID)
 			if err != nil {
@@ -651,13 +661,20 @@ func (s stackApplication) resolveMachineNICs(ctx context.Context, config vmstack
 		if bindings[index] != "" {
 			mac = ""
 		} // The native model owns its Ethernet identity.
-		nics = append(nics, domain.MachineNIC{NativeDevice: bindings[index], NetworkID: resolved.ID, NetworkName: resolved.Name, MAC: mac, IP: requested.IP})
+		attachmentName := requested.Name
+		if bindings[index] != "" && config.Version == vmstack.FormatVersionV1 {
+			attachmentName = "device:" + bindings[index]
+		}
+		nics = append(nics, domain.MachineNIC{AttachmentName: attachmentName, NativeDevice: bindings[index], NetworkID: resolved.ID, NetworkName: resolved.Name, MAC: mac, IP: requested.IP})
 		attached[networkName] = struct{}{}
 	}
 	return nics, nil
 }
 
 func (s stackApplication) up(ctx context.Context, request ApplyStackUpRequest) (StackResponse, error) {
+	if err := request.Plan.config.RequireRuntimeSupport("up"); err != nil {
+		return StackResponse{}, err
+	}
 	resolved := request.Plan.request
 	if request.RestartAuthorized {
 		resolved.RestartAuthorized = true
@@ -667,6 +684,9 @@ func (s stackApplication) up(ctx context.Context, request ApplyStackUpRequest) (
 }
 
 func (s stackApplication) list(ctx context.Context, request StackListRequest) (StackListResponse, error) {
+	if err := request.Config.RequireRuntimeSupport("ps"); err != nil {
+		return StackListResponse{}, err
+	}
 	machines, err := s.config.ListMachines(ctx)
 	if err != nil {
 		return StackListResponse{}, err
@@ -765,11 +785,17 @@ func (s stackApplication) checkMachineHealth(ctx context.Context, machine domain
 }
 
 func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targets []string) (StackResponse, error) {
+	if err := config.RequireRuntimeSupport("stop"); err != nil {
+		return StackResponse{}, err
+	}
 	result, err := s.config.StopResolved(ctx, config, targets)
 	return StackResponse{Result: result}, err
 }
 
 func (s stackApplication) down(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
+	if err := config.RequireRuntimeSupport("down"); err != nil {
+		return StackResponse{}, err
+	}
 	result, err := s.config.DownResolved(ctx, config, options)
 	return StackResponse{Result: result}, err
 }

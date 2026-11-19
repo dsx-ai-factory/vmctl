@@ -206,8 +206,8 @@ WHERE v.id = ?`, attachment.VolumeID).Scan(&name, &path, &phase, &volumeType, &o
 			mediaSlot = sql.NullInt64{Int64: int64(attachment.MediaSlot), Valid: true}
 		}
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
-(machine_id, volume_id, ordinal, read_only, media_slot, controller) VALUES (?, ?, ?, ?, ?, ?)`,
-			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot, attachment.Controller); err != nil {
+(machine_id, volume_id, ordinal, read_only, media_slot, controller, attachment_name, attachment_slot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly), mediaSlot, attachment.Controller, attachment.AttachmentName, attachment.AttachmentSlot); err != nil {
 			return fmt.Errorf("attach volume %q to machine %q: %w", name, machine.Name, err)
 		}
 	}
@@ -233,8 +233,8 @@ func syncMachineNICs(ctx context.Context, r sqlRunner, machine domain.Machine) e
 	}
 	for ordinal, nic := range machine.NICs {
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_nics (
-machine_id, ordinal, attachment_id, slot, network_id, network_name, mac, ip, native_device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP, nic.NativeDevice); err != nil {
+machine_id, ordinal, attachment_id, slot, network_id, network_name, mac, ip, native_device, attachment_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP, nic.NativeDevice, nic.AttachmentName); err != nil {
 			return err
 		}
 	}

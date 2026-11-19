@@ -178,6 +178,9 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.Name = clone.Name
 			for index := range result.NICs {
 				identity := result.NICs[index].NetworkID
+				if result.NICs[index].AttachmentName != "" {
+					identity = domain.NamedNICAttachmentID(result.NICs[index].AttachmentName)
+				}
 				if identity == "" {
 					identity = result.NICs[index].NetworkName
 				}

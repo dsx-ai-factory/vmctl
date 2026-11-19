@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/clients/deviceregistry"
@@ -19,7 +20,10 @@ import (
 )
 
 func TestThreePortStackBuildAndImageBindings(t *testing.T) {
-	b, err := devicetest.Bundle("amd64")
+	// The fixture compiler emits a host ELF; package metadata must agree even
+	// when this test's x86 guest image is planned on an ARM development host.
+	hostArchitecture := runtime.GOARCH
+	b, err := devicetest.Bundle(hostArchitecture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +44,7 @@ func TestThreePortStackBuildAndImageBindings(t *testing.T) {
 	}
 	for _, kind := range []string{"build", "image"} {
 		t.Run(kind, func(t *testing.T) {
-			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+			runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: hostArchitecture})(t.Context(), Scope{StateDir: t.TempDir()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -61,8 +65,8 @@ func TestThreePortStackBuildAndImageBindings(t *testing.T) {
 				declaration = vmstack.DeviceConfig{Build: source}
 			}
 			config := vmstack.Config{Version: vmstack.FormatVersionV5, Name: "lab", Devices: map[string]vmstack.DeviceConfig{"link": declaration}, VMs: map[string]vmstack.VMConfig{
-				"host": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"client": {Source: "link", Port: "host"}}},
-				"dpu":  {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"client": {Source: "link", Port: "dpu"}, "server": {Source: "link", Port: "server"}}},
+				"host": {Image: "base", Arch: "x86_64", Devices: map[string]vmstack.VMDeviceConfig{"client": {Source: "link", Port: "host"}}},
+				"dpu":  {Image: "base", Arch: "x86_64", Devices: map[string]vmstack.VMDeviceConfig{"client": {Source: "link", Port: "dpu"}, "server": {Source: "link", Port: "server"}}},
 			}}
 			if err := config.Validate(); err != nil {
 				t.Fatal(err)

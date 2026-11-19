@@ -413,7 +413,7 @@ sphinx-deps:
 
 # Assemble core pages and build validated static HTML without sibling repos.
 [group("docs")]
-sphinx-build:
+sphinx-build: schema-reference
     UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python docs/tools/assemble.py
     rm -rf build/docs/html
     UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked sphinx-build -W --keep-going -b html build/docs/source build/docs/html
@@ -426,5 +426,20 @@ sphinx-serve port="8000": sphinx-build
 
 # Test core documentation assembly and link rewriting.
 [group("docs")]
-sphinx-test:
+sphinx-test: schema-check schema-reference
     UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python -m unittest discover -s docs/tests -v
+
+# Generate the standalone stack schema from its domain YAML sources.
+[group("schema")]
+schema-build:
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python schema/build.py
+
+# Build the generated schema and test source assembly and reference resolution.
+[group("schema")]
+schema-check: schema-build
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python -m unittest discover -s schema/tests -v
+
+# Generate the schema bundle and complete documentation section from YAML.
+[group("docs")]
+schema-reference: schema-build
+    UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/build/docs/venv" uv run --project docs --locked python docs/tools/schema_site.py

@@ -269,6 +269,9 @@ func (c ProbeConfig) MarshalYAML() (any, error) {
 }
 
 func Marshal(config Config) ([]byte, error) {
+	if config.Version == FormatVersionV1 {
+		return marshalV1(config)
+	}
 	if config.Version != "" && !supportedFormatVersion(config.Version) {
 		return nil, fmt.Errorf("stack format version %q is unsupported; supported versions are %s", config.Version, supportedFormatVersionsDescription())
 	}

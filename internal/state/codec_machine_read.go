@@ -147,14 +147,14 @@ FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port
 	if err := publicationRows.Err(); err != nil {
 		return fmt.Errorf("read port publications for machine %q: %w", machine.Name, err)
 	}
-	nicRows, err := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, network_name, mac, ip, native_device
+	nicRows, err := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, network_name, mac, ip, native_device, attachment_name
 FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err != nil {
 		return fmt.Errorf("load NICs for machine %q: %w", machine.Name, err)
 	}
 	for nicRows.Next() {
 		var nic domain.MachineNIC
-		if err := nicRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP, &nic.NativeDevice); err != nil {
+		if err := nicRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP, &nic.NativeDevice, &nic.AttachmentName); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode NIC for machine %q: %w", machine.Name, err))
 			return closeRows(primary, nicRows)
 		}
@@ -169,7 +169,7 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name,
 CASE WHEN media.volume_id IS NULL THEN 'data' ELSE 'media' END,
 v.path, a.read_only, COALESCE(bmc_media.bmc_machine_id, ''),
-COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes, a.media_slot, a.controller
+COALESCE(media.target_machine_id, ''), COALESCE(media.content_sha256, ''), v.size_bytes, a.media_slot, a.controller, a.attachment_name, a.attachment_slot
 FROM machine_volume_attachments a
 JOIN volumes v ON v.id = a.volume_id
 LEFT JOIN media_volumes media ON media.volume_id = v.id
@@ -182,8 +182,9 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 		var attachment domain.VolumeAttachment
 		var readOnly int
 		var mediaSlot sql.NullInt64
+		var attachmentSlot sql.NullInt64
 		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Type,
-			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes, &mediaSlot, &attachment.Controller); err != nil {
+			&attachment.Path, &readOnly, &attachment.OwnerBMCID, &attachment.OwnerTargetID, &attachment.ContentSHA256, &attachment.SizeBytes, &mediaSlot, &attachment.Controller, &attachment.AttachmentName, &attachmentSlot); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
 			return closeRows(primary, volumeRows)
 		}
@@ -191,6 +192,10 @@ WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
 			return closeRows(stateDecodeError(err), volumeRows)
 		}
 		attachment.ReadOnly = readOnly != 0
+		if attachmentSlot.Valid {
+			slot := int(attachmentSlot.Int64)
+			attachment.AttachmentSlot = &slot
+		}
 		if attachment.Type != domain.VolumeTypeData && attachment.Type != domain.VolumeTypeMedia {
 			primary := stateDecodeError(fmt.Errorf("decode volume type for machine %q: %q", machine.Name, attachment.Type))
 			return closeRows(primary, volumeRows)

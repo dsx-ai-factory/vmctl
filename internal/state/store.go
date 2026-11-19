@@ -73,6 +73,7 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 		}
 	}
 	networks := make(map[string]struct{}, len(machine.NICs))
+	attachmentNames := make(map[string]bool)
 	macs := make(map[string]struct{}, len(machine.NICs))
 	nativeBindings := make(map[string]bool)
 	for _, nic := range machine.NICs {
@@ -90,10 +91,17 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 		if networkIdentity == "" {
 			networkIdentity = nic.NetworkName
 		}
-		if _, duplicate := networks[networkIdentity]; duplicate {
+		if nic.AttachmentName != "" {
+			if attachmentNames[nic.AttachmentName] {
+				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "NIC attachment name is duplicated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "attachment", Value: nic.AttachmentName}}}
+			}
+			attachmentNames[nic.AttachmentName] = true
+		} else if _, duplicate := networks[networkIdentity]; duplicate {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}}, Hint: "specify each network only once"}
 		}
-		networks[networkIdentity] = struct{}{}
+		if nic.AttachmentName == "" {
+			networks[networkIdentity] = struct{}{}
+		}
 		if nic.MAC != "" {
 			if _, duplicate := macs[nic.MAC]; duplicate {
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "MAC address is used by more than one NIC", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "MAC address", Value: nic.MAC}}, Cause: ErrMACExists}

@@ -342,11 +342,20 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.BootID = machine.Runtime.BootID
 	}
 	desiredByNetwork := make(map[string]domain.MachineNIC, len(machine.NICs))
+	desiredByAttachment := make(map[string]domain.MachineNIC, len(machine.NICs))
 	for _, nic := range machine.NICs {
-		desiredByNetwork[nic.NetworkID] = nic
+		if nic.AttachmentName == "" {
+			desiredByNetwork[nic.NetworkID] = nic
+		}
+		desiredByAttachment[nic.AttachmentID] = nic
 	}
 	for _, attachmentNIC := range attachment.NICs {
 		desired := desiredByNetwork[attachmentNIC.NetworkID]
+		if attachmentNIC.AttachmentID != "" {
+			if named, exists := desiredByAttachment[attachmentNIC.AttachmentID]; exists {
+				desired = named
+			}
+		}
 		if desired.NativeDevice != "" {
 			continue
 		}
@@ -416,7 +425,13 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		var uplink *os.File
 		networkRequired := false
 		for _, nic := range attachment.NICs {
-			if desiredByNetwork[nic.NetworkID].NativeDevice == attached.Name {
+			desired := desiredByNetwork[nic.NetworkID]
+			if nic.AttachmentID != "" {
+				if named, exists := desiredByAttachment[nic.AttachmentID]; exists {
+					desired = named
+				}
+			}
+			if desired.NativeDevice == attached.Name {
 				uplink = nic.TapFile
 				networkRequired = true
 			}
@@ -429,7 +444,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 			serial = domain.MediaVolumeSerial(attached.OwnerBMCID, attached.OwnerTargetID, attached.MediaSlot)
 		}
 		request.Volumes = append(request.Volumes, toolqemu.Volume{
-			ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly, Controller: attached.Controller,
+			AttachmentSlot: attached.AttachmentSlot, ID: attached.VolumeID, Path: attached.Path, Serial: serial, ReadOnly: attached.ReadOnly, Controller: attached.Controller,
 			Media: attached.Type == domain.VolumeTypeMedia,
 		})
 	}

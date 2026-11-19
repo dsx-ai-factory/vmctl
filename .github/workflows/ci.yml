@@ -51,6 +51,38 @@ jobs:
       - name: Build all commands
         run: just build
 
+  schema-and-documentation:
+    name: Schema and documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.8.19"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: docs/uv.lock
+
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Install locked documentation dependencies
+        run: just sphinx-deps
+
+      - name: Generate schema bundle and check sources and examples
+        run: just sphinx-test
+
+      - name: Build documentation and check links
+        run: just sphinx-build
+
   parallel-checks:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest

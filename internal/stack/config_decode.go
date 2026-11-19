@@ -19,6 +19,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/stackschema"
 	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 	"gopkg.in/yaml.v3"
 )
@@ -41,12 +42,27 @@ func Load(path string) (Config, error) {
 	}
 	config, err := decode(abs, data)
 	if err != nil {
+		var problem *diagnostic.Error
+		if errors.As(err, &problem) {
+			for _, field := range problem.Fields {
+				if field.Label == "source" && field.Value == abs {
+					return Config{}, err
+				}
+			}
+		}
 		return Config{}, invalidStackFileError(abs, err)
 	}
 	return config, nil
 }
 
 func decode(abs string, data []byte) (Config, error) {
+	isV1, err := isV1Document(data)
+	if err != nil {
+		return Config{}, stackschema.SyntaxDiagnostic(abs, err)
+	}
+	if isV1 {
+		return decodeV1(abs, data)
+	}
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return Config{}, err
@@ -242,11 +258,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5 || version == FormatVersionV6 || version == FormatVersionV7
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4 || version == FormatVersionV5 || version == FormatVersionV6 || version == FormatVersionV7 || version == FormatVersionV1
 }
 
 func supportedFormatVersionsDescription() string {
-	return fmt.Sprintf("%q, %q, %q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6, FormatVersionV7)
+	return fmt.Sprintf("%q, %q, %q, %q, %q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4, FormatVersionV5, FormatVersionV6, FormatVersionV7, FormatVersionV1)
 }
 
 func resolvePath(base, path string) string {

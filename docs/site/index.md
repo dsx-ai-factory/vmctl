@@ -38,6 +38,11 @@ Browse them for ideas, then adapt a design to the question you want to answer.
 Reusable images and devices live in the
 [component library](https://github.com/NVIDIA-dev/vmctl-library).
 
+## Explore the YAML schema
+
+The [YAML schema documentation](components/core/docs/schema/index.md) is generated
+from the schema sources, including its descriptions, examples, and field reference.
+
 Once you have a lab, the [guides](components/core/docs/user/manage-stacks.md)
 help you run and inspect it.
 
