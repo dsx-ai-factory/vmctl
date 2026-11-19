@@ -18,6 +18,9 @@ import (
 // requestRecovery owns the ordering and failure boundary for a foreground pass.
 // Resource services retain their operation claims and revalidate saved state.
 type requestRecovery struct {
+	// Daemon requests share startup, process-exit, and periodic recovery.
+	// Resource services still validate mutations under their operation claims.
+	daemonManaged  bool
 	store          *state.Store
 	recoverMachine func(context.Context, string) error
 	media          media.Service
@@ -52,6 +55,9 @@ type requestRecoveryDone struct{}
 func (r requestRecovery) before(ctx context.Context, targets recoveryTargets) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.daemonManaged {
+		return nil
 	}
 	machineIDs := map[string]bool{}
 	networkIDs := map[string]bool{}

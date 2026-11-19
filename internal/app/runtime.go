@@ -333,7 +333,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			stacks.Restore = bundles.Restore
 		}
 
-		requestRecovery := requestRecovery{linkNetwork: networkLinkService.ResolveNetwork, store: store, recoverMachine: resourceService.Recover, media: mediaResourceService, stacks: stackResourceService, devices: deviceService, timeout: config.ReconciliationTimeout}
+		requestRecovery := requestRecovery{daemonManaged: scope.DaemonRequest, linkNetwork: networkLinkService.ResolveNetwork, store: store, recoverMachine: resourceService.Recover, media: mediaResourceService, stacks: stackResourceService, devices: deviceService, timeout: config.ReconciliationTimeout}
 		if dependencies.MachineRecovery != nil {
 			requestRecovery.recoverMachine = dependencies.MachineRecovery(store)
 		}

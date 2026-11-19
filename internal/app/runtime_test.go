@@ -123,7 +123,7 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	}
 }
 
-func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndQueuesAfterCompletion(t *testing.T) {
+func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAfterCompletion(t *testing.T) {
 	priority := reconcile.NewBackgroundPriority(time.Second)
 	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), "/state/project")
 	if !ok {
@@ -143,7 +143,7 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndQueuesAfterCompleti
 		return 23, cause
 	}, priority, func(directory string, config vmdconfig.VMDConfig) {
 		if !commandFinished {
-			t.Fatal("maintenance queued before command completion")
+			t.Fatal("runtime watches refreshed before command completion")
 		}
 		requested <- vmd.CommandInvocation{StateDir: directory, Configuration: config}
 	})

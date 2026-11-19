@@ -165,10 +165,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
-			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, func(directory string, config vmdconfig.VMDConfig) {
-				background.Request(directory, config)
-				monitor.Request(directory, config)
-			}))
+			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, monitor.Request))
 			server.SetPowerExecutor(powerExecutor{factory: factory, stderr: os.Stderr, priority: priority, requestMonitor: monitor.Request})
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
@@ -261,7 +258,7 @@ func runDaemonBackgroundServices(ctx context.Context, services ...func(context.C
 	return errors.Join(failures...)
 }
 
-func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, requestMaintenance func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
+func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, refreshRuntimeWatches func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
 	if runner == nil {
 		return nil
 	}
@@ -269,8 +266,8 @@ func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcil
 		priority.NotifyForeground(invocation.StateDir)
 		exitCode, err := runner(ctx, invocation)
 		priority.NotifyForeground(invocation.StateDir)
-		if requestMaintenance != nil {
-			requestMaintenance(invocation.StateDir, invocation.Configuration)
+		if refreshRuntimeWatches != nil {
+			refreshRuntimeWatches(invocation.StateDir, invocation.Configuration)
 		}
 		return exitCode, err
 	}

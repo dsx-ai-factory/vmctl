@@ -342,8 +342,14 @@ SPDX-License-Identifier: MIT
   mappings, while keyed Go claims and the state lock serialize focused
   mutations; no system SQLite installation is required. Kernel namespaces,
   bridges, TAPs, PIDs, and sockets are disposable runtime state and are
-  recreated or reconciled by serial request passes and daemon background workers.
-  Request passes tolerate unrelated failures but stop on target recovery failures. Machine and
+  recreated or reconciled by daemon background workers. Daemon-served CLI and
+  BMC requests do not force catalog-wide recovery before their operation or
+  queue a full sweep after every command. Startup recovery, process-exit
+  notifications, and the 30-second periodic fallback own global convergence;
+  command completion refreshes process watches. Mutations retain their focused
+  validation and operation claims. In-process callers outside daemon mode
+  retain request recovery, which tolerates unrelated failures but stops on
+  target recovery failures. Machine and
   namespace PIDs are persisted with process start time and host boot ID as
   strong owned runtime locators. Daemon startup reconciles all state directories
   in its owner-only registry without adopting unreferenced host processes.
