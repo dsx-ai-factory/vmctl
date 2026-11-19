@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 const (
@@ -111,7 +112,8 @@ func CheckGuest(m Metadata, architecture, machine string) error {
 			machine = "virt"
 		}
 	}
-	if m.Platform.Architecture != architecture || !slices.Contains(m.GuestMachines, machine) {
+	compatibleMachine := slices.Contains(m.GuestMachines, machine) || slices.Contains(m.GuestMachines, domain.MachineTypeFamily(machine))
+	if m.Platform.Architecture != architecture || !compatibleMachine {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "firmware package is incompatible with this guest", Fields: []diagnostic.Field{{Label: "guest architecture", Value: architecture}, {Label: "guest machine", Value: machine}, {Label: "package architecture", Value: m.Platform.Architecture}, {Label: "supported machines", Value: strings.Join(m.GuestMachines, ", ")}}}
 	}
 	return nil
