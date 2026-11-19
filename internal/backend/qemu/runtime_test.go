@@ -104,3 +104,45 @@ func TestPreparedRuntimeRejectsChangedVersionMetadata(t *testing.T) {
 		t.Fatalf("version change: %v", err)
 	}
 }
+
+func TestPreflightPlatformSurvivesUpgradeBeforeCreation(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	dir := installedFixture(t, id, "11.1.0")
+	client := toolqemu.NewLive("")
+	queries := 0
+	client.VersionOutput = func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+		queries++
+		return []byte("virt ARM (alias of virt-11.1)\nvirt-11.1 ARM\n"), nil
+	}
+	b := NewWithClient(client, vmdconfig.VMDConfig{QEMURuntimePath: dir, QEMURuntimeBuildID: id})
+	requested, err := domain.ParseRequestedPlatform("arm64", "virt,gic-version=3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, err := b.ResolvePlatform(t.Context(), requested, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Config.QEMURuntimePath = installedFixture(t, strings.Repeat("b", 64), "11.2.0")
+	b.Config.QEMURuntimeBuildID = strings.Repeat("b", 64)
+	machine, err := b.PinMachine(t.Context(), domain.Machine{Arch: "aarch64", MachineType: platform.Machine, QEMU: &platform.Runtime})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queries != 1 || machine.MachineType != "virt-11.1,gic-version=3" || machine.QEMU.BuildID != id || machine.QEMU.Directory != dir {
+		t.Fatalf("preflight identity changed: machine=%+v runtime=%+v queries=%d", machine, machine.QEMU, queries)
+	}
+}
+
+func TestRestoreRejectsSameFamilySubstitution(t *testing.T) {
+	id := strings.Repeat("d", 64)
+	dir := installedFixture(t, id, "11.1.0")
+	b := New("", vmdconfig.VMDConfig{QEMURuntimePath: dir, QEMURuntimeBuildID: id})
+	captured := &domain.QEMURuntime{MachineType: "virt-11.0", BuildID: id, Version: "11.1.0", Directory: "/source"}
+	machine := domain.Machine{Arch: "aarch64", MachineType: "virt-11.1", Runtime: &domain.Runtime{QEMU: captured}}
+	_, err := b.SelectRestoreRuntime(t.Context(), machine, "11.1.0", id, false)
+	want := "restore requires the captured guest platform\n  captured machine: virt-11.0\n  requested machine: virt-11.1\n  captured QEMU version: 11.1.0\n  selected QEMU version: 11.1.0\n  captured build ID: " + id + "\n  selected build ID: " + id
+	if err == nil || err.Error() != want {
+		t.Fatalf("restore diagnostic = %v", err)
+	}
+}

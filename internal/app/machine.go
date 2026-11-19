@@ -324,8 +324,14 @@ func invalidIP(requested MachineNetworkValue, cause error) error {
 }
 
 func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt time.Time) domain.Machine {
+	var selected *domain.QEMURuntime
+	if spec.Platform != nil {
+		identity := spec.Platform.Runtime
+		selected = &identity
+	}
 	return domain.Machine{
-		ID: spec.ID, Name: spec.Name, Stack: spec.Stack,
+		QEMU: selected,
+		ID:   spec.ID, Name: spec.Name, Stack: spec.Stack,
 		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
 		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
 		SMBIOSManufacturer: spec.SMBIOSManufacturer, SMBIOSProduct: spec.SMBIOSProduct, SMBIOSSerial: spec.SMBIOSSerial,

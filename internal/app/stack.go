@@ -74,6 +74,7 @@ type StackService struct {
 }
 
 type StackServiceConfig struct {
+	ResolvePlatform           func(context.Context, domain.RequestedPlatform, *domain.QEMURuntime) (domain.ResolvedPlatform, error)
 	FirmwarePackages          *firmwarepackage.Service
 	VMDConfig                 vmdconfig.VMDConfig
 	ResolveUpResolved         ResolveStackUp
@@ -374,13 +375,16 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		Config:   request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
 		RestartAuthorized: request.ForceRestart, ForceRestart: request.ForceRestart,
 	}
-	devices, err := s.prepareDevices(ctx, request.Config)
+	devices, err := s.prepareDevices(ctx, request.Config, true)
 	if err != nil {
 		return plan, err
 	}
 	for _, name := range vmstack.SortedKeys(devices) {
 		desired := devices[name]
 		expected, err := s.config.Devices.Resolve(ctx, desired.ID)
+		if errors.Is(err, identifier.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return plan, err
 		}
@@ -407,6 +411,28 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		spec, err := s.resolveMachineSpec(ctx, request.Config, name, vm, target.ID, &image, environments[name], plannedNetworks)
 		if err != nil {
 			return plan, err
+		}
+		if s.config.ResolvePlatform != nil {
+			requested, err := domain.ParseRequestedPlatform(spec.Arch, spec.MachineType)
+			if err != nil {
+				return plan, err
+			}
+			machineType, runtime := plan.targets.MachinePlatform(name)
+			selection := requested
+			if machineType != "" && domain.MachineTypeMatches(spec.MachineType, machineType, spec.Arch) {
+				selection, err = domain.ParseRequestedPlatform(spec.Arch, machineType)
+				if err != nil {
+					return plan, err
+				}
+			} else {
+				runtime = nil
+			}
+			platform, err := s.config.ResolvePlatform(ctx, selection, runtime)
+			if err != nil {
+				return plan, err
+			}
+			platform.Requested = requested
+			spec.MachineType, spec.Platform = platform.Machine, &platform
 		}
 		if vm.FirmwareImage != nil {
 			digest := ""
@@ -485,6 +511,18 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			})
 		}
 		plan.request.Machines[name] = resolvedMachine
+	}
+	// All machines and packages have passed preflight. Only now register new
+	// device identities; network and VM creation remain in the apply phase.
+	for _, name := range vmstack.SortedKeys(devices) {
+		d := devices[name]
+		if _, err := s.config.Devices.Resolve(ctx, d.ID); errors.Is(err, identifier.ErrNotFound) {
+			if _, err := s.config.Devices.Materialize(ctx, d); err != nil {
+				return plan, err
+			}
+		} else if err != nil {
+			return plan, err
+		}
 	}
 	return plan, nil
 }
@@ -736,7 +774,7 @@ func (s stackApplication) down(ctx context.Context, config vmstack.Config, optio
 	return StackResponse{Result: result}, err
 }
 
-func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Config) (map[string]domain.VirtualDevice, error) {
+func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Config, preview ...bool) (map[string]domain.VirtualDevice, error) {
 	result := make(map[string]domain.VirtualDevice)
 	if len(config.Devices) == 0 {
 		return result, nil
@@ -753,7 +791,13 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 			declaration := config.Devices[resource.Name]
 			var d domain.VirtualDevice
 			var err error
-			if declaration.Image != "" {
+			if len(preview) != 0 && preview[0] {
+				if declaration.Image != "" {
+					d, err = s.config.Devices.PlanImage(ctx, config.Name, resource.Name, declaration.Image, declaration.Parameters)
+				} else {
+					d, err = s.config.Devices.PlanBuild(ctx, config.Name, resource.Name, declaration.Build, declaration.Parameters)
+				}
+			} else if declaration.Image != "" {
 				d, err = s.config.Devices.PrepareImage(ctx, config.Name, resource.Name, declaration.Image, declaration.Parameters)
 			} else {
 				d, err = s.config.Devices.PrepareBuild(ctx, config.Name, resource.Name, declaration.Build, declaration.Parameters)
@@ -818,7 +862,7 @@ func (s stackApplication) prepareFirmwareBuild(ctx context.Context, request Stac
 				break
 			}
 		}
-		if _, err := s.config.FirmwarePackages.Prepare(ctx, vm.FirmwareImage.Image, digest, arch, vm.MachineType); err != nil {
+		if _, err := s.config.FirmwarePackages.PrepareRequested(ctx, vm.FirmwareImage.Image, digest, arch, vm.MachineType); err != nil {
 			return err
 		}
 	}

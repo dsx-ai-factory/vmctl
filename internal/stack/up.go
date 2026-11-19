@@ -499,8 +499,13 @@ type stackMachineResourcePlan struct {
 
 func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineResourcePlan, error) {
 	plan := stackMachineResourcePlan{
-		expected: MachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM},
+		expected: MachineResources{QEMU: machine.QEMU, MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM},
 		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked, TPM: spec.TPM},
+	}
+	plan.desired.QEMU = machine.QEMU
+	if spec.Platform != nil {
+		identity := spec.Platform.Runtime
+		plan.desired.QEMU = &identity
 	}
 	withoutNICChange := spec
 	withoutNICChange.NICs = append([]domain.MachineNIC(nil), machine.NICs...)
@@ -518,7 +523,15 @@ func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine dom
 			return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("machine field %q has an unknown stack diff effect", field))
 		}
 	}
-	plan.changed = plan.expected != plan.desired
+	// Binding a legacy registration to its resolved runtime must not restart a
+	// running guest by itself. A stopped guest consumes the prepared identity
+	// before its next launch; a real resource change can also apply it on restart.
+	withoutRuntimeChange := plan.desired
+	withoutRuntimeChange.QEMU = plan.expected.QEMU
+	if machine.State != domain.MachineStopped && reflect.DeepEqual(plan.expected, withoutRuntimeChange) {
+		plan.desired.QEMU = plan.expected.QEMU
+	}
+	plan.changed = !reflect.DeepEqual(plan.expected, plan.desired)
 	return plan, nil
 }
 

@@ -155,3 +155,37 @@ func TestUpdateStackResourcesTogglesHugeTLB(t *testing.T) {
 		expected = desired
 	}
 }
+
+func TestUpdateStackResourcesPersistsResolvedRuntimeAndRejectsStaleBuild(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	first := &domain.QEMURuntime{MachineType: "pc-q35-11.0", BuildID: "first", Version: "11.0.0", Directory: "/first"}
+	next := &domain.QEMURuntime{MachineType: "pc-q35-11.1", BuildID: "next", Version: "11.1.0", Directory: "/next"}
+	machine := domain.Machine{ID: "node", Name: "node", Stack: "demo", State: domain.MachineStopped, Arch: "x86_64", MachineType: first.MachineType, QEMU: first, CPUs: 2, MemoryMiB: 2048}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	service := NewMachineService(store, nil, nil, nil)
+	expected := StackMachineResources{MachineType: first.MachineType, QEMU: first, CPUs: 2, MemoryMiB: 2048}
+	desired := StackMachineResources{MachineType: next.MachineType, QEMU: next, CPUs: 2, MemoryMiB: 2048}
+	updated, err := service.UpdateStackResources(t.Context(), machine.ID, "demo", expected, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.MachineType != next.MachineType || updated.QEMU == nil || *updated.QEMU != *next {
+		t.Fatalf("lost planned runtime: %+v", updated.QEMU)
+	}
+	stale := desired
+	staleRuntime := *next
+	staleRuntime.BuildID = "unexpected-build"
+	stale.QEMU = &staleRuntime
+	_, err = service.UpdateStackResources(t.Context(), machine.ID, "demo", stale, expected)
+	want := "stack machine resources changed during reconciliation\n  machine: node\n  expected stack: demo\n  saved stack: demo\n  expected CPUs: 2\n  saved CPUs: 2\n  expected memory: 2048 MiB\n  saved memory: 2048 MiB\n  expected QEMU runtime: 11.1.0 (build unexpected-build, machine pc-q35-11.1, directory /next)\n  saved QEMU runtime: 11.1.0 (build next, machine pc-q35-11.1, directory /next)\n  change: saved QEMU runtime identity changed\n  hint: inspect the stack and retry 'vm stack up'"
+	if !errors.Is(err, ErrMachineResourcesChanged) || err.Error() != want {
+		t.Fatalf("stale runtime diagnostic: %v", err)
+	}
+}

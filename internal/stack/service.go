@@ -128,6 +128,24 @@ func (t UpTargets) Machine(name string) (MachineTarget, bool) {
 	return target, true
 }
 
+// MachinePlatform returns saved concrete hardware without exposing mutable state.
+func (t UpTargets) MachinePlatform(name string) (string, *domain.QEMURuntime) {
+	target, ok := t.machines[name]
+	if !ok || target.existing == nil {
+		return "", nil
+	}
+	machine := target.existing
+	runtime := machine.QEMU
+	if runtime == nil && machine.Runtime != nil {
+		runtime = machine.Runtime.QEMU
+	}
+	if runtime == nil {
+		return machine.MachineType, nil
+	}
+	identity := *runtime
+	return machine.MachineType, &identity
+}
+
 // MachineEnvironment returns the saved environment used to preserve managed
 // identity formatting across compatible key migrations.
 func (t UpTargets) MachineEnvironment(name string) map[string]string {
@@ -154,6 +172,7 @@ type ResolvedMachine struct {
 }
 
 type MachineResources struct {
+	QEMU          *domain.QEMURuntime
 	MachineType   string
 	CPUs          int
 	HugetlbBacked bool

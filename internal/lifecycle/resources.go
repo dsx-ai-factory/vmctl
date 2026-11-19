@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -15,6 +16,7 @@ import (
 var ErrMachineResourcesChanged = errors.New("machine resources changed during operation")
 
 type StackMachineResources struct {
+	QEMU          *domain.QEMURuntime
 	MachineType   string
 	CPUs          int
 	HugetlbBacked bool
@@ -57,19 +59,20 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 	if domain.MachineTypeMatches(desired.MachineType, machine.MachineType, machine.Arch) {
 		desired.MachineType = machine.MachineType
 	}
-	current := StackMachineResources{MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM}
-	if current == desired {
+	current := StackMachineResources{QEMU: machine.QEMU, MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM}
+	if reflect.DeepEqual(current, desired) {
 		return machine, nil
 	}
-	if current != expected {
+	if !reflect.DeepEqual(current, expected) {
 		return domain.Machine{}, stackResourceChangeError(machine, stack, expected, "saved machine type, CPU, or memory configuration changed")
 	}
 	return s.store.Update(ctx, machine.ID, func(latest *domain.Machine) error {
-		latestResources := StackMachineResources{MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB, HugetlbBacked: latest.HugetlbBacked, TPM: latest.TPM}
-		if latest.Stack != stack || latest.State != domain.MachineStopped || latest.Runtime != nil || latestResources != expected {
+		latestResources := StackMachineResources{QEMU: latest.QEMU, MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB, HugetlbBacked: latest.HugetlbBacked, TPM: latest.TPM}
+		if latest.Stack != stack || latest.State != domain.MachineStopped || latest.Runtime != nil || !reflect.DeepEqual(latestResources, expected) {
 			return stackResourceChangeError(*latest, stack, expected, "saved machine state or resources changed")
 		}
 		latest.MachineType = desired.MachineType
+		latest.QEMU = desired.QEMU
 		latest.CPUs = desired.CPUs
 		latest.MemoryMiB = desired.MemoryMiB
 		latest.HugetlbBacked = desired.HugetlbBacked
@@ -79,18 +82,28 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 }
 
 func stackResourceChangeError(machine domain.Machine, stack string, expected StackMachineResources, change string) error {
+	fields := []diagnostic.Field{
+		{Label: "machine", Value: machine.Name},
+		{Label: "expected stack", Value: stack},
+		{Label: "saved stack", Value: machine.Stack},
+		{Label: "expected CPUs", Value: fmt.Sprint(expected.CPUs)},
+		{Label: "saved CPUs", Value: fmt.Sprint(machine.CPUs)},
+		{Label: "expected memory", Value: fmt.Sprintf("%d MiB", expected.MemoryMiB)},
+		{Label: "saved memory", Value: fmt.Sprintf("%d MiB", machine.MemoryMiB)},
+	}
+	if !reflect.DeepEqual(machine.QEMU, expected.QEMU) {
+		describe := func(identity *domain.QEMURuntime) string {
+			if identity == nil {
+				return "unbound"
+			}
+			return fmt.Sprintf("%s (build %s, machine %s, directory %s)", identity.Version, identity.BuildID, identity.MachineType, identity.Directory)
+		}
+		change = "saved QEMU runtime identity changed"
+		fields = append(fields, diagnostic.Field{Label: "expected QEMU runtime", Value: describe(expected.QEMU)}, diagnostic.Field{Label: "saved QEMU runtime", Value: describe(machine.QEMU)})
+	}
+	fields = append(fields, diagnostic.Field{Label: "change", Value: change})
 	return &diagnostic.Error{
-		Code: diagnostic.CodeConflict, Summary: "stack machine resources changed during reconciliation",
-		Fields: []diagnostic.Field{
-			{Label: "machine", Value: machine.Name},
-			{Label: "expected stack", Value: stack},
-			{Label: "saved stack", Value: machine.Stack},
-			{Label: "expected CPUs", Value: fmt.Sprint(expected.CPUs)},
-			{Label: "saved CPUs", Value: fmt.Sprint(machine.CPUs)},
-			{Label: "expected memory", Value: fmt.Sprintf("%d MiB", expected.MemoryMiB)},
-			{Label: "saved memory", Value: fmt.Sprintf("%d MiB", machine.MemoryMiB)},
-			{Label: "change", Value: change},
-		},
+		Code: diagnostic.CodeConflict, Summary: "stack machine resources changed during reconciliation", Fields: fields,
 		Hint: "inspect the stack and retry 'vm stack up'", Cause: ErrMachineResourcesChanged,
 	}
 }

@@ -282,7 +282,14 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		})
 		stackResourceService := vmstack.NewStackService(store, stackRuntime)
 		stackResourceService.RemoveDevice = deviceService.Remove
+		var resolvePlatform func(context.Context, domain.RequestedPlatform, *domain.QEMURuntime) (domain.ResolvedPlatform, error)
+		if resolver, ok := dependencies.Backend.(interface {
+			ResolvePlatform(context.Context, domain.RequestedPlatform, *domain.QEMURuntime) (domain.ResolvedPlatform, error)
+		}); ok {
+			resolvePlatform = resolver.ResolvePlatform
+		}
 		stacks := NewStackService(StackServiceConfig{
+			ResolvePlatform:           resolvePlatform,
 			StackSSHKey:               store.PrepareStackKey,
 			StackSSHIdentity:          store.StackSSHIdentity,
 			Devices:                   deviceService,
