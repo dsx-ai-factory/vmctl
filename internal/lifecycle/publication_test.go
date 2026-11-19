@@ -53,7 +53,7 @@ func TestMachineServicePublishesAndUnpublishes(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Publication != publication {
 		t.Fatalf("listed publications = %#v, %v", listed, err)
 	}
-	result, err = service.Unpublish(t.Context(), publication.HostPort)
+	result, err = service.Unpublish(t.Context(), publication.Endpoint())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +62,22 @@ func TestMachineServicePublishesAndUnpublishes(t *testing.T) {
 	}
 	if got, want := join(runtime.commands), "publish,unpublish"; got != want {
 		t.Fatalf("runtime calls = %q, want %q", got, want)
+	}
+}
+
+func TestMachineServiceUnpublishRequiresMatchingAddressAndProtocol(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	tcp := testPublication(8053, 53)
+	if err := store.Add(t.Context(), runningPublicationMachine(tcp)); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeBackend{}
+	service := NewMachineService(store, nil, runtime, nil)
+	udp := domain.PublicationEndpoint{Address: "::1", Port: 8053, Protocol: "udp"}
+	_, err := service.Unpublish(t.Context(), udp)
+	const want = "host port is not published\n  host endpoint: [::1]:8053/udp\n  hint: run 'vm publish list' to see active publications"
+	if !errors.Is(err, ErrPublicationNotFound) || err.Error() != want || len(runtime.commands) != 0 {
+		t.Fatalf("unpublish = %v, runtime calls = %v; want %q", err, runtime.commands, want)
 	}
 }
 
@@ -133,7 +149,7 @@ func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 		Store: failingPublicationStore{PublicationStore: store, err: stateErr}, Runtime: runtime,
 	}}
 
-	_, err := service.Unpublish(t.Context(), publication.HostPort)
+	_, err := service.Unpublish(t.Context(), publication.Endpoint())
 	want := "machine runtime and saved state may disagree\n" +
 		"  machine: node\n" +
 		"  operation: remove port publication\n" +

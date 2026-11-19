@@ -9,6 +9,11 @@ A stack describes a group of related VMs and resources in YAML. It brings
 images, networks, devices, and volumes together into a reproducible environment
 on one host.
 
+Format `"1.0"` declares VMs in a top-level `machines` map. Use
+`vm stack validate --file vm.yaml` to validate it and `vm stack config --file vm.yaml`
+to print its normalized form. Runtime operations such as `vm stack up` currently
+use the 0.x formats, which declare VMs under `vms`.
+
 ## Relationships and startup
 
 The stack describes what each VM uses and which machines it depends on.

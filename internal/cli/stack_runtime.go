@@ -26,7 +26,7 @@ func (c *CLI) stackRuntimeActions(command *urfavecli.Command) *urfavecli.Command
 			command.Name == "push" && command.String("bundle") != "" ||
 			command.Name == "pull" && command.String("output") != ""
 		if !manifestIndependent {
-			if err := c.checkStackRuntimeFormat(command.String("f"), command.Name); err != nil {
+			if err := c.checkStackRuntimeFormat(command.String("file"), command.Name); err != nil {
 				return &commandExit{code: 1, cause: err}
 			}
 		}

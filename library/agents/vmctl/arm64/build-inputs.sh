@@ -11,5 +11,5 @@ readonly SOURCE_DIR="$IMAGE_DIR/build/source"
 rm -rf -- "$SOURCE_DIR"
 install -d -m 0755 "$SOURCE_DIR"
 cp -a -- "$REPOSITORY_DIR/cmd" "$REPOSITORY_DIR/internal" \
-  "$REPOSITORY_DIR/pkg" "$REPOSITORY_DIR/devicesdk.go" \
+  "$REPOSITORY_DIR/pkg" "$REPOSITORY_DIR/schema" "$REPOSITORY_DIR/devicesdk.go" \
   "$REPOSITORY_DIR/go.mod" "$REPOSITORY_DIR/go.sum" "$SOURCE_DIR/"

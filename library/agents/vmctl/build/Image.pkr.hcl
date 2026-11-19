@@ -18,6 +18,7 @@ locals {
     "cmd",
     "internal",
     "pkg",
+    "schema",
     "devicesdk.go",
     "go.mod",
     "go.sum",

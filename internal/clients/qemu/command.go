@@ -19,6 +19,15 @@ import (
 
 const oneShotNetworkBootDeviceID = "vm-network-boot-device"
 
+func hasDisconnectedNIC(request StartRequest) bool {
+	for _, nic := range request.NICs {
+		if nic.LinkDown {
+			return true
+		}
+	}
+	return false
+}
+
 func command(request StartRequest, qemuRuntime Runtime) (string, []string, error) {
 	return commandForHostKVM(request, qemuRuntime, runtime.GOARCH, true)
 }
@@ -307,7 +316,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
-	if request.LeavePaused || request.RestoreExecution != "" || request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
+	if hasDisconnectedNIC(request) || request.LeavePaused || request.RestoreExecution != "" || request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the selected
 		// device's runtime index; the snapshot selects it now, while the next

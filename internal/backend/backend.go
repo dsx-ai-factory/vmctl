@@ -79,6 +79,10 @@ type PortPublicationObserver interface {
 	PublicationPresent(context.Context, domain.Machine, domain.PortPublication) (bool, error)
 }
 
+type NetworkLinkSetter interface {
+	SetNetworkLink(ctx context.Context, machine domain.Machine, nic domain.RuntimeNIC, up bool) error
+}
+
 type NetworkAttacher interface {
 	AttachNetwork(context.Context, domain.Machine, domain.MachineNIC, domain.NICAttachment) (domain.RuntimeNIC, error)
 }

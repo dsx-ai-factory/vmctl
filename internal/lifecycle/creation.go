@@ -21,7 +21,7 @@ type CreationStore interface {
 	MachineStore
 	Dir() string
 	ValidateMachineRegistration(context.Context, domain.Machine) error
-	Add(context.Context, domain.Machine) error
+	RegisterMachine(context.Context, domain.Machine) (domain.Machine, error)
 	Remove(context.Context, string) (domain.Machine, error)
 }
 
@@ -114,12 +114,14 @@ func (s creationService) execute(ctx context.Context, change creationChange, req
 		}
 		machine.ConfigDrivePath = configDrivePath
 	}
-	if err := s.store.Add(ctx, machine); err != nil {
+	registered, err := s.store.RegisterMachine(ctx, machine)
+	if err != nil {
 		if machineDir == "" {
 			return domain.Machine{}, err
 		}
 		return domain.Machine{}, s.withStorageCleanup(ctx, machine, machineDir, "register machine", err)
 	}
+	machine = registered
 	if !request.Start {
 		return machine, nil
 	}
@@ -153,7 +155,7 @@ func (s creationService) validateRequest(request CreationRequest) error {
 	if request.Machine.ID == "" {
 		return invalidCreationOperation("machine ID is empty")
 	}
-	if request.Machine.Name == "" {
+	if request.Machine.Name == "" && request.Machine.Stack != "" {
 		return invalidCreationOperation("machine name is empty")
 	}
 	if request.Machine.State != domain.MachineStopped || request.Machine.Runtime != nil {
@@ -255,10 +257,14 @@ func creationCleanupError(machine domain.Machine, stage string, primary error, c
 	if len(related) == 0 {
 		return primary
 	}
+	identity := diagnostic.Field{Label: "machine", Value: machine.Name}
+	if machine.Name == "" {
+		identity = diagnostic.Field{Label: "machine ID", Value: machine.ID}
+	}
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInternal, Summary: "machine creation failed and cleanup was incomplete",
 		Fields: []diagnostic.Field{
-			{Label: "machine", Value: machine.Name},
+			identity,
 			{Label: "failed stage", Value: stage},
 			{Label: "recovery", Value: "machine registration or storage was preserved for inspection"},
 		},

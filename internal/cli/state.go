@@ -27,7 +27,7 @@ func (c *CLI) stateCommand() *urfavecli.Command {
 			})
 		}),
 		Commands: []*urfavecli.Command{
-			leaf("list", "list daemon-registered state directories", "", c.stateDirectories),
+			outputCommand("list", "list daemon-registered state directories", "", "text", c.stateDirectories),
 			leaf("default", "select the default state directory", "<id|path|name>", c.setDefaultStateDirectory),
 			leaf("rm", "remove a stopped state directory and its registration", "<id>", c.removeStateDirectory),
 		},
@@ -52,7 +52,7 @@ func (c *CLI) removeStateDirectory(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) stateDirectories(ctx context.Context, args []string) int {
+func (c *CLI) stateDirectories(ctx context.Context, args []string, format string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm state list", args, "vm state list"))
 	}
@@ -62,6 +62,9 @@ func (c *CLI) stateDirectories(ctx context.Context, args []string) int {
 	states, err := c.stateList(ctx)
 	if err != nil {
 		return c.fail(err)
+	}
+	if format == "json" {
+		return c.writeJSON(nonNilList(states))
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "ID\tNAME\tDEFAULT\tPATH")

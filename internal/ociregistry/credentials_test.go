@@ -6,6 +6,8 @@ package ociregistry
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,17 +52,34 @@ func TestCredentialStoreRejectsInsecureFile(t *testing.T) {
 }
 
 func TestCredentialServiceLoginAndLogout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || user != "alice" || pass != "sensitive-token" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	defer server.Close()
+	host := server.Listener.Addr().String()
 	store := &recordingCredentialWriter{removed: true}
 	service := CredentialService{newStore: func() (CredentialWriter, error) { return store, nil }}
 	registry, err := service.Login(t.Context(), LoginRequest{
-		Registry: "registry.example.com", Username: "alice", Secret: strings.NewReader("sensitive-token\n"),
+		Registry: host, Username: "alice", Secret: strings.NewReader("sensitive-token\n"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if registry != "registry.example.com" || store.registry != registry ||
+	if registry != host || store.registry != registry ||
 		store.credential != (Credential{Username: "alice", Secret: "sensitive-token"}) {
 		t.Fatalf("login result/store = %q / %q %#v", registry, store.registry, store.credential)
+	}
+	if _, err := service.Login(t.Context(), LoginRequest{
+		Registry: host, Username: "alice", Secret: strings.NewReader("bad-password"),
+	}); err == nil {
+		t.Fatal("rejected login succeeded")
+	}
+	if store.credential != (Credential{Username: "alice", Secret: "sensitive-token"}) {
+		t.Fatal("failed login replaced the saved credentials")
 	}
 	loggedOut, err := service.Logout(t.Context(), registry)
 	if err != nil {

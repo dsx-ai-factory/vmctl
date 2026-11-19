@@ -134,7 +134,7 @@ func (c *CLI) dispatchAction(ctx context.Context, command *urfavecli.Command) er
 		return &commandExit{code: 1, cause: err}
 	}
 	arguments := c.arguments
-	if command.FullName() == "vm ps" && !command.IsSet("columns") && !command.Bool("quiet") && command.String("format") == "text" && len(c.psColumns) != 0 {
+	if (command.FullName() == "vm ps" || command.FullName() == "vm machine list") && !command.IsSet("columns") && !command.Bool("quiet") && command.String("format") == "text" && len(c.psColumns) != 0 {
 		arguments = append([]string(nil), c.arguments...)
 		arguments = append(arguments, "--columns", strings.Join(machineview.Names(c.psColumns), ","))
 	}

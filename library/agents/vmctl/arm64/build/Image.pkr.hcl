@@ -18,6 +18,7 @@ locals {
     "cmd",
     "internal",
     "pkg",
+    "schema",
     "devicesdk.go",
     "go.mod",
     "go.sum",
@@ -44,11 +45,11 @@ source "qemu" "vmctl_dev" {
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   accelerator          = "kvm"
-  machine_type          = "virt"
-  cpu_model            = "host"
+  machine_type          = "virt,virtualization=on"
+  cpu_model            = "host,sve=off"
   efi_boot              = true
-  efi_firmware_code     = "/usr/share/AAVMF/AAVMF_CODE.fd"
-  efi_firmware_vars     = "/usr/share/AAVMF/AAVMF_VARS.fd"
+  efi_firmware_code     = "/usr/local/lib/vm/qemu/current/share/qemu/edk2-aarch64-code.fd"
+  efi_firmware_vars     = "/usr/local/lib/vm/qemu/current/share/qemu/edk2-arm-vars.fd"
   efi_drop_efivars      = true
   qemuargs              = [["-serial", "file:/tmp/vm-library-arm64-serial.log"]]
   headless             = true

@@ -240,7 +240,7 @@ func (c *CLI) networkPairEndpoints(ctx context.Context, args []string, port int,
 	return 0
 }
 
-func (c *CLI) networkPairList(ctx context.Context, args []string) int {
+func (c *CLI) networkPairList(ctx context.Context, args []string, format string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network pair list", args, "vm network pair list"))
 	}
@@ -251,6 +251,9 @@ func (c *CLI) networkPairList(ctx context.Context, args []string) int {
 	response, err := service.List(ctx, app.ListNetworkPairsRequest{})
 	if err != nil {
 		return c.fail(err)
+	}
+	if format == "json" {
+		return c.writeJSON(nonNilList(response.Statuses))
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "PAIR\tLOCAL NETWORK\tREMOTE NETWORK\tEXCHANGE\tRUNTIME\tLAST HANDSHAKE\tENDPOINT")
@@ -266,7 +269,7 @@ func (c *CLI) networkPairList(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) networkPairInspect(ctx context.Context, args []string) int {
+func (c *CLI) networkPairInspect(ctx context.Context, args []string, format string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair inspect", "vm network pair inspect <pair>"))
 	}
@@ -277,6 +280,11 @@ func (c *CLI) networkPairInspect(ctx context.Context, args []string) int {
 	response, err := service.Inspect(ctx, app.PairTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
+	}
+	if format == "text" {
+		pair := response.Status.Configuration
+		c.printStdoutf("PAIR\t%s\nLOCAL NETWORK\t%s\nREMOTE NETWORK\t%s\nSTATE\t%s\nRUNTIME\t%s\n", pair.ID, pair.LocalNetworkName(), pair.RemoteNetworkName, pair.ExchangeState, response.Status.Runtime.Runtime)
+		return 0
 	}
 	return c.writeJSON(response.Status)
 }

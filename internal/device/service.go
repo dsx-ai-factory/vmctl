@@ -34,16 +34,7 @@ func (s Service) List(ctx context.Context) ([]domain.VirtualDevice, error) {
 }
 
 func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice, error) {
-	devices, err := s.List(ctx)
-	if err != nil {
-		return domain.VirtualDevice{}, err
-	}
-	for _, d := range devices {
-		if d.Name == name || d.ID == name {
-			return d, nil
-		}
-	}
-	return domain.VirtualDevice{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "virtual device not found", Fields: []diagnostic.Field{{Label: "device", Value: name}}, Hint: "run 'vm stack build' to prepare the device declaration", Cause: identifier.ErrNotFound}
+	return s.Store.ResolveDevice(ctx, name)
 }
 
 func preparePorts(d *domain.VirtualDevice) error {

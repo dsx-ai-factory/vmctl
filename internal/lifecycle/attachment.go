@@ -26,7 +26,7 @@ type attachmentService struct {
 	Cleaner         backend.NetworkAttachmentCleaner
 	Networks        vmnetwork.NICManager
 	NetworkObserver vmnetwork.NICObserver
-	Transitions     transitionService
+	Links           backend.NetworkLinkSetter
 }
 
 func (s attachmentService) Reconcile(ctx context.Context, target string) (domain.Machine, error) {
@@ -122,9 +122,12 @@ func (s attachmentService) reconcileReferenced(ctx context.Context, machine doma
 	consistent := qemuState.DevicePresent && qemuState.NetdevID == runtimeNIC.NetdevID &&
 		tapState.NamespaceAlive && tapState.NamespaceOwned && tapState.TapPresent
 	switch runtimeNIC.Phase {
-	case domain.RuntimeNICAttached:
+	case domain.RuntimeNICAttached, domain.RuntimeNICLinkPending:
 		if !consistent {
 			return domain.Machine{}, restartRequired(machine, "attached NIC effects do not match saved state", &runtimeNIC, tapState, qemuState)
+		}
+		if runtimeNIC.Phase == domain.RuntimeNICLinkPending {
+			return s.applyLink(ctx, machine, desired, runtimeNIC)
 		}
 		return machine, nil
 	case domain.RuntimeNICPrepared:
@@ -290,15 +293,6 @@ func restartRequired(machine domain.Machine, reason string, nic *domain.RuntimeN
 	}
 }
 
-func (s attachmentService) DetachRequiresRestart(ctx context.Context, target, networkID string) (bool, error) {
-	machine, err := s.prepare(ctx, target)
-	if err != nil {
-		return false, err
-	}
-	_, present := attachmentName(machine, networkID)
-	return present && machine.State == domain.MachineRunning, nil
-}
-
 func (s attachmentService) Attach(ctx context.Context, target string, nic domain.MachineNIC) (domain.Machine, error) {
 	return s.attach(ctx, target, "", nic, false)
 }
@@ -324,8 +318,22 @@ func (s attachmentService) attach(ctx context.Context, target, stack string, nic
 	if plannedSlot && machine.State == domain.MachineFrozen {
 		return domain.Machine{}, attachmentRace(&machine, "stack reconciliation", nic.NetworkName)
 	}
-	for _, existing := range machine.NICs {
+	for index, existing := range machine.NICs {
 		if existing.NetworkID == nic.NetworkID || existing.NetworkName == nic.NetworkName {
+			runtimeIndex := runtimeNICIndex(machine, existing.AttachmentID)
+			pending := runtimeIndex >= 0 && machine.Runtime.NICs[runtimeIndex].Phase == domain.RuntimeNICLinkPending
+			if !plannedSlot && (existing.LinkDown || pending) {
+				if (nic.MAC != "" && nic.MAC != existing.MAC) || (nic.IP != "" && nic.IP != existing.IP) {
+					return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "reconnecting a network requires the existing NIC settings",
+						Fields: []diagnostic.Field{
+							{Label: "machine", Value: machine.Name}, {Label: "network", Value: existing.NetworkName},
+							{Label: "saved MAC", Value: existing.MAC}, {Label: "requested MAC", Value: nic.MAC},
+							{Label: "saved IP", Value: existing.IP}, {Label: "requested IP", Value: nic.IP},
+						},
+						Hint: "omit --mac and --ip to reconnect the existing NIC", Cause: ErrAttachmentChanged}
+				}
+				return s.changeLink(ctx, machine, index, false)
+			}
 			return domain.Machine{}, &diagnostic.Error{
 				Code: diagnostic.CodeConflict, Summary: "network is already attached to machine",
 				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}},
@@ -539,61 +547,83 @@ func invalidPlannedStackNIC(machine domain.Machine, nic domain.MachineNIC, probl
 	}
 }
 
-func (s attachmentService) Detach(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
+func (s attachmentService) Detach(ctx context.Context, target, networkID string) (domain.Machine, error) {
 	machine, err := s.prepare(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	networkName, present := attachmentName(machine, networkID)
-	if !present {
+	for i, nic := range machine.NICs {
+		if nic.NetworkID == networkID {
+			return s.changeLink(ctx, machine, i, true)
+		}
+	}
+	if machine.Runtime != nil {
+		for _, nic := range machine.Runtime.NICs {
+			if nic.NetworkID == networkID {
+				return domain.Machine{}, restartRequired(machine, "runtime NIC has no matching saved attachment", &nic, vmnetwork.NICRuntimeObservation{})
+			}
+		}
+	}
+	return machine, nil
+}
+
+// Save the requested carrier state before changing the running guest. The pending
+// phase makes an interrupted QMP call safe to repeat, even if it took effect.
+func (s attachmentService) changeLink(ctx context.Context, machine domain.Machine, index int, down bool) (domain.Machine, error) {
+	nic := machine.NICs[index]
+	if nic.NativeDevice != "" {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "native device uplink has no guest NIC link", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}, {Label: "device", Value: nic.NativeDevice}}}
+	}
+	live := machine.State == domain.MachineRunning
+	runtimeIndex := runtimeNICIndex(machine, nic.AttachmentID)
+	pending := false
+	if !live && machine.Runtime != nil {
+		return domain.Machine{}, restartRequired(machine, "stopped machine still has a runtime", nil, vmnetwork.NICRuntimeObservation{})
+	}
+	if live {
+		if runtimeIndex < 0 {
+			return domain.Machine{}, restartRequired(machine, "managed NIC has no runtime identity", nil, vmnetwork.NICRuntimeObservation{})
+		}
+		runtimeNIC := machine.Runtime.NICs[runtimeIndex]
+		pending = runtimeNIC.Phase == domain.RuntimeNICLinkPending
+		if runtimeNIC.DeviceID == "" || runtimeNIC.NetworkID != nic.NetworkID || runtimeNIC.Slot != nic.Slot || (!pending && runtimeNIC.Phase != domain.RuntimeNICAttached) {
+			return domain.Machine{}, restartRequired(machine, "managed NIC has no confirmed runtime attachment", &runtimeNIC, vmnetwork.NICRuntimeObservation{})
+		}
+		if s.Links == nil {
+			return domain.Machine{}, unavailableAttachment(machine, nic.NetworkName)
+		}
+	}
+	if nic.LinkDown == down && !pending {
 		return machine, nil
 	}
-	if machine.State == domain.MachineStopped {
-		return s.saveStoppedDetach(ctx, machine, networkID)
-	}
-	var stopped domain.Machine
-	if force {
-		change, prepareErr := s.Transitions.prepareKill(ctx, machine.ID)
-		if prepareErr != nil {
-			return domain.Machine{}, prepareErr
+	saved, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		if !sameAttachmentSnapshot(*current, machine) {
+			return attachmentRace(current, "change link", nic.NetworkName)
 		}
-		stopped, err = s.Transitions.execute(ctx, change)
-	} else {
-		change, prepareErr := s.Transitions.prepareStop(ctx, machine.ID)
-		if prepareErr != nil {
-			return domain.Machine{}, prepareErr
+		current.NICs[index].LinkDown = down
+		if live {
+			current.Runtime.NICs[runtimeIndex].Phase = domain.RuntimeNICLinkPending
 		}
-		stopped, err = s.Transitions.execute(ctx, change)
-	}
-	if err != nil {
-		return domain.Machine{}, err
-	}
-	updated, err := s.Store.Update(ctx, stopped.ID, func(current *domain.Machine) error {
-		if current.State != domain.MachineStopped || !slices.Equal(current.NICs, stopped.NICs) {
-			return attachmentRace(current, "detach", networkName)
-		}
-		removeDesiredNIC(current, networkID)
 		return nil
 	})
-	if err != nil {
-		return domain.Machine{}, &diagnostic.Error{
-			Code: diagnostic.CodeInternal, Summary: "machine stopped but network could not be detached",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: networkName}, {Label: "saved state", Value: string(domain.MachineStopped)}},
-			Hint:   fmt.Sprintf("retry 'vm network detach %s %s'", networkName, machine.Name), Cause: err,
-		}
+	if err != nil || !live {
+		return saved, err
 	}
-	change, err := s.Transitions.prepareStart(ctx, updated.ID)
-	if err == nil {
-		updated, err = s.Transitions.execute(ctx, change)
+	return s.applyLink(ctx, saved, saved.NICs[index], saved.Runtime.NICs[runtimeIndex])
+}
+
+func (s attachmentService) applyLink(ctx context.Context, machine domain.Machine, desired domain.MachineNIC, runtimeNIC domain.RuntimeNIC) (domain.Machine, error) {
+	if s.Links == nil {
+		return domain.Machine{}, unavailableAttachment(machine, desired.NetworkName)
 	}
-	if err != nil {
-		return domain.Machine{}, &diagnostic.Error{
-			Code: diagnostic.CodeUnavailable, Summary: "network was detached but machine could not be restarted",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: networkName}, {Label: "saved state", Value: string(domain.MachineStopped)}},
-			Hint:   fmt.Sprintf("run 'vm start %s'", machine.Name), Cause: err,
-		}
+	if err := s.Links.SetNetworkLink(ctx, machine, runtimeNIC, !desired.LinkDown); err != nil {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network link change is pending",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: desired.NetworkName}},
+			Hint:   "retry the network command to apply the saved link state", Cause: err}
 	}
-	return updated, nil
+	applied := runtimeNIC
+	applied.Phase = domain.RuntimeNICAttached
+	return s.saveRuntimeNIC(ctx, machine, runtimeNIC, applied, desired.NetworkName)
 }
 
 func (s attachmentService) prepare(ctx context.Context, target string) (domain.Machine, error) {
@@ -657,16 +687,6 @@ func (s attachmentService) saveStoppedAttach(ctx context.Context, machine domain
 	})
 }
 
-func (s attachmentService) saveStoppedDetach(ctx context.Context, machine domain.Machine, networkID string) (domain.Machine, error) {
-	return s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if !sameAttachmentSnapshot(*current, machine) {
-			return attachmentRace(current, "detach", networkID)
-		}
-		removeDesiredNIC(current, networkID)
-		return nil
-	})
-}
-
 func sameAttachmentSnapshot(current, snapshot domain.Machine) bool {
 	return current.State == snapshot.State && current.Stack == snapshot.Stack &&
 		slices.Equal(current.NICs, snapshot.NICs) && reflect.DeepEqual(current.Runtime, snapshot.Runtime)
@@ -683,32 +703,6 @@ func availableNICSlot(nics []domain.MachineNIC) int {
 			return slot
 		}
 	}
-}
-
-func attachmentName(machine domain.Machine, networkID string) (string, bool) {
-	for _, nic := range machine.NICs {
-		if nic.NetworkID == networkID || nic.NetworkName == networkID {
-			return nic.NetworkName, true
-		}
-	}
-	if machine.Runtime != nil {
-		for _, nic := range machine.Runtime.NICs {
-			if nic.NetworkID == networkID {
-				return networkID, true
-			}
-		}
-	}
-	return "", false
-}
-
-func removeDesiredNIC(machine *domain.Machine, networkID string) {
-	kept := machine.NICs[:0]
-	for _, nic := range machine.NICs {
-		if nic.NetworkID != networkID && nic.NetworkName != networkID {
-			kept = append(kept, nic)
-		}
-	}
-	machine.NICs = kept
 }
 
 func attachmentRace(machine *domain.Machine, operation, network string) error {

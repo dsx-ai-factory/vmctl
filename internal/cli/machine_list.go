@@ -25,7 +25,7 @@ type machineListJSON struct {
 func (c *CLI) list(ctx context.Context, command *urfavecli.Command) int {
 	args := command.Args().Slice()
 	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments(command.FullName(), args, command.FullName()+" [-q] [--columns <columns>] [--format text|json]"))
+		return c.usageFail(unexpectedArguments(command.FullName(), args, command.FullName()+" [-a] [-q] [--columns <columns>] [--format text|json]"))
 	}
 	quiet := command.Bool("quiet")
 	format := command.String("format")
@@ -62,7 +62,7 @@ func (c *CLI) list(ctx context.Context, command *urfavecli.Command) int {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine list capability is unavailable"})
 	}
 	observeDisks := format == "json" || machineview.RequiresDisk(columns)
-	response, err := service.List(ctx, app.ListMachinesRequest{ObserveDisks: observeDisks})
+	response, err := service.List(ctx, app.ListMachinesRequest{OnlyActive: !command.Bool("all"), ObserveDisks: observeDisks})
 	if err != nil {
 		return c.fail(err)
 	}

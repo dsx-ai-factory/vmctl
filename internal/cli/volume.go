@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -29,12 +28,7 @@ func (c *CLI) volumeList(ctx context.Context, args []string, format string) int 
 		return c.fail(err)
 	}
 	if format == "json" {
-		data, err := json.MarshalIndent(response.Volumes, "", "  ")
-		if err != nil {
-			return c.fail(err)
-		}
-		c.printStdout(string(data))
-		return 0
+		return c.writeJSON(nonNilList(response.Volumes))
 	}
 	if format != "text" {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume output format is invalid", Fields: []diagnostic.Field{{Label: "received format", Value: format}, {Label: "supported formats", Value: "text or json"}}})
@@ -74,12 +68,7 @@ func (c *CLI) volumeInspect(ctx context.Context, args []string, format string) i
 		return c.fail(err)
 	}
 	if format == "json" {
-		data, err := json.MarshalIndent(response.Volume, "", "  ")
-		if err != nil {
-			return c.fail(err)
-		}
-		c.printStdout(string(data))
-		return 0
+		return c.writeJSON(response.Volume)
 	}
 	if format != "text" {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "volume output format is invalid", Fields: []diagnostic.Field{{Label: "received format", Value: format}, {Label: "supported formats", Value: "text or json"}}})

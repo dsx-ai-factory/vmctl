@@ -16,8 +16,8 @@ import (
 	urfavecli "github.com/urfave/cli/v3"
 )
 
-func (c *CLI) devicesCommand() *urfavecli.Command {
-	return &urfavecli.Command{Name: "devices", Usage: "build, pull, publish, and list reusable device packages", OnUsageError: frameworkUsageError, Commands: []*urfavecli.Command{
+func (c *CLI) devicePackageCommand(name string) *urfavecli.Command {
+	return &urfavecli.Command{Name: name, Usage: "build, pull, publish, and list reusable device packages", OnUsageError: frameworkUsageError, Commands: []*urfavecli.Command{
 		commandLeaf("build", "compile a device's Go main package into the local package cache", "<directory>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.devicesBuild(ctx, cmd.Args().Slice(), cmd.String("tag"), cmd.String("version"))
 		}, stringOption("tag", "", "also record the package under this local registry/repository:tag reference", "t"),
@@ -26,10 +26,24 @@ func (c *CLI) devicesCommand() *urfavecli.Command {
 		commandLeaf("push", "publish prebuilt device packages", "<directory|digest> <registry/repository:tag>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.devicesPush(ctx, cmd.Args().Slice(), cmd.Bool("replace"))
 		}, boolOption("replace", "replace an existing remote tag")),
-		commandLeaf("list", "list local packages or published versions in a repository", "[registry/repository]", func(ctx context.Context, cmd *urfavecli.Command) int {
-			return c.devicesList(ctx, cmd.Args().Slice(), cmd.Bool("json"))
-		}, boolOption("json", "print complete package metadata as JSON")),
+		c.packageListCommand(c.devicesList),
 	}}
+}
+
+func (c *CLI) packageListCommand(list func(context.Context, []string, bool) int) *urfavecli.Command {
+	return commandLeaf("list", "list local packages or published versions in a repository", "[registry/repository]", func(ctx context.Context, cmd *urfavecli.Command) int {
+		format := cmd.String("format")
+		if err := validateOutputFormat(cmd.FullName(), format); err != nil {
+			return c.usageFail(err)
+		}
+		if cmd.Bool("json") && cmd.IsSet("format") && format != "json" {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "package list output options are incompatible",
+				Fields: []diagnostic.Field{{Label: "command", Value: cmd.FullName()}, {Label: "options", Value: "--format text, --json"}},
+				Hint:   "choose one output format",
+			})
+		}
+		return list(ctx, cmd.Args().Slice(), cmd.Bool("json") || format == "json")
+	}, outputFormatFlag("text"), boolOption("json", "print complete package metadata as JSON"))
 }
 
 func (c *CLI) devicesUnavailable() int {
@@ -37,7 +51,7 @@ func (c *CLI) devicesUnavailable() int {
 }
 
 func (c *CLI) devicesBuild(ctx context.Context, args []string, tag, version string) int {
-	const command = "vm devices build"
+	command := c.command
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("device source directory", command, command+" <directory> [--tag registry/repository:tag] [--version version]"))
 	}
@@ -70,7 +84,7 @@ func (c *CLI) devicesBuild(ctx context.Context, args []string, tag, version stri
 }
 
 func (c *CLI) devicesPull(ctx context.Context, args []string) int {
-	const command = "vm devices pull"
+	command := c.command
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("remote device reference", command, command+" <registry/repository[:tag|@digest]>"))
 	}
@@ -92,7 +106,7 @@ func (c *CLI) devicesPull(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) devicesPush(ctx context.Context, args []string, replace bool) int {
-	const command = "vm devices push"
+	command := c.command
 	if len(args) != 2 {
 		return c.usageFail(requiredInput("package and remote reference", command, command+" <directory|digest> <registry/repository:tag> [--replace]"))
 	}
@@ -122,9 +136,9 @@ func (c *CLI) devicesPush(ctx context.Context, args []string, replace bool) int 
 }
 
 func (c *CLI) devicesList(ctx context.Context, args []string, asJSON bool) int {
-	const command = "vm devices list"
+	command := c.command
 	if len(args) > 1 {
-		return c.usageFail(unexpectedArguments(command, args[1:], command+" [registry/repository] [--json]"))
+		return c.usageFail(unexpectedArguments(command, args[1:], command+" [registry/repository] [--format text|json] [--json]"))
 	}
 	if c.application.DevicePackages == nil {
 		return c.devicesUnavailable()

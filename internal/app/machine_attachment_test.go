@@ -48,7 +48,7 @@ func TestMachineNetworkAttachResolvesAndNormalizesIntent(t *testing.T) {
 	}
 }
 
-func TestMachineNetworkDetachSeparatesConfirmationCheckFromMutation(t *testing.T) {
+func TestMachineNetworkDetachSetsLinkWithoutRestartConfirmation(t *testing.T) {
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{
 
@@ -56,37 +56,18 @@ func TestMachineNetworkDetachSeparatesConfirmationCheckFromMutation(t *testing.T
 			actions = append(actions, "resolve network "+target)
 			return domain.Network{ID: "network-id", Name: "data"}, nil
 		},
-		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
-			actions = append(actions, "resolve machine "+target)
-			return domain.Machine{ID: "machine-id", Name: "node"}, nil
-		},
-		DetachRequiresRestart: func(_ context.Context, machineID, networkID string) (bool, error) {
-			actions = append(actions, "check "+machineID+" "+networkID)
-			return true, nil
-		},
-		DetachNetworkResolved: func(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
+		DetachNetworkResolved: func(ctx context.Context, target, networkID string) (domain.Machine, error) {
 			if _, ok := ctx.Deadline(); !ok {
 				t.Fatal("detach context has no deadline")
-			}
-			if !force {
-				t.Fatal("detach did not receive force confirmation")
 			}
 			actions = append(actions, "detach "+target+" "+networkID)
 			return domain.Machine{ID: "machine-id", Name: "node"}, nil
 		},
 	})
-	check, err := service.CheckDetachNetwork(t.Context(), CheckMachineNetworkDetachRequest{Network: "data", Target: "node"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !check.RequiresRestart || check.Network.Name != "data" || check.Machine.Name != "node" {
-		t.Fatalf("check response = %#v", check)
-	}
-	if _, err := service.DetachNetwork(t.Context(), DetachMachineNetworkRequest{Network: "data", Target: "node", Force: true}); err != nil {
+	if _, err := service.DetachNetwork(t.Context(), DetachMachineNetworkRequest{Network: "data", Target: "node"}); err != nil {
 		t.Fatal(err)
 	}
 	wantActions := []string{
-		"resolve network data", "resolve machine node", "check machine-id network-id",
 		"resolve network data", "detach node network-id",
 	}
 	if !reflect.DeepEqual(actions, wantActions) {

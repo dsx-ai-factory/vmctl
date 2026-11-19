@@ -18,17 +18,20 @@ import (
 )
 
 func (c *CLI) firmwareCommand() *urfavecli.Command {
-	return &urfavecli.Command{Name: "firmware", Usage: "pull, publish, and list reusable firmware packages", OnUsageError: frameworkUsageError, Commands: []*urfavecli.Command{
+	packages := &urfavecli.Command{Name: "package", Usage: "manage reusable firmware packages", OnUsageError: frameworkUsageError, Commands: c.firmwarePackageCommands()}
+	return &urfavecli.Command{Name: "firmware", Usage: "pull, publish, and list reusable firmware packages", OnUsageError: frameworkUsageError, Commands: append(c.firmwarePackageCommands(), packages)}
+}
+
+func (c *CLI) firmwarePackageCommands() []*urfavecli.Command {
+	return []*urfavecli.Command{
 		commandLeaf("pull", "download a boot firmware package", "<registry/repository[:tag|@digest]>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.firmwarePull(ctx, cmd.Args().Slice(), cmd.String("arch"))
 		}, &urfavecli.StringFlag{Name: "arch", Usage: "guest architecture (defaults to host)", Value: "host"}),
 		commandLeaf("push", "publish prebuilt firmware packages", "<directory|digest> <registry/repository:tag>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.firmwarePush(ctx, cmd.Args().Slice(), cmd.Bool("replace"))
 		}, boolOption("replace", "replace an existing remote tag")),
-		commandLeaf("list", "list local packages or published versions in a repository", "[registry/repository]", func(ctx context.Context, cmd *urfavecli.Command) int {
-			return c.firmwareList(ctx, cmd.Args().Slice(), cmd.Bool("json"))
-		}, boolOption("json", "print complete package metadata as JSON")),
-	}}
+		c.packageListCommand(c.firmwareList),
+	}
 }
 
 func (c *CLI) firmwareUnavailable() int {
@@ -36,7 +39,7 @@ func (c *CLI) firmwareUnavailable() int {
 }
 
 func (c *CLI) firmwarePull(ctx context.Context, args []string, arch string) int {
-	const command = "vm firmware pull"
+	command := c.command
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("remote firmware reference", command, command+" <registry/repository[:tag|@digest]>"))
 	}
@@ -62,7 +65,7 @@ func (c *CLI) firmwarePull(ctx context.Context, args []string, arch string) int 
 }
 
 func (c *CLI) firmwarePush(ctx context.Context, args []string, replace bool) int {
-	const command = "vm firmware push"
+	command := c.command
 	if len(args) != 2 {
 		return c.usageFail(requiredInput("package and remote reference", command, command+" <directory|digest> <registry/repository:tag> [--replace]"))
 	}
@@ -92,9 +95,9 @@ func (c *CLI) firmwarePush(ctx context.Context, args []string, replace bool) int
 }
 
 func (c *CLI) firmwareList(ctx context.Context, args []string, asJSON bool) int {
-	const command = "vm firmware list"
+	command := c.command
 	if len(args) > 1 {
-		return c.usageFail(unexpectedArguments(command, args[1:], command+" [registry/repository] [--json]"))
+		return c.usageFail(unexpectedArguments(command, args[1:], command+" [registry/repository] [--format text|json] [--json]"))
 	}
 	if c.application.FirmwarePackages == nil {
 		return c.firmwareUnavailable()

@@ -5,9 +5,9 @@ SPDX-License-Identifier: MIT
 
 # Host network exports
 
-`vm network export <network>` publishes one stable veth from a managed flat-L2
+`vm publish <network>` or `vm network export <network>` publishes one stable veth from a managed flat-L2
 network into the host network namespace. Existing VMs remain running while the
-port is added to their bridge.
+port is added to their bridge. Use `vm unpublish <network>` to withdraw it.
 
 Publishing and withdrawing host interfaces requires `CAP_NET_ADMIN` in the
 host network namespace. `vm` attempts the operation as invoked and never runs

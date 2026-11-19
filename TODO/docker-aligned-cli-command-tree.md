@@ -10,8 +10,9 @@ Status: in progress
 Phase 1 implements the approved 1:1-intent surface: Docker-style top-level
 machine lifecycle and image-registry commands, `vm image rm`, and repository
 migration away from the superseded `list`, `destroy`, `freeze`, `unfreeze`,
-and `image delete` spellings. Machine grouping, the remaining image/network
-verb alignment, and Compose-aligned stack expansion remain planned below.
+and `image delete` spellings. Machine lifecycle commands also live under
+`vm machine`. Image save/load and network connect/disconnect/rm are available
+as aliases. The broader Compose-aligned stack expansion remains planned.
 
 Priority: HIGH
 

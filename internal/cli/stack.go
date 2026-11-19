@@ -21,6 +21,7 @@ import (
 )
 
 type stackOptions struct {
+	format        string
 	legacyQEMU    bool
 	insecure      bool
 	bundleInput   string
@@ -114,9 +115,9 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	}
 	switch command {
 	case "list":
-		return c.stackList(ctx)
+		return c.stackList(ctx, options.format)
 	case "inspect":
-		return c.stackInspect(ctx, positionals[0])
+		return c.stackInspect(ctx, positionals[0], options.format)
 	case "identity":
 		return c.stackIdentity(ctx, positionals[0], options.identityPath, options.identityPublic)
 	case "rm":
@@ -175,7 +176,10 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	return 2
 }
 
-func (c *CLI) stackList(ctx context.Context) int {
+func (c *CLI) stackList(ctx context.Context, format string) int {
+	if err := validateOutputFormat(c.command, format); err != nil {
+		return c.usageFail(err)
+	}
 	service := c.stackApplicationService()
 	if service.ListDeployments == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack list capability is unavailable"})
@@ -183,6 +187,10 @@ func (c *CLI) stackList(ctx context.Context) int {
 	response, err := service.ListDeployments(ctx, app.StackCatalogRequest{})
 	if err != nil {
 		return c.fail(err)
+	}
+
+	if format == "json" {
+		return c.writeJSON(nonNilList(response.Stacks))
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "NAME\tMANIFEST\tSTATUS\tVMS\tNETWORKS\tVOLUMES")
@@ -200,7 +208,10 @@ func (c *CLI) stackList(ctx context.Context) int {
 	return 0
 }
 
-func (c *CLI) stackInspect(ctx context.Context, name string) int {
+func (c *CLI) stackInspect(ctx context.Context, name, format string) int {
+	if err := validateOutputFormat(c.command, format); err != nil {
+		return c.usageFail(err)
+	}
 	service := c.stackApplicationService()
 	if service.Inspect == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack inspect capability is unavailable"})
@@ -208,6 +219,10 @@ func (c *CLI) stackInspect(ctx context.Context, name string) int {
 	response, err := service.Inspect(ctx, app.StackTargetRequest{Name: name})
 	if err != nil {
 		return c.fail(err)
+	}
+
+	if format == "json" {
+		return c.writeJSON(response.Stack)
 	}
 	deployment := response.Stack
 	source := deployment.Registration.Source

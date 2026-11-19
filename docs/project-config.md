@@ -98,6 +98,21 @@ under the BSD 3-Clause license. Artifact callers use standard Go I/O interfaces.
 
 ## Machine list output
 
+`vm ps` lists running and frozen machines. Use `vm ps -a` or `vm ps --all`
+to include stopped machines in table, JSON, or quiet output.
+
+The same column configuration applies to `vm machine ls`. Across resource
+groups, use `--format json` for scripts and `--format text` for a human-readable
+view. Existing default formats are preserved. For example:
+
+```sh
+vm machine ls -a --format json
+vm image ls --format json
+vm network ls --format json
+vm volume inspect --format json data
+vm stack inspect --format json lab
+```
+
 The optional `output.ps.columns` list selects and orders the human-readable
 columns printed by `vm ps`. Supported names are `id`, `name`, `image`,
 `created`, `status`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,

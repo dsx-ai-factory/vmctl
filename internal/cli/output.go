@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"sync"
@@ -109,4 +110,20 @@ func (c *CLI) printTable(writer io.Writer, values ...any) {
 func (c *CLI) printTablef(writer io.Writer, format string, values ...any) {
 	_, err := fmt.Fprintf(writer, format, values...)
 	c.stdout.record(err)
+}
+
+func nonNilList[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
+}
+
+func (c *CLI) writeJSON(value any) int {
+	encoder := json.NewEncoder(c.Stdout)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(value); err != nil {
+		return c.fail(err)
+	}
+	return 0
 }

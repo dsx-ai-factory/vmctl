@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/action"
-	"github.com/NVIDIA/vmctl/internal/clients/passt"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
@@ -161,11 +160,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if c.Egress == nil {
 			return Runtime{}, errors.New("external network manager is unavailable")
 		}
-		forwards := make([]passt.Forward, 0, len(request.PortForwards))
-		for _, f := range request.PortForwards {
-			forwards = append(forwards, passtForward(f))
-		}
-		if err := c.Egress.Start(ctx, directoryPath, forwards); err != nil {
+		if err := c.Egress.Start(ctx, directoryPath, passtForwards(request.PortForwards)); err != nil {
 			return Runtime{}, err
 		}
 		defer func() {
@@ -290,11 +285,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			}
 		}
 		if request.AllowEgress {
-			forwards := make([]passt.Forward, 0, len(request.PortForwards))
-			for _, f := range request.PortForwards {
-				forwards = append(forwards, passtForward(f))
-			}
-			if err := c.Egress.Start(ctx, directoryPath, forwards); err != nil {
+			if err := c.Egress.Start(ctx, directoryPath, passtForwards(request.PortForwards)); err != nil {
 				return err
 			}
 		}
@@ -392,6 +383,13 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 			return &ControlError{Operation: "load checkpoint", Socket: runtime.QMPPath, Cause: err}
 		}
 	}
+	for _, nic := range request.NICs {
+		if nic.LinkDown {
+			if err := c.setLink(ctx, runtime.QMPPath, nic.DeviceID, false); err != nil {
+				return err
+			}
+		}
+	}
 	if err := c.waitForNativeDevices(ctx, request, runtime); err != nil {
 		return err
 	}
@@ -418,7 +416,7 @@ func (c *Live) configureOneShotBoot(ctx context.Context, request StartRequest, r
 				return err
 			}
 		}
-		if request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) {
+		if request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) || hasDisconnectedNIC(request) {
 			return c.monitor().Execute(ctx, runtime.QMPPath, "cont")
 		}
 		return nil

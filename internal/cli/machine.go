@@ -5,7 +5,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	toolssh "github.com/NVIDIA/vmctl/internal/clients/ssh"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/machineview"
 	vmprobe "github.com/NVIDIA/vmctl/internal/probe"
 )
 
@@ -31,20 +31,21 @@ type runOptions struct {
 	waitReady    bool
 	readyTimeout time.Duration
 	attach       bool
+	detach       bool
 	arch         string
 	cpus         int
 	memory       int
 }
 
 func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
-	if options.name == "" || len(args) != 1 {
-		if options.name == "" {
-			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "expected option", Value: "--name <name>"}}})
-		}
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] <image>"}, {Label: "expected", Value: "one image argument"}}})
+	if len(args) != 1 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: c.command}, {Label: "usage", Value: c.command + " [options] <image>"}, {Label: "expected", Value: "one image argument"}}})
 	}
-	if options.attach {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "attached mode is not supported", Fields: []diagnostic.Field{{Label: "option", Value: "--attach"}}, Hint: "omit '--attach' to start the machine in detached mode"})
+	if options.attach && options.detach {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine run modes are incompatible",
+			Fields: []diagnostic.Field{{Label: "command", Value: c.command}, {Label: "options", Value: "--attach, --detach"}},
+			Hint:   "choose either '--attach' or '--detach'",
+		})
 	}
 	if options.readyTimeout <= 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "readiness timeout must be positive", Fields: []diagnostic.Field{
@@ -78,13 +79,25 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	if options.attach {
+		if err := c.connectMachineConsole(ctx, response.Machine.ID); err != nil {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine started but its console session failed",
+				Fields: []diagnostic.Field{
+					{Label: "machine", Value: response.Machine.Name}, {Label: "machine ID", Value: response.Machine.ID},
+					{Label: "reason", Lines: strings.Split(err.Error(), "\n")},
+				},
+				Hint: fmt.Sprintf("reconnect with 'vm machine console %s'", response.Machine.ID), Cause: err,
+			})
+		}
+		return 0
+	}
 	c.printStdout(response.Machine.ID)
 	return 0
 }
 
 func (c *CLI) shell(ctx context.Context, args []string) int {
 	if len(args) < 1 || (len(args) > 1 && (args[1] != "--" || len(args) == 2)) {
-		return c.usageFail(requiredInput("machine", "vm shell", "vm shell <machine> [-- <command> [args...]]"))
+		return c.usageFail(requiredInput("machine", c.command, c.command+" <machine> [-- <command> [args...]]"))
 	}
 	var remoteCommand []string
 	if len(args) > 1 {
@@ -113,7 +126,7 @@ func (c *CLI) shell(ctx context.Context, args []string) int {
 
 func (c *CLI) logs(ctx context.Context, args []string, follow bool) int {
 	if len(args) != 1 {
-		return c.usageFail(requiredInput("machine", "vm logs", "vm logs [--follow] <machine>"))
+		return c.usageFail(requiredInput("machine", c.command, c.command+" [--follow] <machine>"))
 	}
 	service := c.machineApplicationService()
 	if service.Logs == nil {
@@ -184,10 +197,10 @@ type healthOptions struct {
 
 func (c *CLI) health(ctx context.Context, args []string, options healthOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("machine", "vm health", "vm health [--wait] [--timeout <duration>] [-q] <machine> [machine...]"))
+		return c.usageFail(requiredInput("machine", c.command, c.command+" [--wait] [--timeout <duration>] [-q] <machine> [machine...]"))
 	}
 	if options.timeout <= 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm health"}, {Label: "received timeout", Value: options.timeout.String()}}})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: c.command}, {Label: "received timeout", Value: options.timeout.String()}}})
 	}
 	service := c.machineApplicationService()
 	if service.Health == nil {
@@ -214,24 +227,29 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 	return 0
 }
 
-func (c *CLI) inspect(ctx context.Context, args []string) int {
-	if len(args) != 1 {
-		return c.usageFail(requiredInput("machine", "vm inspect", "vm inspect <machine>"))
+func (c *CLI) inspect(ctx context.Context, args []string, format string) int {
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("machine", c.command, c.command+" <machine> [machine...]"))
 	}
 	service := c.machineApplicationService()
 	if service.Inspect == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine inspect capability is unavailable"})
 	}
-	response, err := service.Inspect(ctx, app.MachineTargetRequest{Target: args[0]})
-	if err != nil {
-		return c.fail(err)
+	machines := make([]domain.Machine, 0, len(args))
+	for _, target := range args {
+		response, err := service.Inspect(ctx, app.MachineTargetRequest{Target: target})
+		if err != nil {
+			return c.fail(err)
+		}
+		machines = append(machines, response.Machine)
 	}
-	encoder := json.NewEncoder(c.Stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(response.Machine); err != nil {
-		return c.fail(err)
+	if format == "text" {
+		return c.printMachineTable(machines, machineview.Default())
 	}
-	return 0
+	if len(machines) == 1 {
+		return c.writeJSON(machines[0])
+	}
+	return c.writeJSON(machines)
 }
 
 func (c *CLI) vsockConnect(ctx context.Context, args []string) (exitCode int) {
@@ -263,33 +281,27 @@ func (c *CLI) vsockApplicationService() app.VsockService {
 	return c.application.Vsock
 }
 
-func (c *CLI) lifecycle(ctx context.Context, command string, args []string, accelerator string) int {
-	if len(args) != 1 {
-		return c.usageFail(requiredInput("machine", "vm "+command, "vm "+command+" <machine>"))
-	}
+func (c *CLI) transitionMachine(ctx context.Context, command, target, accelerator string, force bool) (app.MachineResponse, error) {
 	service := c.machineApplicationService()
-	var response app.MachineResponse
-	var err error
 	switch command {
 	case "start":
-		if service.Start == nil {
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine start capability is unavailable"})
+		if service.Start != nil {
+			return service.Start(ctx, app.StartMachineRequest{Target: target, Accelerator: accelerator})
 		}
-		response, err = service.Start(ctx, app.StartMachineRequest{Target: args[0], Accelerator: accelerator})
+	case "restart":
+		if service.Restart != nil {
+			return service.Restart(ctx, app.RestartMachineRequest{Target: target, Force: force})
+		}
 	case "stop":
-		response, err = callMachineStateCapability(ctx, service.Stop, command, args[0])
+		return callMachineStateCapability(ctx, service.Stop, command, target)
 	case "kill":
-		response, err = callMachineStateCapability(ctx, service.Kill, command, args[0])
+		return callMachineStateCapability(ctx, service.Kill, command, target)
 	case "pause":
-		response, err = callMachineStateCapability(ctx, service.Freeze, command, args[0])
+		return callMachineStateCapability(ctx, service.Freeze, command, target)
 	case "unpause":
-		response, err = callMachineStateCapability(ctx, service.Unfreeze, command, args[0])
+		return callMachineStateCapability(ctx, service.Unfreeze, command, target)
 	}
-	if err != nil {
-		return c.fail(err)
-	}
-	c.printStdoutf("%s\n", response.Machine.ID)
-	return 0
+	return app.MachineResponse{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine " + command + " capability is unavailable"}
 }
 
 func callMachineStateCapability(ctx context.Context, capability app.ChangeMachineState, operation, target string) (app.MachineResponse, error) {
@@ -300,22 +312,6 @@ func callMachineStateCapability(ctx context.Context, capability app.ChangeMachin
 		}
 	}
 	return capability(ctx, app.MachineTargetRequest{Target: target})
-}
-
-func (c *CLI) restart(ctx context.Context, args []string, force bool) int {
-	if len(args) != 1 {
-		return c.usageFail(requiredInput("machine", "vm restart", "vm restart [--force] <machine>"))
-	}
-	service := c.machineApplicationService()
-	if service.Restart == nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine restart capability is unavailable"})
-	}
-	response, err := service.Restart(ctx, app.RestartMachineRequest{Target: args[0], Force: force})
-	if err != nil {
-		return c.fail(err)
-	}
-	c.printStdoutf("%s\n", response.Machine.ID)
-	return 0
 }
 
 type createOptions struct {
@@ -332,11 +328,8 @@ type createOptions struct {
 }
 
 func (c *CLI) create(ctx context.Context, args []string, options createOptions) int {
-	if options.name == "" || len(args) != 0 {
-		if options.name == "" {
-			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm create"}, {Label: "expected option", Value: "--name <name>"}, {Label: "usage", Value: "vm create --name <name> [--image <image>]"}}})
-		}
-		return c.usageFail(unexpectedArguments("vm create", args, "vm create --name <name> [--image <image>]"))
+	if len(args) != 0 {
+		return c.usageFail(unexpectedArguments("vm create", args, "vm create [--name <name>] [--image <image>]"))
 	}
 	var probeOverride *domain.ProbeOverride
 	if options.probesFile != "" {
@@ -400,7 +393,7 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 
 func (c *CLI) setMachineType(ctx context.Context, args []string) int {
 	if len(args) != 2 {
-		return c.usageFail(requiredInput("machine and type", "vm machine-type", "vm machine-type <machine> <type>"))
+		return c.usageFail(requiredInput("machine and type", c.command, c.command+" <machine> <type>"))
 	}
 	service := c.machineApplicationService()
 	if service.SetMachineType == nil {

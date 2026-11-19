@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,23 +45,47 @@ func TestMachineListSelectedDiskColumnsRequestFreshObservation(t *testing.T) {
 
 func TestMachineListJSONIsCompleteAndIndependentOfColumns(t *testing.T) {
 	machine := listedTestMachine()
-	var received app.ListMachinesRequest
-	command, stdout, stderr := machineListTestCommand(t, func(_ context.Context, request app.ListMachinesRequest) (app.ListMachinesResponse, error) {
-		received = request
-		return app.ListMachinesResponse{Machines: []domain.Machine{machine}}, nil
+	machine.DiskPath = "/disks/node.qcow2"
+	stopped := domain.Machine{ID: "stopped-id", State: domain.MachineStopped, DiskPath: "/disks/stopped.qcow2"}
+	var observedIDs []string
+	service := app.NewMachineService(app.MachineServiceConfig{
+		ListResolved: func(context.Context) ([]domain.Machine, error) {
+			return []domain.Machine{machine, stopped}, nil
+		},
+		ObserveDisk: func(_ context.Context, observed domain.Machine) (domain.MachineDisk, error) {
+			observedIDs = append(observedIDs, observed.ID)
+			return *machine.Disk, nil
+		},
 	})
-	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps", "--format", "json"}); code != 0 {
-		t.Fatalf("ps code = %d, stderr = %q", code, stderr.String())
-	}
-	if !received.ObserveDisks {
-		t.Fatal("JSON output did not request disk observation")
-	}
-	var output machineListJSON
-	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
-		t.Fatal(err)
-	}
-	if len(output.Machines) != 1 || output.Machines[0].ID != machine.ID || output.Machines[0].Disk == nil || *output.Machines[0].Disk != *machine.Disk {
-		t.Fatalf("JSON output = %#v, want complete machine %#v", output, machine)
+	for _, all := range []bool{false, true} {
+		command, stdout, stderr := machineListTestCommand(t, service.List)
+		args := []string{"--state-dir", t.TempDir(), "ps", "--format", "json"}
+		wantIDs := []string{machine.ID}
+		if all {
+			args = append(args, "-a")
+			wantIDs = append(wantIDs, stopped.ID)
+		}
+		observedIDs = nil
+		if code := command.Run(t.Context(), args); code != 0 {
+			t.Fatalf("%v code = %d, stderr = %q", args, code, stderr.String())
+		}
+		if !slices.Equal(observedIDs, wantIDs) {
+			t.Fatalf("%v observed disks for %v, want %v", args, observedIDs, wantIDs)
+		}
+		var output machineListJSON
+		if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, listed := range output.Machines {
+			ids = append(ids, listed.ID)
+			if listed.Disk == nil || *listed.Disk != *machine.Disk {
+				t.Fatalf("%v returned unexpected disk for %q: %+v", args, listed.ID, listed.Disk)
+			}
+		}
+		if !slices.Equal(ids, wantIDs) {
+			t.Fatalf("%v returned %v, want %v", args, ids, wantIDs)
+		}
 	}
 }
 
@@ -100,6 +125,10 @@ func TestMachineListRejectsInvalidOutputOptions(t *testing.T) {
 		args []string
 		want string
 	}{
+		"unexpected argument": {
+			args: []string{"ps", "node"},
+			want: "vm: command does not accept these arguments\n  command: vm ps\n  unexpected arguments: node\n  usage: vm ps [-a] [-q] [--columns <columns>] [--format text|json]\n",
+		},
 		"format": {
 			args: []string{"ps", "--format", "yaml"},
 			want: "vm: machine list output format is invalid\n  command: vm ps\n  received format: yaml\n  expected: text or json\n",

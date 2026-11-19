@@ -23,7 +23,7 @@ func TestNamedAttachmentIdentitySurvivesStoreReopenAndUpdate(t *testing.T) {
 	two, five := 2, 5
 	m := domain.Machine{ID: "node-id", Name: "node", Stack: "lab", State: domain.MachineStopped,
 		NICs: []domain.MachineNIC{
-			{AttachmentName: "z", AttachmentID: "saved-z", Slot: 5, NetworkID: "shared", NetworkName: "shared", MAC: "02:00:00:00:00:05"},
+			{LinkDown: true, AttachmentName: "z", AttachmentID: "saved-z", Slot: 5, NetworkID: "shared", NetworkName: "shared", MAC: "02:00:00:00:00:05"},
 			{AttachmentName: "m", AttachmentID: "saved-m", Slot: 2, NetworkID: "shared", NetworkName: "shared", MAC: "02:00:00:00:00:02"},
 		},
 		Volumes: []domain.VolumeAttachment{{AttachmentName: "z", AttachmentSlot: &five, VolumeID: "z"}, {AttachmentName: "m", AttachmentSlot: &two, VolumeID: "m"}},
@@ -107,7 +107,7 @@ VALUES ('node','saved-generation','running','/pid','/qmp','','','','',0,'{"volum
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.NICs) != 1 || got.NICs[0].AttachmentName != "" || got.NICs[0].AttachmentID != "saved-legacy" || got.NICs[0].Slot != 5 || got.NICs[0].MAC != "02:00:00:00:00:05" {
+	if len(got.NICs) != 1 || got.NICs[0].LinkDown || got.NICs[0].AttachmentName != "" || got.NICs[0].AttachmentID != "saved-legacy" || got.NICs[0].Slot != 5 || got.NICs[0].MAC != "02:00:00:00:00:05" {
 		t.Fatalf("legacy attachment changed: %+v", got.NICs)
 	}
 	expectedQEMU := &domain.QEMURuntime{BuildID: "saved-build", Version: "11.1.0", Directory: "/runtime/saved"}

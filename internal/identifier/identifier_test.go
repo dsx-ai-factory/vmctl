@@ -6,8 +6,33 @@ package identifier
 import (
 	"encoding/base64"
 	"errors"
+	"regexp"
+	"strconv"
 	"testing"
 )
+
+func TestAvailableMachineName(t *testing.T) {
+	words := regexp.MustCompile(`^[a-z]+_[a-z]+$`)
+	var machines []Candidate
+	distinct := make(map[string]bool)
+	for i := range 16 {
+		id := strconv.Itoa(i)
+		name := AvailableMachineName(id, nil)
+		if !words.MatchString(name) {
+			t.Fatalf("generated name %q is not a pair of words", name)
+		}
+		distinct[name] = true
+		machines = append(machines, Candidate{ID: id, Name: name})
+	}
+	if len(distinct) == 1 {
+		t.Fatalf("all machine IDs produced the same name")
+	}
+	base := machines[0].Name
+	machines = append(machines, Candidate{ID: "explicit", Name: base + "2"})
+	if got := AvailableMachineName(machines[0].ID, machines); got != base+"3" {
+		t.Fatalf("generated name %q, want %q", got, base+"3")
+	}
+}
 
 func TestResolveDockerStylePrefix(t *testing.T) {
 	candidates := []Candidate{

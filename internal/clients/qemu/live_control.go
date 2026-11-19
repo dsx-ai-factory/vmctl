@@ -7,11 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/NVIDIA/vmctl/internal/clients/passt"
 	"path/filepath"
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/action"
+	"github.com/NVIDIA/vmctl/internal/clients/passt"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
@@ -65,6 +66,26 @@ func (c *Live) Pause(ctx context.Context, target Target) error {
 
 func (c *Live) Resume(ctx context.Context, target Target) error {
 	return c.control(ctx, target, "resume", "cont")
+}
+
+func (c *Live) SetNICLink(ctx context.Context, target Target, deviceID string, up bool) error {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return err
+	}
+	return c.setLink(ctx, target.Runtime.QMPPath, deviceID, up)
+}
+
+func (c *Live) setLink(ctx context.Context, socket, deviceID string, up bool) error {
+	monitor, ok := c.monitor().(NICLinkMonitor)
+	if !ok {
+		return &ControlError{Operation: "set network link", Socket: socket, Cause: errors.New("QMP monitor does not support changing network link state")}
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationSetNICLink), func() error {
+		return monitor.SetNICLink(ctx, socket, deviceID, up)
+	}); err != nil {
+		return &ControlError{Operation: "set network link", Socket: socket, Cause: err}
+	}
+	return nil
 }
 
 func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
@@ -154,6 +175,12 @@ func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForwa
 		}
 	}
 
+	if strings.Contains(forward.ListenAddress, ":") {
+		return &ForwardError{Operation: "publish", Forward: forward, Cause: &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "IPv6 listeners require managed passt egress",
+			Hint: "stop and start the machine to upgrade its runtime",
+		}}
+	}
 	command := fmt.Sprintf("hostfwd_add egress %s:%s:%d-:%d", forward.Protocol, forward.ListenAddress, forward.HostPort, forward.GuestPort)
 	output, err := action.DoValue(ctx, DescribeOperation(OperationPublishPort), func() (string, error) {
 		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
@@ -182,6 +209,9 @@ func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortFor
 		}
 	}
 
+	if strings.Contains(forward.ListenAddress, ":") {
+		return &ForwardError{Operation: "unpublish", Forward: forward, Cause: errors.New("legacy QEMU egress has no IPv6 listeners")}
+	}
 	command := fmt.Sprintf("hostfwd_remove egress %s:%s:%d", forward.Protocol, forward.ListenAddress, forward.HostPort)
 	output, err := action.DoValue(ctx, DescribeOperation(OperationUnpublishPort), func() (string, error) {
 		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
@@ -196,12 +226,20 @@ func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortFor
 	return nil
 }
 
+func passtForwards(forwards []PortForward) []passt.Forward {
+	result := make([]passt.Forward, 0, len(forwards))
+	for _, forward := range forwards {
+		result = append(result, passtForward(forward))
+	}
+	return result
+}
+
 func passtForward(f PortForward) passt.Forward {
 	return passt.Forward{Protocol: f.Protocol, ListenAddress: f.ListenAddress, HostPort: f.HostPort, GuestPort: f.GuestPort}
 }
 
 // ReconcileTransport never revives networking for a dead or replaced VM.
-func (c *Live) ReconcileTransport(ctx context.Context, target Target) error {
+func (c *Live) ReconcileTransport(ctx context.Context, target Target, forwards []PortForward) error {
 	if !runtimeProcessIdentityComplete(target.Runtime) {
 		return &ControlError{Operation: "recover external network", Socket: target.Runtime.QMPPath, Cause: errors.New("saved QEMU process identity is incomplete")}
 	}
@@ -216,9 +254,9 @@ func (c *Live) ReconcileTransport(ctx context.Context, target Target) error {
 		return processIdentityError(target.Runtime, observed)
 	}
 	if transport, ok := c.Egress.(interface {
-		Ensure(context.Context, string) error
+		Ensure(context.Context, string, []passt.Forward) error
 	}); ok {
-		return transport.Ensure(ctx, filepath.Dir(target.Runtime.QMPPath))
+		return transport.Ensure(ctx, filepath.Dir(target.Runtime.QMPPath), passtForwards(forwards))
 	}
 	return nil
 }

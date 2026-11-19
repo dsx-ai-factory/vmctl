@@ -337,7 +337,7 @@ func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int, values 
 	return 0
 }
 
-func (c *CLI) networkList(ctx context.Context, args []string) int {
+func (c *CLI) networkList(ctx context.Context, args []string, format string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network list", args, "vm network list"))
 	}
@@ -348,6 +348,9 @@ func (c *CLI) networkList(ctx context.Context, args []string) int {
 	response, err := service.List(ctx, app.ListNetworksRequest{})
 	if err != nil {
 		return c.fail(err)
+	}
+	if format == "json" {
+		return c.writeJSON(nonNilList(response.Observations))
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
@@ -456,7 +459,7 @@ func machineIPs(machine domain.Machine) string {
 
 func (c *CLI) clone(ctx context.Context, args []string, name string) int {
 	if len(args) != 1 || name == "" {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "clone source and name are required", Fields: []diagnostic.Field{{Label: "command", Value: "vm clone"}, {Label: "usage", Value: "vm clone <machine> --name <new-name>"}}})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "clone source and name are required", Fields: []diagnostic.Field{{Label: "command", Value: c.command}, {Label: "usage", Value: c.command + " <machine> --name <new-name>"}}})
 	}
 	service := c.machineApplicationService()
 	if service.Clone == nil {

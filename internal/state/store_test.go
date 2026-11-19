@@ -42,6 +42,30 @@ func TestStoreListHonorsCanceledContext(t *testing.T) {
 	}
 }
 
+func TestMissingMachineHintListsAllMachines(t *testing.T) {
+	store := MustNew(t.TempDir())
+	defer closeTestResource(t, store)
+	const target = "missing"
+	const want = "machine not found\n  requested machine: missing\n  hint: run 'vm ps -a' to see available machines"
+	for _, tc := range []struct {
+		name   string
+		lookup func(context.Context, string) (domain.Machine, error)
+	}{
+		{"resolve", store.Resolve},
+		{"exact ID", store.MachineByID},
+		{"clone source", func(ctx context.Context, source string) (domain.Machine, error) {
+			return store.Clone(ctx, source, domain.Machine{Name: "copy"})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tc.lookup(t.Context(), target)
+			if !errors.Is(err, identifier.ErrNotFound) || err.Error() != want {
+				t.Fatalf("lookup error = %v, want %q with not-found cause", err, want)
+			}
+		})
+	}
+}
+
 func TestLayerParentArtifactIsRetainedUntilLastChildIsRemoved(t *testing.T) {
 	store := MustNew(t.TempDir())
 	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
@@ -340,6 +364,46 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 	}
 	if _, err := store.Remove(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "vm rm --force web") {
 		t.Fatalf("remove published machine error = %v", err)
+	}
+}
+
+func TestUpgradePublishesUDPAlongsidePreexistingTCP(t *testing.T) {
+	dir := t.TempDir()
+	previous := openStoreAtMigrationVersion(t, dir, 64)
+	tcp := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 1053, GuestPort: 53, Protocol: "tcp"}
+	machine := domain.Machine{ID: "dns-id", Name: "dns", AllowEgress: true, Publications: []domain.PortPublication{tcp}, State: domain.MachineStopped}
+	if err := insertMachine(t.Context(), previous, machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := previous.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := MustNew(dir)
+	defer closeTestResource(t, store)
+	udp := tcp
+	udp.Protocol = "udp"
+	specific := udp
+	specific.ListenAddress = "127.0.0.2"
+	specific.GuestPort = 5353
+	v6 := udp
+	v6.ListenAddress = "::1"
+	_, err := store.Update(t.Context(), machine.ID, func(m *domain.Machine) error {
+		m.Publications = append(m.Publications, udp, specific, v6)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Resolve(t.Context(), machine.Name)
+	if err != nil || !reflect.DeepEqual(got.Publications, []domain.PortPublication{tcp, udp, specific, v6}) {
+		t.Fatalf("upgraded publications = %+v, %v", got.Publications, err)
+	}
+	wildcard := udp
+	wildcard.ListenAddress = "0.0.0.0"
+	second := domain.Machine{ID: "other-id", Name: "other", AllowEgress: true, Publications: []domain.PortPublication{wildcard}, State: domain.MachineStopped}
+	const conflict = "host port is already published\n  host endpoint: 0.0.0.0:1053\n  existing machine: dns\n  existing guest port: 53\n  hint: choose another host port or remove the existing publication"
+	if err := store.Add(t.Context(), second); err == nil || err.Error() != conflict {
+		t.Fatalf("wildcard overlap = %v; want %q", err, conflict)
 	}
 }
 
@@ -1637,6 +1701,35 @@ func TestLoadInvalidatesObservationFromPriorBoot(t *testing.T) {
 	}
 	if loaded.HealthObservation != nil {
 		t.Fatalf("stale observation survived: %#v", loaded.HealthObservation)
+	}
+}
+
+func TestRegisterMachineAssignsAvailableNameAtCommit(t *testing.T) {
+	store := MustNew(t.TempDir())
+	defer closeTestResource(t, store)
+	machine := domain.Machine{ID: "new-id", State: domain.MachineStopped}
+	if err := store.ValidateMachineRegistration(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+
+	// An explicit registration can take the candidate after preflight. Also
+	// occupy the first suffix to exercise more than a single collision.
+	base := identifier.AvailableMachineName(machine.ID, nil)
+	for _, name := range []string{base, base + "2"} {
+		if err := store.Add(t.Context(), domain.Machine{ID: "owner-" + name, Name: name, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	created, err := store.RegisterMachine(t.Context(), machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Name != base+"3" || !strings.Contains(base, "_") {
+		t.Fatalf("assigned name %q, base %q", created.Name, base)
+	}
+	saved, err := store.Resolve(t.Context(), created.Name)
+	if err != nil || saved.ID != machine.ID || saved.Name != created.Name {
+		t.Fatalf("resolve(%q) = %q, %q, %v", created.Name, saved.ID, saved.Name, err)
 	}
 }
 

@@ -28,6 +28,7 @@ type RestartResolvedMachine func(context.Context, string, bool) (domain.Machine,
 type DestroyResolvedMachine func(context.Context, lifecycle.DestructionRequest) (domain.Machine, error)
 
 type ListMachinesRequest struct {
+	OnlyActive   bool
 	ObserveDisks bool
 }
 
@@ -76,6 +77,15 @@ func (s machineApplication) list(ctx context.Context, request ListMachinesReques
 	machines, err := s.config.ListResolved(ctx)
 	if err != nil {
 		return ListMachinesResponse{}, err
+	}
+	if request.OnlyActive {
+		var active []domain.Machine
+		for _, machine := range machines {
+			if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
+				active = append(active, machine)
+			}
+		}
+		machines = active
 	}
 	if request.ObserveDisks && len(machines) != 0 {
 		if s.config.ObserveDisk == nil {

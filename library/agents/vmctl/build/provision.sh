@@ -34,7 +34,7 @@ apt-get install -y --no-install-recommends golang-go build-essential just ripgre
   GOTOOLCHAIN=go1.26.10 CGO_ENABLED=0 go build -buildvcs=false -trimpath \
     -o /usr/local/bin/vm ./cmd/vm
 )
-/usr/local/bin/vm host deps --install --build-tools
+/usr/local/bin/vm host deps --install --build-tools --native-devices
 usermod --append --groups kvm vm
 loginctl enable-linger vm
 /usr/local/bin/vm host setup --apply --skip-deps --device-builds --user-id "$VM_USER_ID"

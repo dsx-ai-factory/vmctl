@@ -190,7 +190,7 @@ if vm --state-dir "$consumer/state" stack up -f "$consumer/vm.yaml" --pull never
   printf 'stack-publishing: --pull never unexpectedly deployed a missing image\n' >&2
   exit 1
 fi
-vm --state-dir "$consumer/state" ps --format json | python3 -c \
+vm --state-dir "$consumer/state" ps -a --format json | python3 -c \
   'import json, sys; machines=json.load(sys.stdin)["machines"]; assert not machines, machines'
 
 manifest_path=/v2/vm/stack-publishing/manifests/acceptance
@@ -230,10 +230,10 @@ if vm --state-dir "$producer/state" stack push -f "$producer/vm.yaml" >"$run_dir
 fi
 python3 "$TEST_DIR/check.py" failure "$run_dir/push-conflict.err" \
   "retry with '--replace' to move the existing remote tag"
-vm --state-dir "$producer/state" image inspect "$reference" >"$run_dir/remote-after-conflict.json"
+vm --state-dir "$producer/state" image inspect --remote "$reference" >"$run_dir/remote-after-conflict.json"
 python3 "$TEST_DIR/check.py" remote "$run_dir/remote-after-conflict.json" "$expected_hash"
 vm --state-dir "$producer/state" stack push --replace -f "$producer/vm.yaml"
-vm --state-dir "$producer/state" image inspect "$reference" >"$run_dir/remote-replaced.json"
+vm --state-dir "$producer/state" image inspect --remote "$reference" >"$run_dir/remote-replaced.json"
 python3 "$TEST_DIR/check.py" remote "$run_dir/remote-replaced.json" "$replacement_hash"
 if vm --state-dir "$consumer/state" stack pull -f "$consumer/vm.yaml" >"$run_dir/pull-conflict.out" 2>"$run_dir/pull-conflict.err"; then
   printf 'stack-publishing: pull replaced an existing local image without --replace\n' >&2

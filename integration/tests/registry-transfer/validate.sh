@@ -23,6 +23,12 @@ vm() {
 expected_hash=$(<"$VM_INTEGRATION_STATE_DIR/expected-image-hash")
 expected_manifest=$(<"$VM_INTEGRATION_STATE_DIR/expected-manifest-digest")
 
+local_hash=$(vm image inspect "$REGISTRY_REFERENCE" | python3 -c 'import json, sys; print(json.load(sys.stdin)["hash"])')
+if [[ "$local_hash" != "$expected_hash" ]]; then
+  printf 'local image inspection returned %s, expected %s\n' "$local_hash" "$expected_hash" >&2
+  exit 1
+fi
+
 anonymous_status=$(curl -sS --output /dev/null --write-out '%{http_code}' \
   "http://$REGISTRY_HOST/v2/")
 if [[ "$anonymous_status" != 401 ]]; then

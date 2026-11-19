@@ -5,11 +5,15 @@ package app
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -31,7 +35,7 @@ type LoginImageRegistry func(context.Context, LoginImageRegistryRequest) (Regist
 type LogoutImageRegistry func(context.Context, LogoutImageRegistryRequest) (RegistryResponse, error)
 type PushImage func(context.Context, PushImageRequest) (PushImageResponse, error)
 type PullImage func(context.Context, PullImageRequest) (PullImageResponse, error)
-type InspectRemoteImage func(context.Context, InspectRemoteImageRequest) (InspectRemoteImageResponse, error)
+type InspectImage func(context.Context, InspectImageRequest) (InspectImageResponse, error)
 
 type BuildResolvedImage func(context.Context, vmimage.BuildRequest) (domain.Image, error)
 type TagResolvedImage func(context.Context, vmimage.TagRequest) (domain.Image, error)
@@ -49,20 +53,20 @@ type PullResolvedImage func(context.Context, ociregistry.PullRequest) (ociregist
 type InspectResolvedImage func(context.Context, ociregistry.InspectRequest) (ociregistry.Metadata, error)
 
 type ImageService struct {
-	Capture       CaptureImage
-	Build         BuildImage
-	Tag           TagImage
-	List          ListImages
-	Layers        ListImageLayers
-	Delete        DeleteImages
-	Prune         PruneImages
-	Export        ExportImage
-	Import        ImportImage
-	Login         LoginImageRegistry
-	Logout        LogoutImageRegistry
-	Push          PushImage
-	Pull          PullImage
-	InspectRemote InspectRemoteImage
+	Capture CaptureImage
+	Build   BuildImage
+	Tag     TagImage
+	List    ListImages
+	Layers  ListImageLayers
+	Delete  DeleteImages
+	Prune   PruneImages
+	Export  ExportImage
+	Import  ImportImage
+	Login   LoginImageRegistry
+	Logout  LogoutImageRegistry
+	Push    PushImage
+	Pull    PullImage
+	Inspect InspectImage
 }
 
 type ImageServiceConfig struct {
@@ -135,9 +139,10 @@ type LogoutImageRegistryRequest struct {
 }
 
 type PushImageRequest struct {
-	Target    string
-	Reference name.Reference
-	Replace   bool
+	Target           string
+	Reference        name.Reference
+	RequireTargetTag bool
+	Replace          bool
 }
 
 type PullImageRequest struct {
@@ -146,8 +151,9 @@ type PullImageRequest struct {
 	Replace   bool
 }
 
-type InspectRemoteImageRequest struct {
-	Reference name.Reference
+type InspectImageRequest struct {
+	Target string
+	Remote bool
 }
 
 type ImageResponse struct {
@@ -176,8 +182,9 @@ type PullImageResponse struct {
 	Metadata ociregistry.Metadata
 }
 
-type InspectRemoteImageResponse struct {
-	Metadata ociregistry.Metadata
+type InspectImageResponse struct {
+	Local  *domain.Image
+	Remote *ociregistry.Metadata
 }
 
 func NewImageService(config ImageServiceConfig) ImageService {
@@ -187,7 +194,7 @@ func NewImageService(config ImageServiceConfig) ImageService {
 		Capture: service.capture, Build: service.build, Tag: service.tag, List: service.list, Layers: service.layers,
 		Delete: service.delete, Prune: service.prune,
 		Export: service.export, Import: service.importImage,
-		Login: service.login, Logout: service.logout, Push: service.push, Pull: service.pull, InspectRemote: service.inspectRemote,
+		Login: service.login, Logout: service.logout, Push: service.push, Pull: service.pull, Inspect: service.inspect,
 	}
 }
 
@@ -311,7 +318,7 @@ func (s imageApplication) push(ctx context.Context, request PushImageRequest) (P
 	defer cancel()
 	progress := newImageProgress(operationCtx, cancel, s.config.Emit)
 	metadata, operationErr := s.config.PushResolved(operationCtx, ociregistry.PushRequest{
-		Target: request.Target, Reference: request.Reference, Replace: request.Replace, Progress: progress.observe,
+		Target: request.Target, Reference: request.Reference, RequireTargetTag: request.RequireTargetTag, Replace: request.Replace, Progress: progress.observe,
 	})
 	return PushImageResponse{Metadata: metadata}, progress.result(operationErr)
 }
@@ -329,14 +336,46 @@ func (s imageApplication) pull(ctx context.Context, request PullImageRequest) (P
 	return PullImageResponse{Image: result.Image, Metadata: result.Metadata}, progress.result(operationErr)
 }
 
-func (s imageApplication) inspectRemote(ctx context.Context, request InspectRemoteImageRequest) (InspectRemoteImageResponse, error) {
+func (s imageApplication) inspect(ctx context.Context, request InspectImageRequest) (InspectImageResponse, error) {
+	var localErr error
+	if !request.Remote {
+		if s.config.Resolve == nil {
+			return InspectImageResponse{}, unavailableImageOperation("local inspect")
+		}
+		var image domain.Image
+		image, localErr = s.config.Resolve(ctx, request.Target)
+		if localErr == nil {
+			return InspectImageResponse{Local: &image}, nil
+		}
+		if !diagnostic.IsPrimary(localErr, identifier.ErrNotFound) || isLocalImageHash(request.Target) {
+			return InspectImageResponse{}, localErr
+		}
+	}
+	reference, err := ociregistry.ParseReferenceWithDefaultRegistry(request.Target, false, s.config.VMDConfig.DefaultImageRegistry)
+	if err != nil {
+		if localErr != nil && errors.Is(err, ociregistry.ErrRegistryRequired) {
+			return InspectImageResponse{}, localErr
+		}
+		return InspectImageResponse{}, ociregistry.InvalidReferenceError("vm image inspect", request.Target, err)
+	}
 	if s.config.InspectResolved == nil {
-		return InspectRemoteImageResponse{}, unavailableImageOperation("remote inspect")
+		return InspectImageResponse{}, unavailableImageOperation("remote inspect")
 	}
 	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImagePullTimeout)
 	defer cancel()
-	metadata, err := s.config.InspectResolved(operationCtx, ociregistry.InspectRequest{Reference: request.Reference})
-	return InspectRemoteImageResponse{Metadata: metadata}, err
+	metadata, err := s.config.InspectResolved(operationCtx, ociregistry.InspectRequest{Reference: reference})
+	if err != nil {
+		return InspectImageResponse{}, err
+	}
+	return InspectImageResponse{Remote: &metadata}, nil
+}
+
+func isLocalImageHash(target string) bool {
+	hash, prefixed := strings.CutPrefix(strings.ToLower(target), "sha256:")
+	if len(hash) == 0 || len(hash) > sha256.Size*2 || (!prefixed && len(hash) != sha256.Size*2) {
+		return false
+	}
+	return strings.Trim(hash, "0123456789abcdef") == ""
 }
 
 type imageProgress struct {

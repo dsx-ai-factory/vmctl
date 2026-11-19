@@ -17,6 +17,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	runtimeprocess "github.com/NVIDIA/vmctl/internal/reconcile/process"
 )
@@ -621,6 +622,26 @@ func TestStartReportsSerialLogInspectionFailure(t *testing.T) {
 	}
 	if got, want := err.Error(), "start qemu-system-x86_64: inspect serial console log: console metadata unavailable"; got != want {
 		t.Fatalf("Start error = %q, want %q", got, want)
+	}
+}
+
+func TestLegacyPublishPortIPv6RequiresManagedEgress(t *testing.T) {
+	directory := t.TempDir()
+	client := NewLive(directory)
+	target := Target{Name: "node", Runtime: Runtime{QMPPath: filepath.Join(directory, "qmp.sock")}}
+	forward := PortForward{ListenAddress: "::1", HostPort: 8443, GuestPort: 443, Protocol: "tcp"}
+	err := client.PublishPort(t.Context(), target, forward)
+	var forwardErr *ForwardError
+	if !errors.As(err, &forwardErr) || forwardErr.Operation != "publish" || forwardErr.Forward != forward {
+		t.Fatalf("publish error = %v, want the rejected port forward", err)
+	}
+	var detail *diagnostic.Error
+	if !errors.As(err, &detail) || detail.Code != diagnostic.CodeUnavailable {
+		t.Fatalf("publish error = %v, want an unavailable diagnostic", err)
+	}
+	const want = "IPv6 listeners require managed passt egress\n  hint: stop and start the machine to upgrade its runtime"
+	if got := detail.Error(); got != want {
+		t.Fatalf("diagnostic = %q, want %q", got, want)
 	}
 }
 

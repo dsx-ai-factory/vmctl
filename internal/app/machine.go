@@ -37,32 +37,31 @@ type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (dom
 
 // MachineService groups machine application capabilities.
 type MachineService struct {
-	SetMachineType     func(context.Context, string, string) (domain.Machine, error)
-	Create             CreateMachine
-	Run                RunMachine
-	List               ListMachines
-	Inspect            InspectMachine
-	InspectExact       InspectMachine
-	Clone              CloneMachine
-	Start              StartMachine
-	Stop               ChangeMachineState
-	Restart            RestartMachine
-	Kill               ChangeMachineState
-	Freeze             ChangeMachineState
-	Unfreeze           ChangeMachineState
-	Destroy            DestroyMachines
-	Publish            PublishMachinePort
-	Unpublish          UnpublishMachinePort
-	ListPublications   ListMachinePublications
-	Health             HealthMachines
-	Logs               OpenMachineLogs
-	Console            OpenMachineConsole
-	Shell              OpenMachineShell
-	CopyFiles          CopyMachineFiles
-	AttachNetwork      AttachMachineNetwork
-	CheckDetachNetwork CheckMachineNetworkDetach
-	DetachNetwork      DetachMachineNetwork
-	DetachConfigDrive  ChangeMachineState
+	SetMachineType    func(context.Context, string, string) (domain.Machine, error)
+	Create            CreateMachine
+	Run               RunMachine
+	List              ListMachines
+	Inspect           InspectMachine
+	InspectExact      InspectMachine
+	Clone             CloneMachine
+	Start             StartMachine
+	Stop              ChangeMachineState
+	Restart           RestartMachine
+	Kill              ChangeMachineState
+	Freeze            ChangeMachineState
+	Unfreeze          ChangeMachineState
+	Destroy           DestroyMachines
+	Publish           PublishMachinePort
+	Unpublish         UnpublishMachinePort
+	ListPublications  ListMachinePublications
+	Health            HealthMachines
+	Logs              OpenMachineLogs
+	Console           OpenMachineConsole
+	Shell             OpenMachineShell
+	CopyFiles         CopyMachineFiles
+	AttachNetwork     AttachMachineNetwork
+	DetachNetwork     DetachMachineNetwork
+	DetachConfigDrive ChangeMachineState
 }
 
 // MachineNetworkValue is a typed network-scoped value obtained from command or
@@ -122,7 +121,6 @@ type MachineServiceConfig struct {
 	CopyFilesResolved         CopyResolvedMachineFiles
 	AttachNetworkResolved     AttachResolvedMachineNetwork
 	DetachNetworkResolved     DetachResolvedMachineNetwork
-	DetachRequiresRestart     MachineNetworkDetachRequiresRestart
 	DetachConfigDriveResolved ChangeResolvedMachineState
 	// AllowReadinessWithoutProbe supports an injected readiness implementation
 	// that does not depend on the machine's registered probe configuration.
@@ -147,7 +145,7 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
 		ListPublications: service.listPublications, Health: service.health,
 		Logs: service.logs, Console: service.console, Shell: service.shell, CopyFiles: service.copyFiles,
-		AttachNetwork: service.attachNetwork, CheckDetachNetwork: service.checkDetachNetwork,
+		AttachNetwork:     service.attachNetwork,
 		DetachNetwork:     service.detachNetwork,
 		DetachConfigDrive: service.detachConfigDrive,
 	}
@@ -158,7 +156,7 @@ type machineApplication struct {
 }
 
 func (s machineApplication) create(ctx context.Context, request CreateMachineRequest) (CreateMachineResponse, error) {
-	if strings.TrimSpace(request.Name) == "" {
+	if request.Name != "" && strings.TrimSpace(request.Name) == "" {
 		return CreateMachineResponse{}, invalidMachineCreate("machine name is empty")
 	}
 	var registeredImage *domain.Image

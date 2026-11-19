@@ -18,13 +18,13 @@ import (
 func TestArgumentsPreserveGuestNetworkAndExplicitPublications(t *testing.T) {
 	args, err := Arguments(Config{Socket: "/runtime/egress.sock", Forwards: []Forward{
 		{Protocol: "tcp", ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80},
-		{Protocol: "tcp", ListenAddress: "::1", HostPort: 8443, GuestPort: 443},
+		{Protocol: "tcp", ListenAddress: "::1", HostPort: 8080, GuestPort: 443},
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"--address 10.0.2.15", "--gateway 10.0.2.2", "--mtu 1500", "--tcp-ports 127.0.0.1/8080:80", "--tcp-ports ::1/8443:443", "--udp-ports none"} {
+	for _, want := range []string{"--address 10.0.2.15", "--gateway 10.0.2.2", "--mtu 1500", "--tcp-ports 127.0.0.1/8080:80", "--tcp-ports ::1/8080:443", "--udp-ports none"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
 		}

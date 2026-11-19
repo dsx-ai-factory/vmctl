@@ -31,6 +31,14 @@ func (b *Backend) Unpublish(ctx context.Context, machine domain.Machine, publica
 	return publicationDiagnostic("port publication could not be removed", machine, publication, err)
 }
 
+func portForwards(publications []domain.PortPublication) []toolqemu.PortForward {
+	var forwards []toolqemu.PortForward
+	for _, publication := range publications {
+		forwards = append(forwards, portForward(publication))
+	}
+	return forwards
+}
+
 func portForward(publication domain.PortPublication) toolqemu.PortForward {
 	return toolqemu.PortForward{ListenAddress: publication.ListenAddress, HostPort: publication.HostPort, GuestPort: publication.GuestPort, Protocol: publication.Protocol}
 }
@@ -52,7 +60,7 @@ func publicationDiagnostic(summary string, machine domain.Machine, publication d
 func publicationError(summary string, machine domain.Machine, publication domain.PortPublication, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{
 		{Label: "machine", Value: machine.Name},
-		{Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)},
+		{Label: "host endpoint", Value: publication.Endpoint().HostPort()},
 		{Label: "guest endpoint", Value: fmt.Sprintf("%d/%s", publication.GuestPort, publication.Protocol)},
 	}, Cause: cause}
 }

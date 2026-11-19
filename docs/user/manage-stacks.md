@@ -47,8 +47,9 @@ vm inspect publish-nginx
 ```
 
 Use `vm stack list` to find registered stacks and their manifest locations.
-`stack ps` limits the view to one stack, while `vm ps` lists machines in the
-selected state directory.
+`vm stack ps` lists the machines in one stack. `vm ps` lists running and frozen
+machines across the selected state directory. Use `vm ps -a` to include stopped
+machines.
 
 ## Pause and resume
 

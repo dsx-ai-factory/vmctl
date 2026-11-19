@@ -78,7 +78,7 @@ assert 'BMC power request was rejected' in logs, 'expected explicit target autho
 
 
 def verify_states(expected):
-    result=command(['vm','ps','--format','json'],capture_output=True,text=True)
+    result=command(['vm','ps','-a','--format','json'],capture_output=True,text=True)
     states={m['name']:m['state'] for m in json.loads(result.stdout)['machines']}
     if any(states.get(PREFIX+k)!=v for k,v in expected.items()):
         raise RuntimeError('target state or isolation mismatch')

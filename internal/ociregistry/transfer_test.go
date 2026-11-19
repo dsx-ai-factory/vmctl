@@ -126,6 +126,22 @@ func TestTransferServiceInspectsWithoutImageStorage(t *testing.T) {
 	}
 }
 
+func TestPushWithInferredDestinationRequiresMatchingLocalTag(t *testing.T) {
+	const hashPrefix = "deadbeef"
+	reference := name.MustParseReference("registry.example.com/deadbeef:latest")
+	images := &fakeImageTransfer{image: domain.Image{Tag: "base", Current: true}}
+	service := NewTransferService(t.TempDir(), images)
+	service.newTransport = func() (Transport, error) {
+		t.Fatal("opened registry transport before validating source tag")
+		return nil, nil
+	}
+	_, err := service.Push(t.Context(), PushRequest{Target: hashPrefix, Reference: reference, RequireTargetTag: true})
+	want := "image push requires a destination for this source\n  source image: deadbeef\n  resolved image tag: base\n  hint: provide a destination as the second argument, such as registry.example.com/team/image:tag"
+	if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || err.Error() != want {
+		t.Fatalf("Push() error = %v, want %q", err, want)
+	}
+}
+
 func TestTransferServiceClassifiesPushConflictAndCleansWorkspace(t *testing.T) {
 	reference, err := ParseReference("registry.example.com/team/worker:v1", true)
 	if err != nil {

@@ -76,10 +76,10 @@ func (s publicationService) preparePublish(ctx context.Context, target string, p
 		}
 	}
 	for _, existing := range machine.Publications {
-		if sameHostPort(existing, publication) {
+		if existing.Endpoint().ConflictsWith(publication.Endpoint()) {
 			return publicationChange{}, &diagnostic.Error{
 				Code: diagnostic.CodeConflict, Summary: "host port is already published",
-				Fields: []diagnostic.Field{{Label: "host endpoint", Value: endpoint(existing)}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(existing.GuestPort)}},
+				Fields: []diagnostic.Field{{Label: "host endpoint", Value: existing.Endpoint().HostPort()}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(existing.GuestPort)}},
 				Hint:   "choose another host port or remove the existing publication", Cause: ErrPublicationExists,
 			}
 		}
@@ -92,7 +92,7 @@ func (s publicationService) preparePublish(ctx context.Context, target string, p
 	}, nil
 }
 
-func (s publicationService) prepareUnpublish(ctx context.Context, hostPort int) (publicationChange, error) {
+func (s publicationService) prepareUnpublish(ctx context.Context, listener domain.PublicationEndpoint) (publicationChange, error) {
 	if s.Store == nil {
 		return publicationChange{}, invalidPublicationOperation("machine store is unavailable")
 	}
@@ -102,12 +102,12 @@ func (s publicationService) prepareUnpublish(ctx context.Context, hostPort int) 
 	}
 	for _, machine := range machines {
 		for _, publication := range machine.Publications {
-			if publication.Protocol == "tcp" && publication.HostPort == hostPort {
+			if publication.Endpoint() == listener {
 				return s.prepareUnpublishForMachine(machine, publication)
 			}
 		}
 	}
-	return publicationChange{}, publicationNotFound(hostPort)
+	return publicationChange{}, publicationNotFound(listener)
 }
 
 func (s publicationService) prepareUnpublishForMachine(machine domain.Machine, publication domain.PortPublication) (publicationChange, error) {
@@ -165,7 +165,7 @@ func (s publicationService) executePublish(ctx context.Context, change publicati
 	if rollbackErr == nil {
 		return PublicationResult{}, &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "port publication could not be saved",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: endpoint(change.publication)}, {Label: "recovery", Value: "the runtime change was rolled back"}},
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: change.publication.Endpoint().HostPort()}, {Label: "recovery", Value: "the runtime change was rolled back"}},
 			Hint:   "retry the operation", Cause: err,
 		}
 	}
@@ -186,7 +186,7 @@ func (s publicationService) executeUnpublish(ctx context.Context, change publica
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		kept := current.Publications[:0]
 		for _, candidate := range current.Publications {
-			if !sameHostPort(candidate, change.publication) {
+			if candidate.Endpoint() != change.publication.Endpoint() {
 				kept = append(kept, candidate)
 			}
 		}
@@ -319,22 +319,14 @@ func publicationSnapshotEqual(current domain.Machine, expected publicationSnapsh
 		reflect.DeepEqual(current.Publications, expected.Publications)
 }
 
-func sameHostPort(left, right domain.PortPublication) bool {
-	return left.Protocol == right.Protocol && left.HostPort == right.HostPort
-}
-
-func endpoint(publication domain.PortPublication) string {
-	return fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)
-}
-
 func publicationUnsupported() error {
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "port publishing is not supported by this VM backend"}
 }
 
-func publicationNotFound(hostPort int) error {
+func publicationNotFound(listener domain.PublicationEndpoint) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeNotFound, Summary: "host port is not published",
-		Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("127.0.0.1:%d", hostPort)}},
+		Fields: []diagnostic.Field{{Label: "host endpoint", Value: listener.HostPort() + "/" + listener.Protocol}},
 		Hint:   "run 'vm publish list' to see active publications", Cause: ErrPublicationNotFound,
 	}
 }
@@ -357,7 +349,7 @@ func publicationChanged(operation publicationChange, change string) error {
 func publicationStateDisagreement(machine domain.Machine, publication domain.PortPublication, operation, saved, possible string, primary error, related ...error) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInternal, Summary: "machine runtime and saved state may disagree",
-		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "operation", Value: operation}, {Label: "host endpoint", Value: endpoint(publication)}, {Label: "saved state", Value: saved}, {Label: "possible runtime state", Value: possible}},
+		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "operation", Value: operation}, {Label: "host endpoint", Value: publication.Endpoint().HostPort()}, {Label: "saved state", Value: saved}, {Label: "possible runtime state", Value: possible}},
 		Hint:   "inspect the machine before retrying", Cause: primary, Related: related,
 	}
 }

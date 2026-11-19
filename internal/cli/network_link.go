@@ -45,7 +45,7 @@ func (c *CLI) networkLinkCreate(ctx context.Context, args []string, externalInte
 	return c.printNetworkLink(response.Observation, format)
 }
 
-func (c *CLI) networkLinkList(ctx context.Context, args []string) int {
+func (c *CLI) networkLinkList(ctx context.Context, args []string, format string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network link list", args, "vm network link list"))
 	}
@@ -56,6 +56,13 @@ func (c *CLI) networkLinkList(ctx context.Context, args []string) int {
 	response, err := service.List(ctx, app.ListNetworkLinksRequest{})
 	if err != nil {
 		return c.fail(err)
+	}
+	if format == "json" {
+		links := make([]networkLinkView, 0, len(response.Observations))
+		for _, observation := range response.Observations {
+			links = append(links, linkView(observation))
+		}
+		return c.writeJSON(links)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "ID\tNETWORK\tINTERFACE\tBRIDGE\tSTATE\tRUNTIME")
@@ -117,18 +124,23 @@ func (c *CLI) networkLinkRemove(ctx context.Context, args []string) int {
 
 func validLinkFormat(format string) bool { return format == "text" || format == "json" }
 
-func (c *CLI) printNetworkLink(observation app.NetworkLinkObservation, format string) int {
-	hostInterface := ""
+func linkView(observation app.NetworkLinkObservation) networkLinkView {
+	view := networkLinkView{NetworkLink: observation.Link, Network: observation.Network.Name, Runtime: observation.Observed}
 	if observation.Export != nil {
-		hostInterface = observation.Export.HostInterface
+		view.HostInterface = observation.Export.HostInterface
 	}
+	return view
+}
+
+func (c *CLI) printNetworkLink(observation app.NetworkLinkObservation, format string) int {
+	view := linkView(observation)
 	if format == "json" {
-		return c.writeJSON(networkLinkView{NetworkLink: observation.Link, Network: observation.Network.Name, Runtime: observation.Observed, HostInterface: hostInterface})
+		return c.writeJSON(view)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTablef(w, "NETWORK\t%s\nID\t%s\nSTATE\t%s\nRUNTIME\t%s\nEXTERNAL INTERFACE\t%s\nBRIDGE\t%s\nHOST INTERFACE\t%s\nMTU\t%d\n",
 		observation.Network.Name, observation.Link.ID, observation.Link.DesiredState, observation.Observed,
-		observation.Link.ExternalInterface, observation.Link.Bridge, valueOrDash(hostInterface), observation.Link.MTU)
+		observation.Link.ExternalInterface, observation.Link.Bridge, valueOrDash(view.HostInterface), observation.Link.MTU)
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}

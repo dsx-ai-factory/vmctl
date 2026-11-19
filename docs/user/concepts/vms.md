@@ -9,6 +9,27 @@ A VM is a virtual machine with its own CPU, memory, and system disk. It runs a
 guest operating system and can attach to [networks](networks.md),
 [devices](devices.md), and additional [volumes](volumes.md).
 
+`vm run` and `vm create` automatically assign a random, unique VM name when
+you omit `--name`. Pass `--name <name>` at creation time to choose one yourself.
+Use `vm ps` to see the names of running and frozen VMs. Use `vm ps -a` to
+include stopped VMs, including ones you just created with `vm create`.
+
+`vm run <image>` starts a VM in the background and prints its ID. To use its
+serial console immediately after startup, run `vm run --attach <image>`.
+Type `~.` at the start of a line to disconnect. You can reconnect to the
+running VM with `vm machine console <name-or-ID>`.
+
+## Machine commands
+
+Use `vm machine ls -a` to list every VM. The top-level shortcuts and grouped
+commands accept the same flags and selectors. For example, `vm stop web db`
+and `vm machine stop web db` stop the two machines in order. A lifecycle
+command prints the ID after each successful transition and stops at the first
+error. A target can be a name, a full ID, or a unique ID prefix.
+
+`vm machine inspect web` prints one JSON object. Pass several targets for a
+JSON array in argument order, or use `--format text` for a table.
+
 ## Familiar container concepts
 
 If you have used containers, many Vmctl concepts will feel familiar:

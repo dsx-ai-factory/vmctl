@@ -82,6 +82,7 @@ func NewMachineServiceWithDependencies(deps MachineDependencies) MachineService 
 	transitions := transitionService{Store: store, StateDirectory: store.Dir(), Backend: runtime, Network: networks, Config: config, BeforeStart: deps.BeforeStart}
 	publisher, _ := runtime.(backend.PortPublisher)
 	attacher, _ := runtime.(backend.NetworkAttacher)
+	links, _ := runtime.(backend.NetworkLinkSetter)
 	attachmentObserver, _ := runtime.(backend.NetworkAttachmentObserver)
 	attachmentCleaner, _ := runtime.(backend.NetworkAttachmentCleaner)
 	nicManager, _ := networks.(network.NICManager)
@@ -96,7 +97,7 @@ func NewMachineServiceWithDependencies(deps MachineDependencies) MachineService 
 		destruction: destructionService{
 			Store: store, Transitions: transitions, Publications: publications, Media: deps.Media,
 		},
-		attachments: attachmentService{Store: store, Runtime: attacher, Observer: attachmentObserver, Cleaner: attachmentCleaner, Networks: nicManager, NetworkObserver: nicObserver, Transitions: transitions},
+		attachments: attachmentService{Store: store, Runtime: attacher, Observer: attachmentObserver, Cleaner: attachmentCleaner, Networks: nicManager, NetworkObserver: nicObserver, Links: links},
 	}
 }
 
@@ -129,14 +130,10 @@ func (s MachineService) UpdateStackNetworks(ctx context.Context, target, stack s
 	})
 }
 
-func (s MachineService) DetachNetwork(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
+func (s MachineService) DetachNetwork(ctx context.Context, target, networkID string) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
-		return s.attachments.Detach(ctx, machineID, networkID, force)
+		return s.attachments.Detach(ctx, machineID, networkID)
 	})
-}
-
-func (s MachineService) NetworkDetachRequiresRestart(ctx context.Context, target, networkID string) (bool, error) {
-	return s.attachments.DetachRequiresRestart(ctx, target, networkID)
 }
 
 func (s MachineService) Clone(ctx context.Context, request CloneRequest) (domain.Machine, error) {
@@ -670,14 +667,14 @@ func (s MachineService) Publish(ctx context.Context, target string, publication 
 	})
 }
 
-func (s MachineService) Unpublish(ctx context.Context, hostPort int) (PublicationResult, error) {
-	change, err := s.publications.prepareUnpublish(ctx, hostPort)
+func (s MachineService) Unpublish(ctx context.Context, listener domain.PublicationEndpoint) (PublicationResult, error) {
+	change, err := s.publications.prepareUnpublish(ctx, listener)
 	if err != nil {
 		return PublicationResult{}, err
 	}
 	claimedMachineID := change.snapshot.MachineID
 	return withMachineOperationClaim(ctx, s.store, claimedMachineID, func(string) (PublicationResult, error) {
-		current, err := s.publications.prepareUnpublish(ctx, hostPort)
+		current, err := s.publications.prepareUnpublish(ctx, listener)
 		if err != nil {
 			return PublicationResult{}, err
 		}

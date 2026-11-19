@@ -310,6 +310,30 @@ func (c *Client) AttachNIC(ctx context.Context, target qemu.Target, nic qemu.NIC
 	})
 }
 
+func (c *Client) SetNICLink(ctx context.Context, target qemu.Target, deviceID string, up bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fault := c.beginNIC(qemu.OperationSetNICLink, target.ID, qemu.NIC{DeviceID: deviceID, LinkDown: !up})
+	if err := fault.at(BeforeEffect); err != nil {
+		return err
+	}
+	machine, ok := c.machines[target.ID]
+	if !ok || machine.State == qemu.RuntimeStopped || machine.Runtime.BootID != target.Runtime.BootID {
+		return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+	}
+	for i := range machine.Request.NICs {
+		if machine.Request.NICs[i].DeviceID == deviceID {
+			machine.Request.NICs[i].LinkDown = !up
+			c.machines[target.ID] = machine
+			return fault.at(AfterEffect)
+		}
+	}
+	return fmt.Errorf("%w: NIC %s", qemu.ErrRuntimeNotFound, deviceID)
+}
+
 func (c *Client) ObserveNIC(ctx context.Context, target qemu.Target, nic qemu.NIC) (qemu.NICObservation, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

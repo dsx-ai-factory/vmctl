@@ -124,11 +124,11 @@ func TestStoppedNetworkAttachmentUsesStableLowestAvailableSlot(t *testing.T) {
 	if got := updated.NICs[2]; got.AttachmentID != "data-id" || got.Slot != 1 {
 		t.Fatalf("attached NIC = %#v, want stable identity data-id in slot 1", got)
 	}
-	updated, err = service.DetachNetwork(t.Context(), machine.ID, "data-id", false)
+	updated, err = service.DetachNetwork(t.Context(), machine.ID, "data-id")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(updated.NICs) != 2 || updated.State != domain.MachineStopped {
+	if len(updated.NICs) != 3 || !updated.NICs[2].LinkDown || updated.NICs[2].Slot != 1 || updated.State != domain.MachineStopped {
 		t.Fatalf("stopped detach = %#v", updated)
 	}
 }
@@ -159,38 +159,54 @@ func TestRunningAttachPersistsAttachedRuntimePhase(t *testing.T) {
 	}
 }
 
-func TestRunningDetachRecyclesGuestAndForceSelectsKill(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		force bool
-		want  string
-	}{{name: "graceful", want: "stop,start"}, {name: "forced", force: true, want: "kill,start"}} {
-		t.Run(test.name, func(t *testing.T) {
-			store := state.MustNew(t.TempDir())
-			machine := domain.Machine{
-				ID: "machine-id", Name: "node", State: domain.MachineRunning, NICs: []domain.MachineNIC{
-					{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"},
-					{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"},
-				},
-				Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t)},
-			}
-			if err := store.Add(t.Context(), machine); err != nil {
-				t.Fatal(err)
-			}
-			var networkEvents []string
-			backend := &fakeBackend{}
-			service := NewMachineService(store, nil, backend, attachmentNetwork{events: &networkEvents})
-			updated, err := service.DetachNetwork(t.Context(), machine.ID, "data-id", test.force)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if join(backend.commands) != test.want {
-				t.Fatalf("backend commands = %q, want %q", join(backend.commands), test.want)
-			}
-			if len(updated.NICs) != 1 || updated.NICs[0].NetworkID != "admin-id" || updated.State != domain.MachineRunning {
-				t.Fatalf("detached machine = %#v", updated)
-			}
-		})
+type linkTestBackend struct {
+	*fakeBackend
+	linkErr error
+}
+
+func (b *linkTestBackend) SetNetworkLink(_ context.Context, _ domain.Machine, nic domain.RuntimeNIC, up bool) error {
+	b.commands = append(b.commands, fmt.Sprintf("link %s %t", nic.DeviceID, up))
+	return b.linkErr
+}
+
+func TestNetworkDisconnectAndReconnectPreserveRunningGuest(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine(t)
+	machine.Runtime.NICs[0].Phase = domain.RuntimeNICAttached
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	original, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &linkTestBackend{fakeBackend: &fakeBackend{}}
+	service := NewMachineService(store, nil, runtime, attachmentNetwork{events: new([]string)})
+	for range 2 {
+		disconnected, err := service.DetachNetwork(t.Context(), machine.ID, "data-id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(disconnected.NICs) != 1 || !disconnected.NICs[0].LinkDown || disconnected.State != domain.MachineRunning || !reflect.DeepEqual(disconnected.Runtime, original.Runtime) {
+			t.Fatalf("disconnected machine = %#v, expected just a link change", disconnected)
+		}
+	}
+	conflicting := machine.NICs[0]
+	conflicting.MAC = "02:00:00:00:00:07"
+	_, err = service.AttachNetwork(t.Context(), machine.ID, conflicting)
+	const wantConflict = "reconnecting a network requires the existing NIC settings\n  machine: node\n  network: data\n  saved MAC: 02:00:00:00:00:02\n  requested MAC: 02:00:00:00:00:07\n  hint: omit --mac and --ip to reconnect the existing NIC"
+	if err == nil || err.Error() != wantConflict {
+		t.Fatalf("reconnect with a different MAC = %v, want %q", err, wantConflict)
+	}
+	reconnected, err := service.AttachNetwork(t.Context(), machine.ID, machine.NICs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(reconnected.NICs, original.NICs) || !reflect.DeepEqual(reconnected.Runtime, original.Runtime) || reconnected.State != domain.MachineRunning {
+		t.Fatalf("reconnected machine = %#v, want original NIC and runtime", reconnected)
+	}
+	if got := join(runtime.commands); got != "link nic-device-1 false,link nic-device-1 true" {
+		t.Fatalf("unexpected runtime effects %q", got)
 	}
 }
 
@@ -468,28 +484,38 @@ func presentTapObservation() vmnetwork.NICRuntimeObservation {
 	return vmnetwork.NICRuntimeObservation{NamespaceAlive: true, NamespaceOwned: true, TapPresent: true}
 }
 
-func TestDetachRestartFailureLeavesDetachedMachineStopped(t *testing.T) {
+func TestNetworkLinkFailureIsRetryableWithoutRestart(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	machine := domain.Machine{
-		ID: "machine-id", Name: "node", State: domain.MachineRunning, NICs: []domain.MachineNIC{{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
-		Runtime: &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: pciplan.NetworkTopologyVersion, Hardware: attachmentTestHardware(t)},
-	}
+	machine := preparedAttachmentMachine(t)
+	machine.Runtime.NICs[0].Phase = domain.RuntimeNICAttached
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	cause := errors.New("restart failed")
-	backend := &fakeBackend{startErr: cause}
-	service := NewMachineService(store, nil, backend, attachmentNetwork{events: new([]string)})
-	_, err := service.DetachNetwork(t.Context(), machine.ID, "data-id", false)
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "network was detached but machine could not be restarted") || !strings.Contains(err.Error(), "saved state: stopped") || !strings.Contains(err.Error(), "vm start node") {
+	cause := errors.New("link failed")
+	runtime := &linkTestBackend{fakeBackend: &fakeBackend{}, linkErr: cause}
+	service := NewMachineService(store, nil, runtime, attachmentNetwork{events: new([]string), observation: presentTapObservation()})
+	_, err := service.DetachNetwork(t.Context(), machine.ID, "data-id")
+	const want = "machine network link change is pending\n  machine: node\n  network: data\n  hint: retry the network command to apply the saved link state"
+	if !errors.Is(err, cause) || err.Error() != want {
 		t.Fatalf("DetachNetwork error = %v", err)
 	}
-	saved, resolveErr := store.Resolve(t.Context(), machine.ID)
-	if resolveErr != nil {
-		t.Fatal(resolveErr)
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if saved.State != domain.MachineStopped || len(saved.NICs) != 0 || saved.Runtime != nil {
-		t.Fatalf("saved machine after restart failure = %#v", saved)
+	if !saved.NICs[0].LinkDown || saved.Runtime.NICs[0].Phase != domain.RuntimeNICLinkPending || saved.State != domain.MachineRunning {
+		t.Fatalf("state after an ambiguous QMP reply = %#v", saved)
+	}
+	runtime.linkErr = nil
+	saved, err = service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.NICs[0].LinkDown || saved.Runtime.NICs[0].Phase != domain.RuntimeNICAttached || saved.Runtime.BootID != "boot" {
+		t.Fatalf("reconciled machine = %#v", saved)
+	}
+	if got := join(runtime.commands); got != "link nic-device-1 false,observe-network,link nic-device-1 false" {
+		t.Fatalf("unexpected runtime effects %q", got)
 	}
 }
 

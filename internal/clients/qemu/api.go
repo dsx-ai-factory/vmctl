@@ -84,6 +84,10 @@ type LaunchObservation struct {
 	Present bool
 }
 
+type NICLinkSetter interface {
+	SetNICLink(ctx context.Context, target Target, deviceID string, up bool) error
+}
+
 // NICObserver reports whether a VM-owned PCI frontend exists and, when it
 // does, which network backend it references.
 type NICObserver interface {
@@ -143,6 +147,7 @@ type StartRequest struct {
 }
 
 type NIC struct {
+	LinkDown     bool
 	PCIBus       string
 	PCIAddress   string
 	AttachmentID string
@@ -227,6 +232,8 @@ func DescribeOperation(operation Operation) string {
 		return "pause QEMU execution"
 	case OperationResume:
 		return "resume QEMU execution"
+	case OperationSetNICLink:
+		return "set QEMU network link state"
 	case OperationAttachNIC:
 		return "attach QEMU network interface"
 	case OperationObserveNIC:
@@ -254,6 +261,7 @@ const (
 	OperationKill             Operation = "qemu.kill"
 	OperationPause            Operation = "qemu.pause"
 	OperationResume           Operation = "qemu.resume"
+	OperationSetNICLink       Operation = "qemu.set-nic-link"
 	OperationAttachNIC        Operation = "qemu.attach-nic"
 	OperationObserveNIC       Operation = "qemu.observe-nic"
 	OperationRemoveNICBackend Operation = "qemu.remove-nic-backend"
