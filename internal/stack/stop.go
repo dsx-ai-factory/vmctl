@@ -15,6 +15,9 @@ import (
 // Stop validates the selected stack machines, then stops the running machines
 // in reverse dependency order.
 func (s StackService) Stop(ctx context.Context, config Config, selected []string) (_ Result, returnErr error) {
+	if err := config.RequireRuntimeSupport("stop"); err != nil {
+		return Result{}, err
+	}
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
 	}

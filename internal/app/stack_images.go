@@ -93,6 +93,9 @@ func stackPullPolicy(config vmstack.Config, policy string) (string, error) {
 }
 
 func publishedStackConfig(config vmstack.Config, operation string) error {
+	if err := config.RequireRuntimeSupport(operation); err != nil {
+		return err
+	}
 	if config.Version != vmstack.FormatVersionV7 {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack image publishing requires stack format 0.7",
 			Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "stack format", Value: config.Version}, {Label: "command", Value: "vm stack " + operation}},

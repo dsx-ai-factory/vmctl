@@ -158,11 +158,13 @@ type NIC struct {
 
 // Volume describes a launch attachment, including its controller.
 type Volume struct {
-	Controller string
-	ID         string
-	Path       string
-	Serial     string
-	ReadOnly   bool
+	// AttachmentSlot stabilizes QEMU object identity for named data disks.
+	AttachmentSlot *int
+	Controller     string
+	ID             string
+	Path           string
+	Serial         string
+	ReadOnly       bool
 	// Media marks BMC virtual media, which firmware must be able to read.
 	Media bool
 }

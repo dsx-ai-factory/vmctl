@@ -7,6 +7,11 @@
 *.out
 __pycache__/
 *.py[cod]
+.DS_Store
+# Standalone schema generated from schema/source/.
+/schema/vm.schema.json
+# Schema documentation is rendered from the YAML sources during each build.
+/docs/schema/
 .vm/
 /.state/
 /examples/**/output/

@@ -16,6 +16,9 @@ import (
 // Down validates stack ownership and network dependencies, then stops and
 // destroys owned machines before deleting owned networks.
 func (s StackService) Down(ctx context.Context, config Config, options DownOptions) (_ Result, returnErr error) {
+	if err := config.RequireRuntimeSupport("down"); err != nil {
+		return Result{}, err
+	}
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
 	}

@@ -4,6 +4,7 @@
 version = 1
 title = "vmctl user docs"
 source_url = "https://github.com/NVIDIA-dev/vmctl/blob/main"
+includes = ["docs/schema/manifest.json"]
 nav = [
   { title = "Getting started", children = [
     { title = "Overview", path = "docs/user/index.md" },

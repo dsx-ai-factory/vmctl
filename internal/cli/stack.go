@@ -138,6 +138,11 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	if err != nil {
 		return c.fail(err)
 	}
+	if command != "validate" && command != "config" {
+		if err := config.RequireRuntimeSupport(command); err != nil {
+			return c.fail(err)
+		}
+	}
 	switch command {
 	case "validate":
 		c.printStdoutf("%s is valid\n", config.Source)
