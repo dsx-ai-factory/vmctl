@@ -5,14 +5,16 @@ SPDX-License-Identifier: MIT
 
 # Dynamic network attachments
 
-Managed flat-L2 networks can be attached to and detached from an existing
-machine:
+Use `vm network connect` to attach a managed Ethernet network to a standalone
+VM. Use `vm network disconnect` to bring its link down, then reconnect to
+bring the same interface back up. The `attach` and `detach` spellings are
+also supported.
 
 ```sh
-vm network attach lab node
-vm network attach --ip 10.80.0.12/24 --mac 02:00:00:80:00:12 dataplane node
-vm network detach dataplane node
-vm network attach dataplane node
+vm network connect lab node
+vm network connect --ip 10.80.0.12/24 --mac 02:00:00:80:00:12 dataplane node
+vm network disconnect dataplane node
+vm network connect dataplane node
 ```
 
 `ip` remains guest-address intent metadata. Attaching a NIC does not configure

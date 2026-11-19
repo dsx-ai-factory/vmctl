@@ -37,7 +37,8 @@ not part of the core compatibility promise.
   keeps the firmware default.
 - Local-first lab infrastructure for composing VM, image, network, stack,
   runtime-daemon, readiness, and health workflows on direct QEMU hosts.
-- Managed passt egress and loopback TCP publication through the per-user daemon.
+- Managed passt egress and TCP or UDP port forwarding from a selected host
+  address through the per-user daemon. The default listener uses loopback TCP.
 - Rootless flat L2 networks, explicit host exports, port publication, dynamic
   NIC attachment, and guest-transparent two-host WireGuard/VXLAN pairing for
   architecture-native lab placement.
@@ -93,7 +94,7 @@ not part of the core compatibility promise.
 - Crash-recoverable named-volume creation and deletion, stable guest block
   identities, explicit `stack down --volumes` cleanup, and volume list/inspect
   output containing the absolute raw backing-file path.
-- `vm devices build`, which compiles a native device's Go main package into
+- `vm device package build`, which compiles a native device's Go main package into
   the local package cache without a registry. The package's interface is
   generated from the device's setup callbacks; checked-in `device.json` files
   are no longer used. Devices are their own Go modules and compile against
@@ -132,14 +133,50 @@ not part of the core compatibility promise.
   container with both CDs inserted and checks that listing, replacing and
   ejecting `ConfigCd` leave the `Cd` medium in place.
 
+### CLI changes
+
+- **Create and list VMs.** `vm create` and `vm run` choose a unique random
+  name when you omit `--name`. `vm ps` and `vm machine ls` show running and
+  frozen VMs. Add `-a` to include stopped VMs.
+- **Use the serial console.** `vm run` starts detached by default. Use
+  `--attach` to open the console at startup, or `--detach` (`-d`) to select
+  background mode explicitly. Type `~.` at the start of a line to leave the
+  console and keep the VM running.
+- **Manage several VMs.** Lifecycle commands work at the top level and under
+  `vm machine`. Commands such as `vm stop web db` process targets in order.
+  `vm inspect web db` returns a JSON array, and `--format text` prints a table.
+- **Transfer and inspect images.** `vm push <tag>` uses the local tag as its
+  destination when the tag includes a registry or the project sets a default
+  registry. `vm image inspect` looks up local images by name or hash. Add
+  `--remote` to inspect the registry. `vm login` contacts the registry before
+  saving credentials. `vm image save` and `vm image load` are aliases for
+  `vm image export` and `vm image import`.
+- **Connect and publish networks.** `vm network disconnect` brings the
+  guest link down while preserving the NIC and its MAC address. Reconnect
+  it with `vm network connect`. `vm publish <network>` connects the host to
+  a managed network. Tab completion for its first argument offers managed
+  network names alongside `list` and `ls`. Networks, network links, and
+  network pairs also accept `rm` to remove them.
+- **Inspect devices and packages.** `vm device inspect` accepts an instance
+  name, ID, or unique ID prefix. `vm device package` and `vm firmware package`
+  manage reusable packages. Resource commands such as `vm device ls`,
+  `vm image ls`, and `vm network ls` support `--format text` and `--format json`.
+- **Use short or long flags.** Select a stack manifest with `--file` or `-f`.
+  Image build, capture, pull, and import accept `--tag` or `-t`.
+  Registry login accepts `--username` or `-u`.
+- **Test the CLI on AMD64 or ARM64.** The `deploy-vmctl-vm` skill selects
+  the development image for the host architecture. It configures the ARM64
+  guest for nested virtualization and checks guest access to KVM on both
+  architectures.
+
 ### Upgrade and compatibility
 
 - This is the first supported release, so no earlier stable version requires a
   migration. State created by unreleased development revisions is not a
   supported upgrade source.
-- Unreleased CLI users must replace `vm list`/`ls` with `vm ps`, `vm destroy`
-  with `vm rm`, `vm freeze`/`unfreeze` with `vm pause`/`unpause`, and
-  `vm image delete` with `vm image rm` or `vm rmi`.
+- For scripts that used `vm list` or `vm ls` to list every VM, use `vm ps -a`.
+  Replace `vm destroy` with `vm rm`, `vm freeze`/`unfreeze` with
+  `vm pause`/`unpause`, and `vm image delete` with `vm image rm` or `vm rmi`.
 - Later 1.x state upgrades are forward-only and create a verified owner-only
   SQLite rollback point before migration. Whole-state-directory recovery
   remains operator managed.

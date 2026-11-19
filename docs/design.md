@@ -247,12 +247,13 @@ SPDX-License-Identifier: MIT
   timestamp, path, and internal database ID.
   Identical rebuilds therefore advance the local version while sharing one
   immutable artifact. See [image-transfer.md](image-transfer.md).
-- `vm image export` writes a verified, gzip-compressed `.vmi` chain by name or
-  hash. Its optional `--flatten` mode derives a parentless, standalone sparse
-  QCOW2 and exports it as one layer without registering it locally. `vm image
-  import` verifies every layer and atomically publishes the artifact's top hash
-  under a locally allocated name version; moving an existing name requires
-  explicit `--replace`.
+- `vm image save` (alias for `vm image export`) writes a verified,
+  zstd-compressed `.vmi` chain by name or hash. With `--flatten` it writes a
+  standalone sparse QCOW2 as one layer without registering the derived image.
+  `vm image load` (alias for
+  `vm image import`) verifies every layer and atomically publishes the
+  artifact's top hash under a locally allocated name version. Moving an
+  existing name requires `--replace`.
 - Creating or running a machine resolves its configured image name to the
   current version once. The machine retains the human-facing name and pins the
   resolved version identity for its qcow2 backing chain. Later rebuilds advance

@@ -39,8 +39,8 @@ release rather than preserve accidental spellings indefinitely.
   under consistent singular resource groups.
 - Provide a Docker-aligned set of intentional top-level shortcuts for common
   machine and image operations.
-- Use Docker verbs for equivalent operations: `ps`, `rm`, `pause`, `unpause`,
-  `exec`, `ls`, `connect`, `disconnect`, `save`, and `load`.
+- Use Docker verbs for equivalent operations, including `ps`, `rm`, `pause`,
+  `unpause`, `ls`, `connect`, `disconnect`, `save`, and `load`.
 - Make `vm stack` follow Docker Compose command names, service selection, and
   argument ordering where an equivalent stack operation exists.
 - Add stack-wide wrappers for existing machine lifecycle, log, health, and
@@ -94,15 +94,15 @@ vm image <command>
 vm network <command>
 vm stack <command>
 vm host <command>
-vm volume <command>       # when the storage plan is implemented
+vm volume <command>
 ```
 
-The initial machine mapping is:
+These machine commands are available in the current CLI.
 
-| Current command | Canonical command | Top-level shortcut |
+| Earlier command | Grouped command | Top-level command |
 | --- | --- | --- |
 | `vm create` | `vm machine create` | `vm create` |
-| `vm list` | `vm machine ls` | `vm ps` |
+| `vm list` | `vm machine ls -a` | `vm ps -a` |
 | `vm run` | `vm machine run` | `vm run` |
 | `vm start` | `vm machine start` | `vm start` |
 | `vm stop` | `vm machine stop` | `vm stop` |
@@ -110,22 +110,20 @@ The initial machine mapping is:
 | `vm kill` | `vm machine kill` | `vm kill` |
 | `vm freeze` | `vm machine pause` | `vm pause` |
 | `vm unfreeze` | `vm machine unpause` | `vm unpause` |
-| `vm shell` | `vm machine exec` | `vm exec` |
+| `vm shell` | `vm machine shell` | `vm shell` |
 | `vm logs` | `vm machine logs` | `vm logs` |
 | `vm inspect` | `vm machine inspect` | `vm inspect` |
 | `vm destroy` | `vm machine rm` | `vm rm` |
-| `vm clone` | `vm machine clone` | undecided |
-| `vm health` | `vm machine health` | undecided |
-| `vm publish` / `vm unpublish` | `vm machine publish` / `vm machine unpublish` | undecided |
+| `vm clone` | `vm machine clone` | `vm clone` |
+| `vm health` | `vm machine health` | `vm health` |
 
-`vm exec` should use the predictable form `vm exec [options] MACHINE COMMAND
-[ARG...]`. Whether an omitted command opens the image's default shell remains
-an explicit decision; the implementation must not overload `exec` and `shell`
-through separate handlers.
+`vm ps` and `vm machine ls` show running and frozen VMs by default. Use
+`-a` to include stopped VMs. Publishing is available at the top level through
+`vm publish` and `vm unpublish`.
 
-Image and network verbs should align where semantics are equivalent:
+The current CLI provides these image and network commands.
 
-| Current command | Proposed command | Rationale |
+| Earlier command | Docker-style command | Rationale |
 | --- | --- | --- |
 | `vm image list` | `vm image ls` | Match `docker image ls`. |
 | `vm image delete` | `vm image rm` | Use one destructive resource verb. |
@@ -267,15 +265,9 @@ closures. No new persistent data model is required.
 
 ## Unresolved decisions
 
-- The exact top-level shortcut set and whether VM-specific clone, health, and
-  publication operations receive shortcuts.
-- Whether `vm exec MACHINE` opens a default shell or requires an explicit
-  command like Docker.
 - Whether `vm stack validate` is removed in favor of `vm stack config --quiet`.
 - Which proposed stack wrappers have sufficiently clear semantics for the
   first migration, especially `create`, `rm`, `exec`, and aggregated logs.
 - Whether removed spellings receive targeted migration diagnostics or only the
   ordinary unknown-command error.
-- Whether `vm image save/load` replace `export/import` exactly or require a
-  separate artifact naming decision.
 - The latest acceptable landing point relative to the first stable release.

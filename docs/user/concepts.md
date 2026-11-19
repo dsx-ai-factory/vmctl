@@ -15,7 +15,7 @@ slice of that environment.
 | Machine | A VM with its own writable disk | Retained by stop; removed by teardown |
 | Network | A private Ethernet segment | Owned by its creating stack or operator |
 | Named volume | Persistent block storage | Retained by ordinary stack teardown |
-| Publication | Host-loopback TCP listener for a VM service | Remembered across machine restarts |
+| Port publication | Host address and TCP or UDP port that forward to a guest service | Remembered across machine restarts |
 
 ## Networking is explicit
 
@@ -23,9 +23,11 @@ A managed lab network carries Ethernet frames. Creating one does not supply
 DHCP, routing, DNS, or NAT. Those services can run in appliance VMs, as shown in
 [Your first lab](../../GETTING_STARTED.md).
 
-`allow_egress` adds a separate host-provided egress path to a machine.
-[Port publishing](publish-ports.md) uses that path; it does not discover an
-address on the private lab segment.
+`allow_egress` gives a VM a separate interface for external traffic.
+A published port forwards traffic through that interface. For Ethernet
+access to the private segment itself, use `vm publish <network>` to create a
+host interface on the segment. See [port publishing](publish-ports.md) and
+[host network exports](../network-exports.md).
 
 ## Ownership controls cleanup
 

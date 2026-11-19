@@ -5,13 +5,13 @@ SPDX-License-Identifier: MIT
 
 # Local image transfer
 
-`vm image export` and `vm image import` move immutable images between state
-directories without requiring Packer on the receiving host:
+`vm image save` writes a local image to a `.vmi` archive. On the receiving
+host, use `vm image load` to add it to the local catalog. These commands are
+aliases for `vm image export` and `vm image import` and accept the same flags.
 
 ```sh
-vm image export <name-or-hash> --output image.vmi
-vm image export <name-or-hash> --flatten --output standalone.vmi
-vm image import image.vmi [--tag <name>] [--replace]
+vm image save applications/web --output web.vmi
+vm image load web.vmi --tag applications/web
 ```
 
 Use export and import when moving an image between Vmctl state directories or
@@ -26,7 +26,7 @@ disk for iPXE HTTP SAN boot:
 ```sh
 vm image export <name-or-hash> --flatten --output ./file.vmi
 mkdir ./image
-tar -xzf ./file.vmi -C ./image
+tar -xf ./file.vmi -C ./image
 disk=$(find ./image/layers -name disk.qcow2 -print -quit)
 qemu-img convert -f qcow2 -O raw "$disk" ./disk.raw
 ```

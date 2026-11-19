@@ -4,7 +4,6 @@
 
 set -euo pipefail
 
-readonly DEFAULT_IMAGE_TAG='library/vmctl-dev:latest'
 readonly DEFAULT_CPUS=8
 readonly DEFAULT_MEMORY_MIB=16384
 readonly MINIMUM_ROOT_BYTES=214748364800
@@ -19,7 +18,7 @@ usage() {
     '' \
     'options:' \
     '  --name NAME                    outer VM name' \
-    '  --image-tag TAG                support image tag' \
+    '  --image-tag TAG                override the native vmctl development image tag' \
     '  --cpus COUNT                   outer VM virtual CPUs (default: 8)' \
     '  --memory-mib MIB               outer VM memory in MiB (default: 16384)' \
     '  --allow-resource-pressure      continue despite host memory or disk pressure' \
@@ -40,6 +39,14 @@ nonnegative_integer() {
   [[ $1 =~ ^[0-9]{1,9}$ ]]
 }
 
+select_host_image() {
+  case "$1" in
+    x86_64) image_tag=${image_tag:-library/vmctl-dev-amd64:latest} ;;
+    aarch64) image_tag=${image_tag:-library/vmctl-dev-arm64:latest} ;;
+    *) fail "unsupported KVM host architecture: $1" ;;
+  esac
+}
+
 write_stack() {
   umask 077
   {
@@ -48,9 +55,17 @@ write_stack() {
     printf '%s\n' 'vms:'
     printf '  %s:\n' "$name"
     printf '    image: %s\n' "$image_tag"
+    printf '%s\n' '    accelerator: kvm'
+    if [[ $1 == aarch64 ]]; then
+      printf '%s\n' \
+        '    arch: aarch64' \
+        '    machine_type: virt,virtualization=on' \
+        '    cpu_model: host,sve=off' \
+        '    firmware: /usr/local/lib/vm/qemu/current/share/qemu/edk2-aarch64-code.fd'
+    else
+      printf '%s\n' '    cpu_model: host'
+    fi
     printf '%s\n' \
-      '    accelerator: kvm' \
-      '    cpu_model: host' \
       "    cpus: $cpus" \
       "    memory_mib: $memory_mib" \
       '    allow_egress: true' \
@@ -185,7 +200,7 @@ main() {
   client=''
   state_dir=''
   name='agent-vmctl-nested'
-  image_tag=$DEFAULT_IMAGE_TAG
+  image_tag=''
   cpus=$DEFAULT_CPUS
   memory_mib=$DEFAULT_MEMORY_MIB
   allow_resource_pressure=false
@@ -209,6 +224,7 @@ main() {
         ;;
       --image-tag)
         [[ $# -ge 2 ]] || fail '--image-tag requires a value'
+        [[ $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9_./:+-]*$ ]] || fail 'image tag contains unsupported characters'
         image_tag=$2
         shift 2
         ;;
@@ -243,7 +259,6 @@ main() {
   [[ $state_dir == /* ]] || fail '--state-dir must be an absolute path'
   [[ -x $client ]] || fail "client is not executable: $client"
   [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail 'name contains unsupported characters'
-  [[ $image_tag =~ ^[a-zA-Z0-9][a-zA-Z0-9_./:+-]*$ ]] || fail 'image tag contains unsupported characters'
   positive_integer "$cpus" || fail '--cpus must be a positive integer'
   positive_integer "$memory_mib" || fail '--memory-mib must be a positive integer'
 
@@ -269,6 +284,8 @@ main() {
 
   [[ -c /dev/kvm ]] || fail '/dev/kvm is unavailable on the host'
   [[ -r /dev/kvm && -w /dev/kvm ]] || fail '/dev/kvm is not readable and writable on the host'
+  host_arch=$(uname -m)
+  select_host_image "$host_arch"
 
   # This also verifies that the selected client can communicate with the daemon.
   if ! ps_help=$("$client" ps --help); then
@@ -285,20 +302,33 @@ main() {
     fail "required image is unavailable: $image_tag; build or pull it into the host daemon catalog, then retry"
   fi
 
-  write_stack
+  write_stack "$host_arch"
   "$client" --state-dir "$state_dir" stack validate -f "$stack_file"
   "$client" --state-dir "$state_dir" stack up -f "$stack_file"
 
-  "$client" --state-dir "$state_dir" shell "$name" -- \
-    env MINIMUM_ROOT_BYTES="$MINIMUM_ROOT_BYTES" sh -ceu '
+  verify_guest "$host_arch"
+
+  printf 'outer VM ready from %s: %s\nstack file: %s\nresources: %s CPUs, %s MiB memory\n' \
+    "$image_tag" "$name" "$stack_file" "$cpus" "$memory_mib"
+}
+
+verify_guest() {
+  local guest=("$client" --state-dir "$state_dir" shell "$name" --)
+  if [[ $1 == x86_64 ]]; then
+    "${guest[@]}" grep -Eq '(^|[[:space:]])(vmx|svm)([[:space:]]|$)' /proc/cpuinfo ||
+      fail 'could not verify VMX or SVM in the outer x86_64 guest'
+  fi
+  "${guest[@]}" env EXPECTED_ARCH="$1" MINIMUM_ROOT_BYTES="$MINIMUM_ROOT_BYTES" sh -ceu '
       . /etc/os-release
       test "$ID" = ubuntu
       test "$VERSION_ID" = 26.04
+      test "$(uname -m)" = "$EXPECTED_ARCH"
       test -c /dev/kvm
-      test -r /dev/kvm && test -w /dev/kvm
+      test -r /dev/kvm
+      test -w /dev/kvm
       test -c /dev/vhost-vsock
-      test -r /dev/vhost-vsock && test -w /dev/vhost-vsock
-      grep -Eq "(^|[[:space:]])(vmx|svm)([[:space:]]|$)" /proc/cpuinfo
+      test -r /dev/vhost-vsock
+      test -w /dev/vhost-vsock
       command -v go
       command -v just
       command -v rg
@@ -309,9 +339,6 @@ main() {
       root_bytes=$2
       test "$root_bytes" -ge "$MINIMUM_ROOT_BYTES"
     '
-
-  printf 'outer VM ready from %s: %s\nstack file: %s\nresources: %s CPUs, %s MiB memory\n' \
-    "$image_tag" "$name" "$stack_file" "$cpus" "$memory_mib"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

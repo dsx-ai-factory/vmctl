@@ -13,7 +13,6 @@ grep -Fq -- 'at least 200 GiB of root space' <<<"$help_output"
 grep -Fq -- '--cpus COUNT' <<<"$help_output"
 grep -Fq -- '--memory-mib MIB' <<<"$help_output"
 grep -Fq -- '--allow-resource-pressure' <<<"$help_output"
-grep -Fq -- "DEFAULT_IMAGE_TAG='library/vmctl-dev:latest'" "$DEPLOY"
 grep -Fq -- 'required image is unavailable:' "$DEPLOY"
 grep -Fq -- 'ps --columns name,status,cpus,memory' "$DEPLOY"
 grep -Fq -- "machine_list=\$(\"\$client\" --state-dir \"\$state_dir\" ps)" "$DEPLOY"
@@ -49,14 +48,56 @@ trap cleanup EXIT
 (
   source "$DEPLOY"
   name='sized-test-host'
-  image_tag='library/vmctl-dev:latest'
   cpus=12
   memory_mib=24576
-  stack_file="$temporary_directory/vm.yaml"
-  write_stack
+  for arch in x86_64 aarch64; do
+    image_tag=''
+    select_host_image "$arch"
+    stack_file="$temporary_directory/$arch.yaml"
+    write_stack "$arch"
+    grep -Fxq 'version: "0.3"' "$stack_file"
+    grep -Fxq 'vms:' "$stack_file"
+    grep -Fxq '    accelerator: kvm' "$stack_file"
+    grep -Fxq '    cpus: 12' "$stack_file"
+    grep -Fxq '    memory_mib: 24576' "$stack_file"
+  done
+  grep -Fxq '    image: library/vmctl-dev-amd64:latest' "$temporary_directory/x86_64.yaml"
+  grep -Fxq '    cpu_model: host' "$temporary_directory/x86_64.yaml"
+  grep -Fxq '    image: library/vmctl-dev-arm64:latest' "$temporary_directory/aarch64.yaml"
+  grep -Fxq '    arch: aarch64' "$temporary_directory/aarch64.yaml"
+  grep -Fxq '    cpu_model: host,sve=off' "$temporary_directory/aarch64.yaml"
+  grep -Fxq '    machine_type: virt,virtualization=on' "$temporary_directory/aarch64.yaml"
+  grep -Fxq '    firmware: /usr/local/lib/vm/qemu/current/share/qemu/edk2-aarch64-code.fd' "$temporary_directory/aarch64.yaml"
+  image_tag='custom/dev:current'
+  select_host_image aarch64
+  write_stack aarch64
+  grep -Fxq '    image: custom/dev:current' "$stack_file"
 )
-grep -Fq -- '    cpus: 12' "$temporary_directory/vm.yaml"
-grep -Fq -- '    memory_mib: 24576' "$temporary_directory/vm.yaml"
+
+(
+  source "$DEPLOY"
+  state_dir="$temporary_directory"
+  name='test-host'
+  client=fixture_client
+  fixture_client() {
+    shift 5 # --state-dir PATH shell NAME --
+    case "$1" in
+      grep) printf '%s\n' "$cpuinfo" | grep "$2" "$3" ;;
+      env) [[ $2 == "EXPECTED_ARCH=$arch" ]] ;;
+      *) return 1 ;;
+    esac
+  }
+  arch=x86_64
+  for cpuinfo in 'flags: vmx' 'flags: svm'; do verify_guest "$arch"; done
+  cpuinfo='flags: sse'
+  if (verify_guest "$arch") >/dev/null 2>&1; then
+    printf '%s\n' 'accepted an x86_64 guest without VMX or SVM' >&2
+    exit 1
+  fi
+  arch=aarch64
+  cpuinfo='Features: fp asimd'
+  verify_guest "$arch"
+)
 
 machine_list=$(printf '%s\n' \
   'NAME STATUS CPUS MEMORY' \
@@ -81,7 +122,7 @@ legacy_capacity_output=$(
   allow_resource_pressure=false
   host_capacity "$(printf '%s\n' \
     'ID NAME IMAGE CREATED STATUS HEALTH CPUS MEMORY NETWORKS IPS' \
-    'abc123 sized-test-host library/vmctl-dev:latest 2026-09-03T00:00:00Z Up 1h unknown 12 24576MiB default -')"
+    'abc123 sized-test-host library/vmctl-dev-amd64:latest 2026-09-03T00:00:00Z Up 1h unknown 12 24576MiB default -')"
 )
 grep -Fq -- 'sized-test-host is already running with 12 CPUs and 24576 MiB memory' <<<"$legacy_capacity_output"
 

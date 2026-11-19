@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -1639,6 +1640,9 @@ func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
 				sort.Strings(names)
 				var stdout, stderr bytes.Buffer
 				c := newTestCLI(&stdout, &stderr)
+				c.application.Completion.Networks = func(context.Context, app.CompletionRequest) (app.NetworkCompletions, error) {
+					return app.NetworkCompletions{}, nil
+				}
 				args := append(append([]string(nil), path...), "")
 				if code := c.complete(t.Context(), args); code != 0 {
 					t.Fatalf("complete(%q) code = %d, stderr = %q", args, code, stderr.String())
@@ -1691,6 +1695,7 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestStore(t, c.Store) })
 	c.Reconciler = nil
 	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
 		t.Fatal(err)
@@ -1701,6 +1706,10 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	stdout.Reset()
 	if code := c.Run(t.Context(), []string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
 		t.Fatalf("network name completion = %d, %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"__complete", "publish", ""}); code != 0 || stdout.String() != "list\nls\nprovisioning\n" {
+		t.Fatalf("empty publish completion = %d, %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
 	for _, command := range []string{"publish", "unpublish"} {
 		stdout.Reset()
@@ -1757,6 +1766,48 @@ func TestCompletionScripts(t *testing.T) {
 		if code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
 			t.Fatalf("completion %s = %d, %q, %q", shell, code, stdout.String(), stderr.String())
 		}
+	}
+}
+
+func TestCompletionScriptsPassCurrentPublishArgument(t *testing.T) {
+	// Print a candidate only when the generated adapter passes the current word,
+	// including the empty word immediately after "vm publish ".
+	bin := t.TempDir()
+	const stub = `#!/bin/sh
+if [ "$#" = 3 ] && [ "$1" = __complete ] && [ "$2" = publish ] && [ "$3" = "$VM_TEST_PREFIX" ]; then
+  printf 'provisioning\n'
+fi
+`
+	if err := os.WriteFile(filepath.Join(bin, "vm"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, shell := range []struct{ name, setup, invoke string }{
+		{"bash", "", `COMP_WORDS=(vm publish "$VM_TEST_PREFIX"); COMP_CWORD=2; __vm_complete; printf '%s\n' "${COMPREPLY[@]}"`},
+		{"zsh", "compdef() { :; }\ncompadd() { shift; print -rl -- \"$@\"; }\n", `words=(vm publish "$VM_TEST_PREFIX"); CURRENT=3; PREFIX=$VM_TEST_PREFIX; __vm_complete`},
+		{"fish", "", `complete -C "vm publish $VM_TEST_PREFIX"`},
+	} {
+		t.Run(shell.name, func(t *testing.T) {
+			path, err := exec.LookPath(shell.name)
+			if errors.Is(err, exec.ErrNotFound) {
+				t.Skipf("%s is unavailable", shell.name)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var script, stderr bytes.Buffer
+			if code := newTestCLI(&script, &stderr).Run(t.Context(), []string{"completion", shell.name}); code != 0 {
+				t.Fatalf("generate completion: code %d, stderr %q", code, &stderr)
+			}
+			for _, prefix := range []string{"", "pro"} {
+				cmd := exec.CommandContext(t.Context(), path, "-c", shell.setup+script.String()+shell.invoke)
+				cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + bin, "VM_TEST_PREFIX=" + prefix}
+				output, err := cmd.CombinedOutput()
+				if err != nil || string(output) != "provisioning\n" {
+					t.Fatalf("complete publish %q: output %q, error %v", prefix, output, err)
+				}
+			}
+		})
 	}
 }
 

@@ -7,7 +7,7 @@ SPDX-License-Identifier: MIT
 
 A native device declares each port's PCI interface with `native.RegisterSetup`.
 The same declarations produce the package's interface descriptor when
-`vm devices build` runs the device's `main`, and create a fresh model for each
+`vm device package build` runs the device's `main`, and create a fresh model for each
 runtime attachment. `Attach()` validates and
 freezes the layout, then returns control to the frontend. `RegisterSetup` is the
 only registration entry point; device code supplies callbacks through `Setup`.
@@ -215,7 +215,7 @@ The [simple device](../devices/simple/main.go) demonstrates the API. Build its
 package into the local package cache:
 
 ```sh
-vm devices build ./devices/simple --tag localhost/simple:dev
+vm device package build ./devices/simple --tag localhost/simple:dev
 ```
 
 The build runs the package's `main`, whose `native.WriteDescriptor` call writes
@@ -242,7 +242,7 @@ registration with `native.RegisterSetup(name, ports, setup)`. In the setup callb
 - Register reset and cleanup through `OnReset` and `OnClose`. Start workers in
   `OnAttach`; cleanup must also handle metadata generation and failed setup,
   where workers may never have started.
-- Call `WriteDescriptor` from the executable's `main`; `vm devices build` and
+- Call `WriteDescriptor` from the executable's `main`. `vm device package build` and
   stack `build` declarations run it. Keep hardware declarations independent
   of runtime state so generation and attachment produce the same layout.
 

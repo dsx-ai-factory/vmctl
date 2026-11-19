@@ -34,13 +34,17 @@ complete -F __vm_complete vm
 		script = `#compdef vm
 __vm_complete() {
   local -a replies
-  replies=("${(@f)$(vm __complete ${words[2,-1]})}")
+  replies=("${(@f)$(vm __complete "${(@)words[2,CURRENT-1]}" "$PREFIX")}")
   compadd -- $replies
 }
 compdef __vm_complete vm
 `
 	case "fish":
-		script = `complete -c vm -f -a '(vm __complete (commandline -opc)[2..-1])'
+		script = `function __vm_complete
+  set -l prefix (commandline -ct)
+  vm __complete (commandline -opc)[2..-1] "$prefix"
+end
+complete -c vm -f -a '(__vm_complete)'
 `
 	default:
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "completion shell is not supported", Fields: []diagnostic.Field{{Label: "received shell", Value: args[0]}, {Label: "supported shells", Value: "bash, zsh, fish"}}})
@@ -57,7 +61,10 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 
 	prefix := args[len(args)-1]
 	parent := args[:len(args)-1]
-	if c.completeCommandNames(parent, prefix) && (prefix == "" || len(parent) == 0 || parent[len(parent)-1] != "publish") {
+	if c.completeCommandNames(parent, prefix) {
+		if len(parent) == 1 && parent[0] == "publish" {
+			return c.completeNetworkNames(ctx, c.completionApplicationService(), prefix)
+		}
 		return 0
 	}
 	// Route aliases through the same argument completion as their canonical path.
@@ -93,7 +100,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 	}
 	service := c.completionApplicationService()
-	if args[len(args)-2] == "--network" || (args[0] == "publish" && len(args) == 2) {
+	if args[len(args)-2] == "--network" {
 		return c.completeNetworkNames(ctx, service, prefix)
 	}
 	if args[len(args)-2] == "--ip" {
