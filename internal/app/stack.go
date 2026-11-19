@@ -334,7 +334,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
 				return plan, err
 			}
-			built, err := s.build(ctx, StackBuildRequest{Config: request.Config, NoCache: request.NoCache})
+			built, err := s.buildImages(ctx, StackBuildRequest{Config: request.Config, NoCache: request.NoCache}, false)
 			plan.BuiltImages = append(plan.BuiltImages, built.Images...)
 			if err != nil {
 				return plan, err
@@ -345,7 +345,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			return plan, err
 		}
 	} else if request.RebuildImages {
-		built, err := s.build(ctx, StackBuildRequest{Config: request.Config, NoCache: request.NoCache})
+		built, err := s.buildImages(ctx, StackBuildRequest{Config: request.Config, NoCache: request.NoCache}, false)
 		plan.BuiltImages = append(plan.BuiltImages, built.Images...)
 		if err != nil {
 			return plan, err
@@ -356,7 +356,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 				if !errors.Is(err, identifier.ErrNotFound) {
 					return plan, err
 				}
-				built, buildErr := s.build(ctx, StackBuildRequest{Config: request.Config, Targets: []string{tag}})
+				built, buildErr := s.buildImages(ctx, StackBuildRequest{Config: request.Config, Targets: []string{tag}}, false)
 				plan.BuiltImages = append(plan.BuiltImages, built.Images...)
 				if buildErr != nil {
 					return plan, buildErr

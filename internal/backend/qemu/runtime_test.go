@@ -4,6 +4,7 @@ package qemu
 
 import (
 	"context"
+	vmbackend "github.com/NVIDIA/vmctl/internal/backend"
 	toolqemu "github.com/NVIDIA/vmctl/internal/clients/qemu"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/nativeqemu"
@@ -108,7 +109,11 @@ func TestPreparedRuntimeRejectsChangedVersionMetadata(t *testing.T) {
 func TestPreflightPlatformSurvivesUpgradeBeforeCreation(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	dir := installedFixture(t, id, "11.1.0")
-	client := toolqemu.NewLive("")
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	client := toolqemu.NewLive(runtimeDir)
 	queries := 0
 	client.VersionOutput = func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
 		queries++
@@ -132,6 +137,15 @@ func TestPreflightPlatformSurvivesUpgradeBeforeCreation(t *testing.T) {
 	if queries != 1 || machine.MachineType != "virt-11.1,gic-version=3" || machine.QEMU.BuildID != id || machine.QEMU.Directory != dir {
 		t.Fatalf("preflight identity changed: machine=%+v runtime=%+v queries=%d", machine, machine.QEMU, queries)
 	}
+
+	machine.ID, machine.Name, machine.CPUs, machine.MemoryMiB = "node", "node", 1, 512
+	prepared, err := b.PrepareStart(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.QEMU == nil || prepared.QEMU.BuildID != id || prepared.QEMU.Directory != dir || prepared.QEMU.MachineType != platform.Machine {
+		t.Fatalf("launch discarded preflight identity: %+v", prepared.QEMU)
+	}
 }
 
 func TestRestoreRejectsSameFamilySubstitution(t *testing.T) {
@@ -144,5 +158,28 @@ func TestRestoreRejectsSameFamilySubstitution(t *testing.T) {
 	want := "restore requires the captured guest platform\n  captured machine: virt-11.0\n  requested machine: virt-11.1\n  captured QEMU version: 11.1.0\n  selected QEMU version: 11.1.0\n  captured build ID: " + id + "\n  selected build ID: " + id
 	if err == nil || err.Error() != want {
 		t.Fatalf("restore diagnostic = %v", err)
+	}
+}
+
+func TestStartRequestRuntimeIdentityPrecedence(t *testing.T) {
+	saved := &domain.QEMURuntime{BuildID: "registration", Version: "11.1.0", Directory: "/registration"}
+	prepared := &domain.QEMURuntime{BuildID: "prepared", Version: "11.0.0", Directory: "/prepared"}
+	for _, tc := range []struct {
+		name    string
+		runtime *domain.Runtime
+		restore string
+		want    *domain.QEMURuntime
+	}{
+		{name: "new launch", want: saved},
+		{name: "restore", restore: "execution-state", want: saved},
+		{name: "prepared launch", runtime: &domain.Runtime{QEMU: prepared}, want: prepared},
+		{name: "legacy runtime without identity", runtime: &domain.Runtime{}, want: saved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := startRequest(domain.Machine{QEMU: saved, Runtime: tc.runtime}, domain.NetworkAttachment{}, vmbackend.StartOptions{RestoreExecution: tc.restore})
+			if request.QEMU != tc.want {
+				t.Fatalf("selected runtime = %+v, want %+v", request.QEMU, tc.want)
+			}
+		})
 	}
 }

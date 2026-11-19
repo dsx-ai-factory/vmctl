@@ -310,6 +310,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		diskPath = machine.Image
 	}
 	request := toolqemu.StartRequest{
+		QEMU:     machine.QEMU,
 		Hardware: machine.Hardware,
 		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Disk: domain.DiskAttachment{Controller: machine.PrimaryDisk.Controller}, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
@@ -330,11 +331,10 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.BootOnceVolumeID = bootOption(machine).Media.MediaID
 		request.BootOnceNetwork = false
 	}
-	if options.RestoreExecution != "" {
-		request.QEMU = machine.QEMU
-	}
 	if machine.Runtime != nil {
-		request.QEMU = machine.Runtime.QEMU
+		if machine.Runtime.QEMU != nil {
+			request.QEMU = machine.Runtime.QEMU
+		}
 		if machine.Runtime.Hardware != nil {
 			request.Hardware = machine.Runtime.Hardware
 		}
