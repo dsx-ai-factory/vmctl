@@ -5,7 +5,6 @@ package stackregistry
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -191,11 +190,7 @@ func TestSnapshotTransportValidation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := transportCounts(&test.transport, files, test.descriptors); err == nil {
-				data, err := json.Marshal(test)
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Fatalf("accepted invalid transport %s", data)
+				t.Fatalf("accepted invalid transport: %+v; descriptors: %+v", test.transport, test.descriptors)
 			}
 		})
 	}
