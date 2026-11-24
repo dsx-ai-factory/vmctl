@@ -1,0 +1,22 @@
+{{/* SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: MIT */ -}}
+# Managed by vm setup.
+[Unit]
+Description=vm user runtime daemon
+After=default.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+TimeoutStartSec=30s
+ExecStart={{.Executable}} daemon
+Restart=on-failure
+RestartSec=1s
+UMask=0077
+StateDirectory=vm
+StateDirectoryMode=0700
+{{if .Memlock}}LimitMEMLOCK={{.Memlock}}
+{{end}}KillMode=process
+
+[Install]
+WantedBy=default.target
