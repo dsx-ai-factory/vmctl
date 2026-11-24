@@ -485,6 +485,41 @@ access to VFIO control/group nodes and, for initially unbound functions, write
 access to PCI driver-override and binding files. Ordinary guest GPU drivers
 remain part of the guest image or guest provisioning.
 
+VFIO pins guest system RAM. The daemon's locked-memory allowance must cover the
+RAM of the physical-device guest plus mapping overhead; GPU VRAM is separate.
+For a 24 GiB guest, preview an optional 32 GiB allowance with:
+
+```sh
+vm host setup --skip-deps --memlock 32G
+sudo vm host setup --apply --skip-deps --memlock 32G
+```
+
+`--memlock` accepts positive whole values with binary `K`, `M`, `G`, or `T`
+suffixes, or `infinity`. Its default is empty: existing limit configuration is
+left unchanged. The invoking user is selected through `SUDO_UID`, or explicitly
+with `--user-id UID` when applying as root.
+
+Host setup installs a `user@UID.service` drop-in, a matching per-user PAM limits
+entry (needed on hosts where PAM resets inherited resource limits), and
+`/etc/vm/memlock/UID`. This raises that user's service-manager/session allowance;
+it is not a machine-wide limit and does not reserve RAM. It does not restart
+sessions or running VMs. Reboot during a suitable maintenance window to activate
+the new user-manager ceiling, then run `vm setup` without sudo. The daemon unit
+is rendered from a template and includes `LimitMEMLOCK` only when the per-user
+configuration is present and nonempty. Without configuration its content is
+unchanged. Re-running host setup without the flag preserves an earlier opt-in.
+
+Verify the live daemon, rather than assuming that writing a unit changed its
+running process:
+
+```sh
+systemctl --user show vm-daemon.service -p MainPID -p LimitMEMLOCK
+```
+
+Inspect `/proc/<MainPID>/limits` before retrying the GPU stack. To undo the opt-in,
+remove the three files reported by host setup, reboot, and run `vm setup` again.
+Removing the files alone does not change already-running processes.
+
 Before binding an unbound function, vmctl durably records its original driver
 override. After a confirmed guest process exit, stop, forced stop, failed-launch
 recovery, and teardown restore that function to unbound and restore its original
