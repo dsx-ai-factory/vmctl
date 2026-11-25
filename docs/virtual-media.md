@@ -17,7 +17,7 @@ not partition, format, mount, label, or interpret a filesystem. A BMC adapter
 that accepts individual files is responsible for constructing the complete
 filesystem image before calling this API.
 
-Each upload is limited to 4 GiB. Retained media is limited to eight objects and
+Each upload is limited to 8 GiB. Retained media is limited to eight objects and
 8 GiB per BMC, and 64 objects and 32 GiB across each state directory. The daemon
 reserves the declared size before reading the upload body; concurrent uploads
 and media awaiting deletion count toward these limits. Capacity becomes
@@ -58,7 +58,7 @@ The response deliberately omits the generated volume name, host storage path,
 and owner UUIDs. Errors contain a safe summary in `error`; detailed structured
 diagnostics remain in the daemon log.
 
-Version 1 accepts images up to 4 GiB and gives an upload at most 30 minutes.
+Version 1 accepts images up to 8 GiB and gives an upload at most 30 minutes.
 There is no streaming or partial-file operation. An incomplete body, checksum
 mismatch, unknown operation, or malformed field fails the request and removes
 the incomplete creation intent.

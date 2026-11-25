@@ -152,6 +152,46 @@ func TestMediaQuotaRejectsBeforeReadingUpload(t *testing.T) {
 	}
 }
 
+func TestMediaUploadSizeLimitAdmitsLargeInstallerImages(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, id := range []string{"bmc", "target"} {
+		if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), "bmc", "target", time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(store)
+	service.NewID = func() (string, error) { return "upload", nil }
+	binding := domain.PowerBinding{BMCMachineID: "bmc", TargetMachineID: "target"}
+	digest := strings.Repeat("a", 64)
+
+	oversized := &quotaReadTrap{}
+	_, err := service.Create(t.Context(), binding, MaximumUploadBytes+1, digest, oversized)
+	if err == nil || !strings.Contains(err.Error(), "virtual media upload is too large") {
+		t.Fatalf("oversized upload error = %v", err)
+	}
+	if oversized.reads != 0 {
+		t.Fatalf("read oversized upload body %d times before rejecting it", oversized.reads)
+	}
+
+	// A 4.48 GB installer image passes the size limit, so the service starts to read its body.
+	installer := &quotaReadTrap{}
+	_, err = service.Create(t.Context(), binding, 4_480_000_000, digest, installer)
+	if err == nil || strings.Contains(err.Error(), "too large") {
+		t.Fatalf("installer upload error = %v", err)
+	}
+	if installer.reads == 0 {
+		t.Fatal("installer upload was rejected before its body was read")
+	}
+}
+
 type failingMediaClaims struct {
 	Store
 	calls []string

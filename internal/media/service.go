@@ -19,7 +19,9 @@ import (
 	vmvolume "github.com/NVIDIA/vmctl/internal/volume"
 )
 
-const MaximumUploadBytes int64 = 4 << 30
+// MaximumUploadBytes bounds one virtual media upload. 8 GiB fits operating
+// system installer images larger than 4 GiB, such as the BlueField-4 OS image.
+const MaximumUploadBytes int64 = 8 << 30
 
 type Store interface {
 	ValidateMediaBoot(context.Context, string, domain.MediaBootSelection) (domain.Volume, error)

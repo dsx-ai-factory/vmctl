@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,6 +141,32 @@ func TestIdenticalMediaRetryRetainsItsBootIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	dialer.wait()
+}
+
+func TestDownloadVirtualMediaSizeLimit(t *testing.T) {
+	for _, testCase := range []struct {
+		name          string
+		contentLength int64
+		want          string
+	}{
+		// A 4.48 GB installer image passes the size check; the short body then fails the length check.
+		{name: "installer image", contentLength: 4_480_000_000, want: "BMC virtual media download is incomplete"},
+		{name: "oversized image", contentLength: maximumMediaUploadBytes + 1, want: "BMC virtual media is too large"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			client := Client{Deadline: time.Second, HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, ContentLength: testCase.contentLength, Body: io.NopCloser(strings.NewReader("partial"))}, nil
+			})}
+			source, err := url.Parse("http://registry.test:8080/installer.iso")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, _, err = client.downloadVirtualMedia(t.Context(), source)
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("downloadVirtualMedia error = %v, want %q", err, testCase.want)
+			}
+		})
+	}
 }
 
 func TestClientRendersBoundedMediaDaemonRejection(t *testing.T) {

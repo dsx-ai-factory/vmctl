@@ -30,7 +30,7 @@ const (
 	mediaProtocolVersion             = 1
 	maximumMediaResponseBytes        = 16 << 10
 	maximumMediaXMLBytes             = 64 << 10
-	maximumMediaUploadBytes   int64  = 4 << 30
+	maximumMediaUploadBytes   int64  = 8 << 30 // the vm daemon's virtual media upload limit
 )
 
 type HTTPDoer interface {

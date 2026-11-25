@@ -132,6 +132,10 @@ not part of the core compatibility promise.
 - Library test `bmc/media-container-recreation` recreates the bmc-mock
   container with both CDs inserted and checks that listing, replacing and
   ejecting `ConfigCd` leave the `Cd` medium in place.
+- BMC and device virtual media accept uploads up to 8 GiB, up from 4 GiB, so
+  an operating system installer image larger than 4 GiB, such as the
+  BlueField-4 OS image, can be inserted. The retained-media limits per BMC
+  and per state directory do not change.
 
 ### CLI changes
 

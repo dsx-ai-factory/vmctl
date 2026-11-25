@@ -158,7 +158,7 @@ SHA-256 declaration after `PowerOff` completes. The daemon owns the uploaded
 media, binds it to the device/port/binding/epoch/target, and verifies the content
 before selecting one-time boot. The target operation claim covers upload and
 boot acceptance; authority is checked again at the execution gate. Media is
-limited to 4 GiB per upload and 32 device-owned entries. Device and BMC media
+limited to 8 GiB per upload and 32 device-owned entries. Device and BMC media
 share a 32 GiB catalog budget; BMC owner limits remain unchanged. Failed uploads
 are removed, interrupted reservations are reconciled, and target destruction
 removes its media. Successful execution consumes the one-time selection; it
