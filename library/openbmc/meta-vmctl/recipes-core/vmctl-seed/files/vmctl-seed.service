@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Apply vmctl deployment configuration
+Requires=dev-disk-by\x2dlabel-CIDATA.device
+After=dev-disk-by\x2dlabel-CIDATA.device
+Before=bmcweb.service
+
+[Service]
+Type=oneshot
+RuntimeDirectory=vmctl-cidata
+PrivateMounts=yes
+ExecStart=/bin/sh -ec "mount -t vfat -o ro,nodev,nosuid,noexec /dev/disk/by-label/CIDATA /run/vmctl-cidata && exec /usr/libexec/vmctl-seed"
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

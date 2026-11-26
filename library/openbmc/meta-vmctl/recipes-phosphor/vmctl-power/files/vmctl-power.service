@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=OpenBMC state provider for a vmctl power target
+
+[Service]
+Type=dbus
+BusName=xyz.openbmc_project.State.Chassis
+ExecStart=/usr/libexec/vmctl-power
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
