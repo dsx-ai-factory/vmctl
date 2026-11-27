@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: MIT
 """Consume only vmctl's environment file from the read-only NoCloud drive."""
+import json
 import os
 from pathlib import Path
 from pwd import getpwnam
@@ -35,3 +36,52 @@ if "BMC_ROOT_PASSWORD_HASH" in values and not state.exists():
         raise ValueError("Expected a SHA-512 crypt password hash")
     subprocess.run(["chpasswd", "-e"], input="root:" + hashed + "\n", text=True, check=True)
     state.touch(mode=0o600)
+
+profile_name = values.get("BMC_HARDWARE_PROFILE", "")
+if re.fullmatch(r"[A-Za-z0-9_-]+", profile_name):
+    descriptor = Path("/usr/share/vmctl/profiles") / (profile_name + ".json")
+    if descriptor.is_file():
+        profile = json.loads(descriptor.read_text())
+        key = profile["SerialEnvironment"]
+        serial = values.get(key, "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", serial):
+            raise ValueError(f"{key} must identify the bound device")
+        profile["SerialNumber"] = serial
+        version = values.get(profile.get("FirmwareVersionEnvironment", ""), "")
+        if version:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}", version):
+                raise ValueError("Invalid board firmware inventory version")
+            profile["FirmwareVersion"] = version
+        runtime = Path("/run/vmctl")
+        runtime.mkdir(exist_ok=True)
+        for field, source in (("BaseMAC", "BaseMacEnvironment"), ("OobMAC", "OobMacEnvironment")):
+            if source not in profile:
+                continue
+            mac = values.get(profile[source], "")
+            if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac) or int(mac[:2], 16) & 1:
+                raise ValueError(f"{profile[source]} must be a unicast MAC of the bound device")
+            profile[field] = mac
+        registry = values.get("BMC_DPU_BFB_REGISTRY")
+        if registry and profile.get("RshimControl"):
+            if not re.fullmatch(r"[a-zA-Z0-9.-]+:[0-9]{1,5}", registry):
+                raise ValueError("Invalid BMC_DPU_BFB_REGISTRY host and port")
+            digest = values.get("BMC_DPU_INSTALLER_SHA256", "")
+            if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("Expected SHA-256 of the board EFI installer template")
+            (runtime / "dpu-installer-sha256").write_text(digest)
+            (runtime / "dpu-install-registry").write_text(registry)
+        if "ManagerId" in profile:
+            (runtime / "manager-id").write_text(profile["ManagerId"])
+        (runtime / "system-id").write_text(profile["SystemId"])
+        (runtime / "profile.json").write_text(json.dumps(profile))
+        network = Path("/run/systemd/network/00-bmc-eth0.network.d")
+        network.mkdir(parents=True, exist_ok=True)
+        # networkd runs unprivileged; the seed's umask protects credentials.
+        network.chmod(0o755)
+        dropin = network / "90-vmctl-profile.conf"
+        dropin.write_text(
+            "[DHCPv4]\nClientIdentifier=mac\nVendorClassIdentifier="
+            + profile["DHCPVendorClass"] + "\n"
+        )
+        dropin.chmod(0o644)
+        subprocess.run(["networkctl", "reload"], check=True)

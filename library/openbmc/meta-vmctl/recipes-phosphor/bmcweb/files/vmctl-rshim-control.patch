@@ -1,0 +1,93 @@
+Expose the BlueField virtual board RShim settings.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3635,8 +3635,86 @@
+  * SystemResetActionInfo derived class for delivering Computer Systems
+  * ResetType AllowableValues using ResetInfo schema.
+  */
++template <typename T>
++inline bool readVmctlRshim(const crow::Request& req, crow::Response& res,
++                           const char* key, T& value)
++{
++    const auto type = req.getHeaderValue(boost::beast::http::field::content_type);
++    // DPF v26.4 submits these two JSON documents as raw strings.
++    if (isJsonContentType(type))
++    {
++        return json_util::readJsonAction(req, res, key, value);
++    }
++    if ((!type.empty() && type != "text/plain" && type != "text/plain; charset=utf-8") ||
++        !req.getHeaderValue(boost::beast::http::field::origin).empty())
++    {
++        messages::unrecognizedRequestBody(res);
++        return false;
++    }
++    auto body = parseStringAsJson(req.body());
++    if (!body || !body->is_object())
++    {
++        messages::unrecognizedRequestBody(res);
++        return false;
++    }
++    return json_util::readJsonObject(body->get_ref<nlohmann::json::object_t&>(), res, key, value);
++}
++
++inline void setVmctlRshim(const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                          const char* property, bool enabled)
++{
++    sdbusplus::asio::setProperty(*crow::connections::systemBus,
++        "xyz.openbmc_project.State.Host", "/com/nvidia/Vmctl/Rshim",
++        "com.nvidia.Vmctl.Rshim", property, enabled,
++        [resp](const boost::system::error_code& ec, const sdbusplus::message_t&) {
++            if (ec)
++            {
++                messages::internalError(resp->res);
++                return;
++            }
++            resp->res.jsonValue = nlohmann::json::object();
++        });
++}
++
+ inline void requestRoutesSystems(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Oem/Nvidia/Actions/HostRshim.Set/")
++        .privileges(redfish::privileges::postComputerSystem)
++        .methods(boost::beast::http::verb::post)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (system != BMCWEB_REDFISH_SYSTEM_URI_NAME || !vmctlBoard().is_object() ||
++                    !vmctlBoard().value("RshimControl", false))
++                {
++                    messages::resourceNotFound(resp->res, "Action", "HostRshim.Set");
++                    return;
++                }
++                std::string mode;
++                if (!readVmctlRshim(req, resp->res, "HostRshim", mode)) return;
++                if (mode != "Disabled" && mode != "Enabled")
++                {
++                    messages::propertyValueNotInList(resp->res, mode, "HostRshim");
++                    return;
++                }
++                setVmctlRshim(resp, "HostEnabled", mode == "Enabled");
++            });
++    BMCWEB_ROUTE(app, "/redfish/v1/Managers/<str>/Oem/Nvidia/")
++        .privileges(redfish::privileges::patchManager)
++        .methods(boost::beast::http::verb::patch)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& manager) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (manager != BMCWEB_REDFISH_MANAGER_URI_NAME || !vmctlBoard().is_object() ||
++                    !vmctlBoard().value("RshimControl", false))
++                {
++                    messages::resourceNotFound(resp->res, "Manager", manager);
++                    return;
++                }
++                bool enabled = false;
++                if (!readVmctlRshim(req, resp->res, "BmcRShim/BmcRShimEnabled", enabled)) return;
++                setVmctlRshim(resp, "BmcEnabled", enabled);
++            });
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/SecureBoot/")
+         .privileges(redfish::privileges::getSecureBoot)
+         .methods(boost::beast::http::verb::get)(

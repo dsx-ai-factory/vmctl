@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: MIT
 """Expose vmctl's bound target on the OpenBMC host and chassis state interfaces."""
 import asyncio
+import json
+from pathlib import Path
 import subprocess
 
 from dbus_next import BusType, DBusError, PropertyAccess
@@ -76,6 +78,77 @@ class Chassis(ServiceInterface):
         self.requested = value
 
 
+class BoardAsset(ServiceInterface):
+    def __init__(self, fields):
+        super().__init__("xyz.openbmc_project.Inventory.Decorator.Asset")
+        self.fields = fields
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Manufacturer(self) -> 's':
+        return self.fields["Manufacturer"]
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Model(self) -> 's':
+        return self.fields["Model"]
+
+    @dbus_property(access=PropertyAccess.READ)
+    def SerialNumber(self) -> 's':
+        return self.fields["SerialNumber"]
+
+    @dbus_property(access=PropertyAccess.READ)
+    def PartNumber(self) -> 's':
+        return self.fields["PartNumber"]
+
+
+class BoardFirmware(ServiceInterface):
+    def __init__(self, version):
+        super().__init__("xyz.openbmc_project.Software.Version")
+        self.version = version
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Version(self) -> 's':
+        return self.version
+
+    @dbus_property(access=PropertyAccess.READ)
+    def Purpose(self) -> 's':
+        return self.name + ".VersionPurpose.BMC"
+
+
+class RshimControl(ServiceInterface):
+    """Select the virtual board's RShim management endpoint."""
+    def __init__(self):
+        super().__init__("com.nvidia.Vmctl.Rshim")
+        self.path = Path("/var/lib/vmctl-rshim-owner")
+        self.owner = self.path.read_text().strip() if self.path.exists() else "Host"
+        if self.owner not in ("Host", "Bmc", "None"):
+            raise ValueError("Invalid stored RShim owner")
+
+    def select(self, endpoint, enable):
+        owner = endpoint if enable else ("None" if self.owner == endpoint else self.owner)
+        if owner != self.owner:
+            pending = self.path.with_suffix(".tmp")
+            pending.write_text(owner + "\n")
+            pending.replace(self.path)
+            self.owner = owner
+            self.emit_properties_changed({"HostEnabled": owner == "Host", "BmcEnabled": owner == "Bmc"})
+
+    @dbus_property()
+    def HostEnabled(self) -> 'b':
+        return self.owner == "Host"
+
+    @HostEnabled.setter
+    def HostEnabled(self, value: 'b'):
+        self.select("Host", value)
+
+    @dbus_property()
+    def BmcEnabled(self) -> 'b':
+        return self.owner == "Bmc"
+
+    @BmcEnabled.setter
+    def BmcEnabled(self, value: 'b'):
+        self.select("Bmc", value)
+
+
 async def main():
     powered()
     bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
@@ -83,7 +156,20 @@ async def main():
     # Mapper subtree queries require the parent path itself to be registered.
     bus.export(inventory, ServiceInterface("com.nvidia.Vmctl.Inventory"))
     bus.export(inventory + "/system", ServiceInterface("xyz.openbmc_project.Inventory.Item.System"))
-    bus.export(inventory + "/chassis", ServiceInterface("xyz.openbmc_project.Inventory.Item.Chassis"))
+    descriptor = Path("/run/vmctl/profile.json")
+    fields = json.loads(descriptor.read_text()) if descriptor.exists() else {}
+    if "FirmwareVersion" in fields:
+        software = "/xyz/openbmc_project/software"
+        bus.export(software, ServiceInterface("com.nvidia.Vmctl.SoftwareInventory"))
+        bus.export(software + "/" + fields["FirmwareInventoryId"],
+                   BoardFirmware(fields["FirmwareVersion"]))
+    if fields.get("RshimControl"):
+        bus.export("/com/nvidia/Vmctl/Rshim", RshimControl())
+    chassis_path = inventory + "/" + fields.get("ChassisId", "chassis")
+    bus.export(chassis_path, ServiceInterface("xyz.openbmc_project.Inventory.Item.Chassis"))
+    if fields:
+        for item in (inventory + "/system", chassis_path):
+            bus.export(item, BoardAsset(fields))
     for path, interface in (("host0", Host()), ("chassis0", Chassis())):
         bus.export("/xyz/openbmc_project/state/" + path, interface)
         await bus.request_name(interface.name)

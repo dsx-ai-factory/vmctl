@@ -1,0 +1,18 @@
+{
+  "Vendor": "HPE",
+  "Product": "ProLiant DL380a Gen11",
+  "Manufacturer": "HPE",
+  "Model": "ProLiant DL380a Gen11",
+  "PartNumber": "",
+  "ChassisId": "1",
+  "SystemId": "1",
+  "ManagerId": "1",
+  "SerialEnvironment": "BMC_HOST_SERIAL",
+  "DHCPVendorClass": "HPE iLO",
+  "ManagerOem": {
+    "Hpe": {
+      "@odata.type": "#HpeiLO.v2_11_0.HpeiLO",
+      "VirtualNICEnabled": false
+    }
+  }
+}

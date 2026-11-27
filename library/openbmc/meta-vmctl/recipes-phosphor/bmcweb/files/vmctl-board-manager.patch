@@ -1,0 +1,107 @@
+Use board manager identity for certificate operations and discover the optional firmware delegate.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/config/meson.build
++++ b/config/meson.build
+@@ -72,7 +72,7 @@
+         option_key_config = 'BMCWEB_' + option_key.to_upper()
+         option_key_config = option_key_config.replace('-', '_')
+ 
+-        if option_key == 'redfish-system-uri-name'
++        if option_key in ['redfish-system-uri-name', 'redfish-manager-uri-name']
+             option_key_config += '_DEFAULT'
+         endif
+         opt = get_option(option_key)
+--- a/config/bmcweb_config.h.in
++++ b/config/bmcweb_config.h.in
+@@ -10,16 +10,18 @@
+ 
+ @BMCWEB_OPTIONS@
+ 
+-// Single-host bmcweb uses this identifier for links and route validation.
+-inline const std::string_view BMCWEB_REDFISH_SYSTEM_URI_NAME = [] {
+-    static const std::string id = [] {
+-        std::ifstream file("/run/vmctl/system-id");
+-        std::string value;
+-        return std::getline(file, value) && !value.empty()
+-            ? value : std::string(BMCWEB_REDFISH_SYSTEM_URI_NAME_DEFAULT);
+-    }();
+-    return std::string_view(id);
+-}();
++inline std::string vmctlUriName(const char* path, std::string_view fallback)
++{
++    std::ifstream file(path);
++    std::string value;
++    return std::getline(file, value) && !value.empty() ? value : std::string(fallback);
++}
++inline const std::string vmctlManagerName = vmctlUriName(
++    "/run/vmctl/manager-id", BMCWEB_REDFISH_MANAGER_URI_NAME_DEFAULT);
++inline const std::string_view BMCWEB_REDFISH_MANAGER_URI_NAME = vmctlManagerName;
++inline const std::string vmctlSystemName = vmctlUriName(
++    "/run/vmctl/system-id", BMCWEB_REDFISH_SYSTEM_URI_NAME_DEFAULT);
++inline const std::string_view BMCWEB_REDFISH_SYSTEM_URI_NAME = vmctlSystemName;
+ 
+ // NOLINTEND(readability-identifier-naming)
+ // clang-format on
+--- a/redfish-core/lib/certificate_service.hpp
++++ b/redfish-core/lib/certificate_service.hpp
+@@ -579,7 +579,7 @@
+     std::string name;
+     std::string service;
+     if (crow::utility::readUrlSegments(*parsedUrl, "redfish", "v1", "Managers",
+-                                       "bmc", "NetworkProtocol", "HTTPS",
++                                       BMCWEB_REDFISH_MANAGER_URI_NAME, "NetworkProtocol", "HTTPS",
+                                        "Certificates", std::ref(id)))
+     {
+         objectPath = sdbusplus::object_path(certs::httpsObjectPath) / id;
+@@ -595,7 +595,7 @@
+         service = certs::ldapServiceName;
+     }
+     else if (crow::utility::readUrlSegments(*parsedUrl, "redfish", "v1",
+-                                            "Managers", "bmc", "Truststore",
++                                            "Managers", BMCWEB_REDFISH_MANAGER_URI_NAME, "Truststore",
+                                             "Certificates", std::ref(id)))
+     {
+         objectPath = sdbusplus::object_path(certs::authorityObjectPath) / id;
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3105,8 +3105,17 @@
+     }
+     if (board.is_object() && board.value("SecureBootHandler", false))
+     {
+-        asyncResp->res.jsonValue["SecureBoot"]["@odata.id"] =
+-            boost::urls::format("/redfish/v1/Systems/{}/SecureBoot", systemName);
++        dbus::utility::async_method_call(
++            asyncResp,
++            [asyncResp, systemName](const boost::system::error_code& ec, bool present) {
++                if (!ec && present)
++                {
++                    asyncResp->res.jsonValue["SecureBoot"]["@odata.id"] =
++                        boost::urls::format("/redfish/v1/Systems/{}/SecureBoot", systemName);
++                }
++            },
++            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
++            "NameHasOwner", "com.nvidia.Vmctl.TargetFirmware");
+     }
+     asyncResp->res.jsonValue["SystemType"] =
+         computer_system::SystemType::Physical;
+
+--- a/redfish-core/lib/managers.hpp
++++ b/redfish-core/lib/managers.hpp
+@@ -743,3 +743,15 @@
+     asyncResp->res.jsonValue["ManagerType"] = manager::ManagerType::BMC;
++    std::ifstream profile("/run/vmctl/profile.json");
++    std::string line;
++    if (std::getline(profile, line))
++    {
++        const auto fields = nlohmann::json::parse(line, nullptr, false);
++        const auto oem = fields.find("ManagerOem");
++        if (oem != fields.end() && oem->is_object())
++        {
++            asyncResp->res.jsonValue["Oem"].merge_patch(*oem);
++        }
++    }
++
+     asyncResp->res.jsonValue["UUID"] = systemd_utils::getUuid();
+     asyncResp->res.jsonValue["ServiceEntryPointUUID"] = uuid;

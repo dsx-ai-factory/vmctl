@@ -3,6 +3,9 @@
 [Unit]
 Description=OpenBMC state provider for a vmctl power target
 
+After=vmctl-seed.service
+Requires=vmctl-seed.service
+
 [Service]
 Type=dbus
 BusName=xyz.openbmc_project.State.Chassis

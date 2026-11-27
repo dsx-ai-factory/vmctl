@@ -6,7 +6,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 inherit systemd
 FILESEXTRAPATHS:prepend := "${TOPDIR}/../:"
 SRC_URI = "file://power.py file://require-target.conf file://vmctl-power.service file://vmctl-power.conf file://vm-bmc-virsh"
-RDEPENDS:${PN} = "python3-core python3-asyncio python3-dbus-next"
+RDEPENDS:${PN} = "python3-core python3-json python3-asyncio python3-dbus-next"
 SYSTEMD_SERVICE:${PN} = "vmctl-power.service"
 do_install() {
     install -Dm755 ${UNPACKDIR}/vm-bmc-virsh ${D}${libexecdir}/vm-bmc-virsh

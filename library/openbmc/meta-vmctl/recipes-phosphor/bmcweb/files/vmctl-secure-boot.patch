@@ -1,0 +1,71 @@
+Delegate system SecureBoot reads to the bound firmware provider.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3103,6 +3103,11 @@
+         asyncResp->res.jsonValue["Oem"][vendor]["@odata.id"] = base + "/Oem/" + vendor;
+         asyncResp->res.jsonValue["EthernetInterfaces"]["@odata.id"] = base + "/EthernetInterfaces";
+     }
++    if (board.is_object() && board.value("SecureBootHandler", false))
++    {
++        asyncResp->res.jsonValue["SecureBoot"]["@odata.id"] =
++            boost::urls::format("/redfish/v1/Systems/{}/SecureBoot", systemName);
++    }
+     asyncResp->res.jsonValue["SystemType"] =
+         computer_system::SystemType::Physical;
+     asyncResp->res.jsonValue["Description"] = "Computer System";
+@@ -3623,6 +3628,52 @@
+  */
+ inline void requestRoutesSystems(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/SecureBoot/")
++        .privileges(redfish::privileges::getSecureBoot)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req,
++                   const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system) {
++                if (!redfish::setUpRedfishRoute(app, req, resp))
++                {
++                    return;
++                }
++                if (system != BMCWEB_REDFISH_SYSTEM_URI_NAME ||
++                    !vmctlBoard().is_object() || !vmctlBoard().value("SecureBootHandler", false))
++                {
++                    messages::resourceNotFound(resp->res, "SecureBoot", system);
++                    return;
++                }
++                dbus::utility::getAllProperties(
++                    "com.nvidia.Vmctl.TargetFirmware", "/com/nvidia/Vmctl/TargetFirmware",
++                    "com.nvidia.Vmctl.SecureBoot",
++                    [resp, system](const boost::system::error_code& ec,
++                        const dbus::utility::DBusPropertiesMap& properties) {
++                        if (ec)
++                        {
++                            messages::serviceTemporarilyUnavailable(resp->res, "30");
++                            return;
++                        }
++                        const bool* configured = nullptr;
++                        const bool* current = nullptr;
++                        if (!sdbusplus::unpackPropertiesNoThrow(
++                                dbus_utils::UnpackErrorPrinter(), properties,
++                                "Enabled", configured, "CurrentBootEnabled", current) ||
++                            configured == nullptr || current == nullptr)
++                        {
++                            messages::internalError(resp->res);
++                            return;
++                        }
++                        auto& body = resp->res.jsonValue;
++                        body["@odata.type"] = "#SecureBoot.v1_1_0.SecureBoot";
++                        body["@odata.id"] = boost::urls::format(
++                            "/redfish/v1/Systems/{}/SecureBoot", system);
++                        body["Id"] = "SecureBoot";
++                        body["Name"] = "Secure Boot";
++                        body["SecureBootEnable"] = *configured;
++                        body["SecureBootCurrentBoot"] = *current ? "Enabled" : "Disabled";
++                    });
++            });
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Oem/<str>/")
+         .privileges(redfish::privileges::getComputerSystem)
+         .methods(boost::beast::http::verb::get)(

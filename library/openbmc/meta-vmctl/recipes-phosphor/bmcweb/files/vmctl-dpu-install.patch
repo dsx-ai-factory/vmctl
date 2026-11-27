@@ -1,0 +1,117 @@
+Delegate DPU OS install requests and monitor native OpenBMC activation signals.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/update_service.hpp
++++ b/redfish-core/lib/update_service.hpp
+@@ -578,6 +578,51 @@
+                                           url.buffer());
+ }
+ 
++inline bool vmctlDpuInstallEnabled()
++{
++    return std::ifstream("/run/vmctl/dpu-install-registry").good();
++}
++
++inline void startVmctlDpuInstall(const crow::Request& req,
++                                 const std::shared_ptr<bmcweb::AsyncResp>& resp)
++{
++    std::string uri;
++    std::string protocol;
++    std::vector<std::string> targets;
++    if (!json_util::readJsonAction(req, resp->res, "ImageURI", uri,
++                                   "TransferProtocol", protocol, "Targets", targets))
++    {
++        return;
++    }
++    constexpr std::string_view target = "redfish/v1/UpdateService/FirmwareInventory/DPU_OS";
++    if (targets.size() != 1 || (targets.front() != target &&
++        std::string_view(targets.front()).substr(targets.front().starts_with('/') ? 1 : 0) != target))
++    {
++        messages::actionParameterNotSupported(resp->res, "Targets", "UpdateService.SimpleUpdate");
++        return;
++    }
++    if (protocol != "HTTP")
++    {
++        messages::actionParameterNotSupported(resp->res, "TransferProtocol", "UpdateService.SimpleUpdate");
++        return;
++    }
++    dbus::utility::async_method_call(
++        resp, [resp, payload = task::Payload(req)](const boost::system::error_code& ec,
++                     const sdbusplus::object_path& job) mutable {
++            if (ec)
++            {
++                messages::actionParameterNotSupported(resp->res, "ImageURI", "UpdateService.SimpleUpdate");
++                return;
++            }
++            createTask(resp, std::move(payload), job);
++            dbus::utility::async_method_call(
++                resp, [resp](const boost::system::error_code& startError) {
++                    if (startError) messages::internalError(resp->res);
++                }, "com.nvidia.Vmctl.DpuInstall", job.str, "com.nvidia.Vmctl.InstallJob", "Start");
++        }, "com.nvidia.Vmctl.DpuInstall", "/com/nvidia/Vmctl/DpuInstall",
++        "com.nvidia.Vmctl.DpuInstall", "Prepare", uri);
++}
++
+ inline void handleUpdateServiceSimpleUpdateAction(
+     crow::App& app, const crow::Request& req,
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp)
+@@ -587,6 +632,11 @@
+         return;
+     }
+ 
++    if (vmctlDpuInstallEnabled())
++    {
++        startVmctlDpuInstall(req, asyncResp);
++        return;
++    }
+     std::optional<std::string> transferProtocol;
+     std::string imageURI;
+ 
+@@ -1196,7 +1246,7 @@
+     asyncResp->res.jsonValue["MaxImageSizeBytes"] =
+         BMCWEB_HTTP_BODY_LIMIT * 1024 * 1024;
+ 
+-    if constexpr (BMCWEB_REDFISH_ALLOW_SIMPLE_UPDATE)
++    if (BMCWEB_REDFISH_ALLOW_SIMPLE_UPDATE || vmctlDpuInstallEnabled())
+     {
+         // Update Actions object.
+         nlohmann::json& updateSvcSimpleUpdate =
+@@ -1205,7 +1255,7 @@
+             "/redfish/v1/UpdateService/Actions/UpdateService.SimpleUpdate";
+ 
+         nlohmann::json::array_t allowed;
+-        allowed.emplace_back(update_service::TransferProtocolType::HTTPS);
++        allowed.emplace_back(vmctlDpuInstallEnabled() ? update_service::TransferProtocolType::HTTP : update_service::TransferProtocolType::HTTPS);
+         updateSvcSimpleUpdate["TransferProtocol@Redfish.AllowableValues"] =
+             std::move(allowed);
+     }
+@@ -1416,7 +1466,7 @@
+ 
+ inline void requestRoutesUpdateService(App& app)
+ {
+-    if constexpr (BMCWEB_REDFISH_ALLOW_SIMPLE_UPDATE)
++    if (BMCWEB_REDFISH_ALLOW_SIMPLE_UPDATE || vmctlDpuInstallEnabled())
+     {
+         BMCWEB_ROUTE(
+             app,
+
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3105,3 +3105,16 @@
+     }
++    if (board.is_object() && board.value("RshimControl", false) &&
++        std::ifstream("/run/vmctl/dpu-install-registry").good())
++    {
++        dbus::utility::async_method_call(
++            asyncResp, [asyncResp](const boost::system::error_code& ec, const std::string& state) {
++                if (!ec && !state.empty())
++                {
++                    asyncResp->res.jsonValue["BootProgress"]["OemLastState"] = state;
++                }
++            }, "com.nvidia.Vmctl.DpuInstall", "/com/nvidia/Vmctl/DpuInstall",
++            "com.nvidia.Vmctl.DpuInstall", "GetBootProgress");
++    }
++
+     if (board.is_object() && board.value("SecureBootHandler", false))
+     {

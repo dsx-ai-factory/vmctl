@@ -1,0 +1,172 @@
+Expose the selected virtual board identity in the Redfish service root.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/service_root.hpp
++++ b/redfish-core/lib/service_root.hpp
+@@ -18,6 +18,7 @@
+ #include <boost/url/format.hpp>
+ #include <nlohmann/json.hpp>
+ 
++#include <fstream>
+ #include <functional>
+ #include <memory>
+ #include <string>
+@@ -52,6 +53,19 @@
+     asyncResp->res.jsonValue["@odata.id"] = "/redfish/v1";
+     asyncResp->res.jsonValue["Id"] = "RootService";
+     asyncResp->res.jsonValue["Name"] = "Root Service";
++    std::ifstream profile("/run/vmctl/profile.json");
++    std::string line;
++    if (std::getline(profile, line))
++    {
++        auto fields = nlohmann::json::parse(line, nullptr, false);
++        for (const char* key : {"Vendor", "Product"})
++        {
++            if (fields.contains(key) && fields[key].is_string())
++            {
++                asyncResp->res.jsonValue[key] = fields[key];
++            }
++        }
++    }
+     asyncResp->res.jsonValue["RedfishVersion"] = "1.17.0";
+     asyncResp->res.jsonValue["Links"]["Sessions"]["@odata.id"] =
+         "/redfish/v1/SessionService/Sessions";
+--- a/config/meson.build
++++ b/config/meson.build
+@@ -72,6 +72,9 @@
+         option_key_config = 'BMCWEB_' + option_key.to_upper()
+         option_key_config = option_key_config.replace('-', '_')
+ 
++        if option_key == 'redfish-system-uri-name'
++            option_key_config += '_DEFAULT'
++        endif
+         opt = get_option(option_key)
+         if feature_type == 'Feature'
+             opt = opt.allowed()
+--- a/config/bmcweb_config.h.in
++++ b/config/bmcweb_config.h.in
+@@ -1,6 +1,8 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <fstream>
++#include <string>
+ #include <string_view>
+ 
+ // clang-format off
+@@ -8,5 +10,16 @@
+ 
+ @BMCWEB_OPTIONS@
+ 
++// Single-host bmcweb uses this identifier for links and route validation.
++inline const std::string_view BMCWEB_REDFISH_SYSTEM_URI_NAME = [] {
++    static const std::string id = [] {
++        std::ifstream file("/run/vmctl/system-id");
++        std::string value;
++        return std::getline(file, value) && !value.empty()
++            ? value : std::string(BMCWEB_REDFISH_SYSTEM_URI_NAME_DEFAULT);
++    }();
++    return std::string_view(id);
++}();
++
+ // NOLINTEND(readability-identifier-naming)
+ // clang-format on
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3070,6 +3070,20 @@
+  *
+  * @return None
+  */
++inline const nlohmann::json& vmctlBoard()
++{
++    static const auto board = [] {
++        std::ifstream file("/run/vmctl/profile.json");
++        std::string line;
++        if (std::getline(file, line))
++        {
++            return nlohmann::json::parse(line, nullptr, false);
++        }
++        return nlohmann::json(nullptr);
++    }();
++    return board;
++}
++
+ inline void processComputerSystemGet(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     const std::string& systemName, const uint64_t computerSystemIndex)
+@@ -3081,6 +3095,14 @@
+         "#ComputerSystem.v1_22_0.ComputerSystem";
+     asyncResp->res.jsonValue["Name"] = systemName;
+     asyncResp->res.jsonValue["Id"] = systemName;
++    const auto& board = vmctlBoard();
++    if (board.contains("OemId"))
++    {
++        const auto& vendor = board.at("OemId").get_ref<const std::string&>();
++        auto base = "/redfish/v1/Systems/" + systemName;
++        asyncResp->res.jsonValue["Oem"][vendor]["@odata.id"] = base + "/Oem/" + vendor;
++        asyncResp->res.jsonValue["EthernetInterfaces"]["@odata.id"] = base + "/EthernetInterfaces";
++    }
+     asyncResp->res.jsonValue["SystemType"] =
+         computer_system::SystemType::Physical;
+     asyncResp->res.jsonValue["Description"] = "Computer System";
+@@ -3601,6 +3623,59 @@
+  */
+ inline void requestRoutesSystems(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Oem/<str>/")
++        .privileges(redfish::privileges::getComputerSystem)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system, const std::string& vendor) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                const auto& b = vmctlBoard();
++                if (system != BMCWEB_REDFISH_SYSTEM_URI_NAME || !b.contains("OemId") || b["OemId"] != vendor)
++                {
++                    messages::resourceNotFound(resp->res, "Oem", vendor);
++                    return;
++                }
++                auto mac = b.at("BaseMAC").get<std::string>();
++                std::erase(mac, ':');
++                resp->res.jsonValue = {{"@odata.id", "/redfish/v1/Systems/" + system + "/Oem/" + vendor},
++                    {"@odata.type", b.at("OemType")}, {"BaseMAC", mac}, {"Mode", b.at("Mode")}};
++            });
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/EthernetInterfaces/")
++        .privileges(redfish::privileges::getEthernetInterfaceCollection)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                const auto& b = vmctlBoard();
++                if (system != BMCWEB_REDFISH_SYSTEM_URI_NAME || !b.contains("OobId"))
++                {
++                    messages::resourceNotFound(resp->res, "ComputerSystem", system);
++                    return;
++                }
++                auto base = "/redfish/v1/Systems/" + system + "/EthernetInterfaces";
++                resp->res.jsonValue = {{"@odata.id", base},
++                    {"@odata.type", "#EthernetInterfaceCollection.EthernetInterfaceCollection"},
++                    {"Name", "System Ethernet interfaces"}, {"Members@odata.count", 1},
++                    {"Members", nlohmann::json::array({{{"@odata.id", base + "/" + b.at("OobId").get<std::string>()}}})}};
++            });
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/EthernetInterfaces/<str>/")
++        .privileges(redfish::privileges::getEthernetInterface)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system, const std::string& id) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                const auto& b = vmctlBoard();
++                if (system != BMCWEB_REDFISH_SYSTEM_URI_NAME || !b.contains("OobId") || b["OobId"] != id)
++                {
++                    messages::resourceNotFound(resp->res, "EthernetInterface", id);
++                    return;
++                }
++                resp->res.jsonValue = {{"@odata.id", "/redfish/v1/Systems/" + system + "/EthernetInterfaces/" + id},
++                    {"@odata.type", "#EthernetInterface.v1_9_0.EthernetInterface"}, {"Id", id},
++                    {"Name", "System management interface"}, {"MACAddress", b.at("OobMAC")},
++                    {"PermanentMACAddress", b.at("OobMAC")}};
++            });
++
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/")
+         .privileges(redfish::privileges::headComputerSystemCollection)
+         .methods(boost::beast::http::verb::head)(

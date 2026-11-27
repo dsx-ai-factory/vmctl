@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Install a selected DPU image on the bound vmctl target
+After=vmctl-seed.service vmctl-power.service
+Requires=vmctl-power.service
+ConditionPathExists=/run/vmctl/dpu-install-registry
+[Service]
+Type=dbus
+BusName=com.nvidia.Vmctl.DpuInstall
+ExecStart=/usr/libexec/vmctl-dpu-install
+StateDirectory=vmctl-dpu-install
+UMask=0077
+PrivateTmp=true
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

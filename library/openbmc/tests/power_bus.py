@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MIT
 """Exercise bmcweb's property calls on a private D-Bus with a stand-in target."""
 import asyncio
+import json
 import importlib.util
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +43,25 @@ async def main():
             else:
                 raise AssertionError("Unexpectedly accepted invalid transition")
             shim.assert_not_called()
+    descriptor = Path(__file__).resolve().parents[1] / "meta-vmctl/recipes-phosphor/vmctl-profile-bluefield3/files/bluefield3.json"
+    fields = json.loads(descriptor.read_text())
+    fields["SerialNumber"] = "MT020000010003"
+    asset = power.BoardAsset(fields)
+    asset_path = "/xyz/openbmc_project/inventory/system"
+    server.export(asset_path, asset)
+    name = power.HOST
+    proxy = client.get_proxy_object(name, asset_path, await client.introspect(name, asset_path))
+    fields = await proxy.get_interface("org.freedesktop.DBus.Properties").call_get_all(asset.name)
+    assert fields["SerialNumber"].value == "MT020000010003"
+    assert fields["Manufacturer"].value == "Nvidia"
+    assert fields["Model"].value == "BlueField-3 DPU"
+    firmware = power.BoardFirmware("BF-25.10-20")
+    software_path = "/xyz/openbmc_project/software/BMC_Firmware"
+    server.export(software_path, firmware)
+    proxy = client.get_proxy_object(name, software_path, await client.introspect(name, software_path))
+    properties = await proxy.get_interface("org.freedesktop.DBus.Properties").call_get_all(firmware.name)
+    assert properties["Version"].value == "BF-25.10-20"
+    assert properties["Purpose"].value == "xyz.openbmc_project.Software.Version.VersionPurpose.BMC"
     client.disconnect()
     server.disconnect()
 

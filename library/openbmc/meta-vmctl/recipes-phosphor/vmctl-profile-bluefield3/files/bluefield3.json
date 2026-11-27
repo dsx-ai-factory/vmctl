@@ -1,0 +1,22 @@
+{
+  "Vendor": "Nvidia",
+  "Product": "BlueField-3 DPU",
+  "Manufacturer": "Nvidia",
+  "Model": "BlueField-3 DPU",
+  "PartNumber": "900-9D3B6-00CV-AA0",
+  "ChassisId": "Card1",
+  "SerialEnvironment": "BMC_DPU_SERIAL",
+  "DHCPVendorClass": "NVIDIA/BF/BMC",
+  "FirmwareVersionEnvironment": "BMC_DPU_BMC_FIRMWARE",
+  "FirmwareInventoryId": "BMC_Firmware",
+  "RshimControl": true,
+  "ManagerId": "Bluefield_BMC",
+  "SystemId": "Bluefield",
+  "SecureBootHandler": true,
+  "OemId": "Nvidia",
+  "OemType": "#NvidiaComputerSystem.v1_0_0.NvidiaComputerSystem",
+  "Mode": "DpuMode",
+  "OobId": "oob_net0",
+  "BaseMacEnvironment": "BMC_DPU_PF0_MAC",
+  "OobMacEnvironment": "BMC_DPU_OOB_MAC"
+}

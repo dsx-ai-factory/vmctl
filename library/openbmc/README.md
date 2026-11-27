@@ -24,18 +24,17 @@ BitBake writes the WIC disk under build/tmp/deploy/images/qemuarm64 in WORK. The
 
 ## Package and exercise the candidate
 
-Stage the output in a disposable recipe directory. Set WIC to the completed raw disk and STATE to a vmctl state directory containing library/ubuntu-26.04-arm64:latest for the two target fixtures. Use the vm binary matching that state's daemon.
+Stage the output in a disposable recipe directory. Set QCOW2 to the completed vmctl-openbmc-qemuarm64.wic.qcow2 disk and STATE to a vmctl state directory containing library/ubuntu-26.04-arm64:latest for the two target fixtures. Use the vm binary matching that state's daemon.
 
 ```sh
 mkdir -p "$WORK/recipe/inputs" "$WORK/recipe/output"
 cp arm64/build/Image.pkr.hcl "$WORK/recipe/"
-qemu-img convert -f raw -O qcow2 "$WIC" "$WORK/recipe/inputs/openbmc.qcow2"
-qemu-img check "$WORK/recipe/inputs/openbmc.qcow2"
+cp "$QCOW2" "$WORK/recipe/inputs/openbmc.qcow2"
 vm --state-dir "$STATE" image build -t library/openbmc-arm64:dev "$WORK/recipe"
 python3 tests/standalone.py --state-dir "$STATE" --image library/openbmc-arm64:dev
 ```
 
-The test creates a uniquely named bound BMC, unbound BMC, target and control VM with zero NICs. It verifies unbound startup refusal and uses authenticated guest-local HTTPS over vmctl's SSH transport. After ForceOff and On it checks both the Redfish system resource's PowerState and the actual state of the target and control VMs. It removes its stack on exit. To exercise the D-Bus property contract without VMs, run tests/power_bus.py under dbus-run-session with dbus-next 0.2.3 installed.
+The default test creates a uniquely named bound BMC, unbound BMC, target and control VM with zero NICs. Pass `--bluefield3` to attach the bound BMC to an isolated network and verify its profile inventory. It verifies unbound startup refusal and uses authenticated guest-local HTTPS over vmctl's SSH transport. After ForceOff and On it checks both the Redfish system resource's PowerState and the actual state of the target and control VMs. It removes its stack on exit. To exercise the D-Bus property contract without VMs, run tests/power_bus.py under dbus-run-session with dbus-next 0.2.3 installed.
 
 ## Third-party licenses
 
@@ -43,3 +42,69 @@ The OpenBMC archive is pinned and checksum-verified in prepare.sh. Upstream
 build metadata, the kernel, bmcweb, Phosphor services and other packages
 retain their respective licenses. BitBake generates the package license
 manifest and SPDX image SBOM alongside the build outputs.
+
+## Selecting a board
+
+A single disk includes the shared BMC services and the `vmctl-profile-bluefield3`
+data package. A BMC with no selected profile exposes generic OpenBMC inventory.
+Set these environment variables on the **BMC VM** for a BlueField-3 DPU:
+
+| Variable | Value |
+| --- | --- |
+| `BMC_HARDWARE_PROFILE` | `bluefield3` |
+| `BMC_DPU_BMC_FIRMWARE` | Optional modeled BMC version exposed in the BMC_Firmware inventory entry |
+| `BMC_DPU_SERIAL` | Serial of the bound DPU |
+| `BMC_DPU_PF0_MAC` | MAC configured on the DPU's host-facing physical function |
+| `BMC_DPU_OOB_MAC` | MAC configured on the DPU OS out-of-band interface |
+
+Configure the BMC's own MAC in its stack NIC definition. The Ethernet interface
+under Redfish Managers belongs to the BMC; the one under Systems belongs to
+the bound DPU. The profile exposes read-only DPU-mode inventory. The power
+provider controls the bound VM through vmctl, and a manager reset reboots the
+BMC guest.
+
+The BlueField manager is `/redfish/v1/Managers/Bluefield_BMC`. Its truststore uses the Phosphor Certificate Manager.
+
+The BlueField system links to `/redfish/v1/Systems/Bluefield/SecureBoot` while the firmware provider owns its D-Bus name.
+On GET, bmcweb reads two boolean properties from a system-bus provider in
+the BMC guest. The service name is `com.nvidia.Vmctl.TargetFirmware`, the
+object path is `/com/nvidia/Vmctl/TargetFirmware`, and the interface is
+`com.nvidia.Vmctl.SecureBoot`. The provider must report the bound DPU's
+configured setting in `Enabled` and its last boot state in
+`CurrentBootEnabled`. A missing provider yields HTTP 503. The standalone
+BlueField test supplies a temporary provider to exercise this interface.
+A provider backed by the target firmware is still required for deployment.
+
+### DPU OS installation in the virtual BlueField profile
+
+The board accepts the BlueField host and manager RShim selection requests over
+Redfish. The selection is persistent and exclusive. This virtual profile uses
+vmctl boot-once media to deliver the installer to the bound DPU.
+
+To enable the DPU OS SimpleUpdate delegate, set `BMC_DPU_BFB_REGISTRY` to the
+DPF registry's host and port, and `BMC_DPU_INSTALLER_SHA256` to the expected
+SHA-256 of its EFI installer template. Serve that template at
+`/bfb/vmctl-installer.img` on the same registry. The template must implement
+the virtual DPU installer's `/NICO/REQUEST.JSON` and link-local status protocols.
+Size the guest's temporary storage for two copies of the template during media
+insertion. The BFB itself streams from the registry to the DPU.
+
+The delegate prepares DPF's selected BFB and per-device configuration, boots
+the bound target through the existing vmctl media and power interfaces, and
+reports progress through Redfish TaskService. Completion requires the booted
+target to report the matching installation request identifier.
+
+
+### Virtual host identity
+
+For a modeled HPE ProLiant DL380a Gen11 host, select
+`BMC_HARDWARE_PROFILE=hpe_proliant_dl380a_gen11` and set `BMC_HOST_SERIAL` to
+the bound host’s chassis serial. The profile supplies the Redfish service-root
+vendor, system and chassis inventory, and the manager’s disabled virtual NIC
+state. Run `tests/standalone.py --image IMAGE --host-profile` to exercise it.
+
+On installer-enabled BlueField boards, the system’s `BootProgress.OemLastState`
+reports `OsIsRunning` after the installed guest confirms the current request ID.
+The board reads UEFI and BSP versions from the selected virtual BFB’s
+software inventory and publishes them under Redfish FirmwareInventory once
+the matching installed guest confirms boot.
