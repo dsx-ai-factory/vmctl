@@ -229,6 +229,22 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 			Version: powerOperationProtocolVersion, PowerState: powerState, Operation: operation,
 		}, nil)
 	}
+	if request.Operation == "persistent_boot_device" {
+		if request != (powerRequest{Version: 1, Operation: "persistent_boot_device", BootDevice: request.BootDevice}) {
+			return s.respond(connection, powerResponse{Error: "invalid persistent boot request"}, nil)
+		}
+		broker, ok := s.Broker.(interface {
+			PersistentBootDevice(context.Context, uint32, string) (string, error)
+		})
+		if !ok {
+			return s.respond(connection, powerResponse{Error: "persistent boot unavailable"}, nil)
+		}
+		device, err := broker.PersistentBootDevice(requestCtx, connection.PeerCID(), request.BootDevice)
+		if err != nil {
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		return s.respond(connection, powerResponse{Version: 1, BootDevice: device}, nil)
+	}
 	if request.Operation == "stage_tpm_clear" {
 		if request != (powerRequest{Version: 1, Operation: "stage_tpm_clear"}) {
 			return s.respond(connection, powerResponse{Error: "invalid TPM clear request"}, nil)

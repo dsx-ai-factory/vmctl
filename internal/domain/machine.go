@@ -82,6 +82,7 @@ type Machine struct {
 	AllowEgress          bool               `json:"allow_egress,omitempty"`
 	Publications         []PortPublication  `json:"publications,omitempty"`
 	Env                  map[string]string  `json:"env,omitempty"`
+	NetworkFirst         bool               `json:"network_first,omitempty"`
 	BootOnceNetwork      bool               `json:"boot_once_network,omitempty"` // Immutable image preference; seeds a new machine's pending request.
 	BootSetting          *BootSetting       `json:"boot_setting,omitempty"`
 	BootIntent           *BootIntent        `json:"boot_intent,omitempty"`

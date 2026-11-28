@@ -35,6 +35,9 @@ type bootSelectionBroker interface {
 
 func machineBootSelection(machine domain.Machine) bootSelectionResponse {
 	result := bootSelectionResponse{Pending: bootSelectionStatus{Device: "disk"}}
+	if machine.NetworkFirst {
+		result.Pending.Device = domain.BootNetwork
+	}
 	if machine.BootSetting != nil {
 		result.Pending = optionStatus(machine.BootSetting.Option)
 	}
@@ -160,4 +163,28 @@ func (b *PowerBroker) withBootSelection(ctx context.Context, peerCID uint32, ope
 		return result, err
 	}
 	return operation(operationCtx, store, resolved.Binding, target)
+}
+
+func (b *PowerBroker) PersistentBootDevice(ctx context.Context, cid uint32, source string) (string, error) {
+	selection, err := b.withBootSelection(ctx, cid, func(ctx context.Context, store *state.Store, _ domain.PowerBinding, target domain.Machine) (bootSelectionResponse, error) {
+		if source != "" {
+			if source != domain.BootNetwork && source != domain.BootDisk {
+				return bootSelectionResponse{}, invalidPersistentBoot()
+			}
+			saved, err := store.Update(ctx, target.ID, func(m *domain.Machine) error { m.NetworkFirst = source == domain.BootNetwork; return nil })
+			if err != nil {
+				return bootSelectionResponse{}, err
+			}
+			target = saved
+		}
+		device := domain.BootDisk
+		if target.NetworkFirst {
+			device = domain.BootNetwork
+		}
+		return bootSelectionResponse{Pending: bootSelectionStatus{Device: device}}, nil
+	})
+	return selection.Pending.Device, err
+}
+func invalidPersistentBoot() error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invalid persistent boot device"}
 }

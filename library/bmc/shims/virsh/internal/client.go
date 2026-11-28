@@ -200,6 +200,12 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 	if command.request.Operation == "stage_tpm_clear" && (response.Version != 1 || !response.TPMClearPending) {
 		return "", fmt.Errorf("daemon did not acknowledge pending TPM clear")
 	}
+	if command.request.Operation == "persistent_boot_device" {
+		if response.Version != 1 || (response.BootDevice != "disk" && response.BootDevice != "network") || (command.request.BootDevice != "" && command.request.BootDevice != response.BootDevice) {
+			return "", fmt.Errorf("invalid persistent boot response")
+		}
+		return response.BootDevice + "\n", nil
+	}
 	if command.renderSelection {
 		if err := validateBootSelectionResponse(command.request, response); err != nil {
 			return "", err
@@ -328,6 +334,10 @@ func parseCommand(arguments []string) (command, error) {
 	switch remaining[0] {
 	case "tpm-clear-on-reset":
 		return command{request: powerRequest{Version: 1, Operation: "stage_tpm_clear"}}, nil
+	case "boot-order", "boot-order-network", "boot-order-disk":
+		device := strings.TrimPrefix(remaining[0], "boot-order")
+		device = strings.TrimPrefix(device, "-")
+		return command{request: powerRequest{Version: 1, Operation: "persistent_boot_device", BootDevice: device}}, nil
 	case "boot-selection":
 		return command{request: powerRequest{Version: 1, Operation: "boot_selection"}, renderSelection: true}, nil
 	case "boot-once-network":
