@@ -1,0 +1,165 @@
+Expose staged BIOS attributes of the virtual BlueField.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/bios.hpp
++++ b/redfish-core/lib/bios.hpp
+@@ -13,6 +13,9 @@
+ #include "query.hpp"
+ #include "registries/privilege_registry.hpp"
+ #include "utils/sw_utils.hpp"
++#include "utils/json_utils.hpp"
++
++#include <map>
+ 
+ #include <boost/beast/http/verb.hpp>
+ #include <boost/url/format.hpp>
+@@ -24,6 +27,24 @@
+ 
+ namespace redfish
+ {
++inline constexpr const char* vmctlBiosService = "xyz.openbmc_project.State.Host";
++inline constexpr const char* vmctlBiosPath = "/com/nvidia/Vmctl/Bios";
++inline constexpr const char* vmctlBiosInterface = "com.nvidia.Vmctl.Bios";
++
++inline void readVmctlBios(const std::shared_ptr<bmcweb::AsyncResp>& resp, bool pending)
++{
++    dbus::utility::async_method_call(resp,
++        [resp](const boost::system::error_code& ec,
++               const std::map<std::string, std::string>& attributes) {
++            if (ec)
++            {
++                messages::internalError(resp->res);
++                return;
++            }
++            resp->res.jsonValue["Attributes"] = attributes;
++        }, vmctlBiosService, vmctlBiosPath, vmctlBiosInterface, "Read", pending);
++}
++
+ /**
+  * BiosService class supports handle get method for bios.
+  */
+@@ -60,6 +81,12 @@
+             "/redfish/v1/Systems/{}/Bios/Actions/Bios.ResetBios",
+             BMCWEB_REDFISH_SYSTEM_URI_NAME);
+ 
++    if (systemName == "Bluefield")
++    {
++        asyncResp->res.jsonValue["@Redfish.Settings"]["SettingsObject"]["@odata.id"] =
++            "/redfish/v1/Systems/Bluefield/Bios/Settings";
++        readVmctlBios(asyncResp, false);
++    }
+     // Get the ActiveSoftwareImage and SoftwareImages
+     sw_util::populateSoftwareInformation(asyncResp, sw_util::biosPurpose, "",
+                                          true);
+@@ -67,6 +94,63 @@
+ 
+ inline void requestRoutesBiosService(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Bios/Settings/")
++        .privileges(redfish::privileges::getBios)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (system != "Bluefield" || system != BMCWEB_REDFISH_SYSTEM_URI_NAME)
++                {
++                    messages::resourceNotFound(resp->res, "Bios", "Settings");
++                    return;
++                }
++                resp->res.jsonValue["@odata.id"] = "/redfish/v1/Systems/Bluefield/Bios/Settings";
++                resp->res.jsonValue["@odata.type"] = "#Bios.v1_1_0.Bios";
++                resp->res.jsonValue["Id"] = "Settings";
++                resp->res.jsonValue["Name"] = "Pending BIOS Settings";
++                readVmctlBios(resp, true);
++            });
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Bios/Settings/")
++        .privileges(redfish::privileges::patchBios)
++        .methods(boost::beast::http::verb::patch)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (system != "Bluefield" || system != BMCWEB_REDFISH_SYSTEM_URI_NAME)
++                {
++                    messages::resourceNotFound(resp->res, "Bios", "Settings");
++                    return;
++                }
++                nlohmann::json::object_t attributes;
++                if (!json_util::readJsonPatch(req, resp->res, "Attributes", attributes)) return;
++                std::map<std::string, std::string> changes;
++                for (const auto& [key, value] : attributes)
++                {
++                    if (key != "HostPrivilegeLevel" && key != "InternalCPUModel")
++                    {
++                        messages::propertyUnknown(resp->res, key);
++                        return;
++                    }
++                    if ((key == "HostPrivilegeLevel" && value != "Restricted" && value != "Privileged") ||
++                        (key == "InternalCPUModel" && value != "Embedded"))
++                    {
++                        messages::propertyValueNotInList(resp->res, value.dump(), key);
++                        return;
++                    }
++                    changes.emplace(key, value.get<std::string>());
++                }
++                if (changes.empty())
++                {
++                    messages::propertyMissing(resp->res, "Attributes");
++                    return;
++                }
++                dbus::utility::async_method_call(resp,
++                    [resp](const boost::system::error_code& ec) {
++                        if (ec) messages::internalError(resp->res);
++                        else resp->res.result(boost::beast::http::status::no_content);
++                    }, vmctlBiosService, vmctlBiosPath, vmctlBiosInterface, "Stage", changes);
++            });
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Bios/")
+         .privileges(redfish::privileges::getBios)
+         .methods(boost::beast::http::verb::get)(
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3691,6 +3691,44 @@
+ 
+ inline void requestRoutesSystems(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Settings/")
++        .privileges(redfish::privileges::patchComputerSystem)
++        .methods(boost::beast::http::verb::patch)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& system) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (system != "Bluefield" || system != BMCWEB_REDFISH_SYSTEM_URI_NAME)
++                {
++                    messages::resourceNotFound(resp->res, "ComputerSystem", system);
++                    return;
++                }
++                std::string source, enabled;
++                std::optional<std::string> mode;
++                if (!json_util::readJsonPatch(req, resp->res,
++                    "Boot/BootSourceOverrideTarget", source, "Boot/BootSourceOverrideEnabled",
++                    enabled, "Boot/BootSourceOverrideMode", mode)) return;
++                if (source != "UefiHttp")
++                {
++                    messages::propertyValueNotInList(resp->res, source, "BootSourceOverrideTarget");
++                    return;
++                }
++                if (enabled != "Once")
++                {
++                    messages::propertyValueNotInList(resp->res, enabled, "BootSourceOverrideEnabled");
++                    return;
++                }
++                if (mode && *mode != "UEFI")
++                {
++                    messages::propertyValueNotInList(resp->res, *mode, "BootSourceOverrideMode");
++                    return;
++                }
++                dbus::utility::async_method_call(resp,
++                    [resp](const boost::system::error_code& ec) {
++                        if (ec) messages::internalError(resp->res);
++                        else resp->res.result(boost::beast::http::status::no_content);
++                    }, "xyz.openbmc_project.State.Host", "/com/nvidia/Vmctl/Bios",
++                    "com.nvidia.Vmctl.Bios", "ArmNetworkBoot");
++            });
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Oem/Nvidia/Actions/HostRshim.Set/")
+         .privileges(redfish::privileges::postComputerSystem)
+         .methods(boost::beast::http::verb::post)(

@@ -6,6 +6,7 @@ import asyncio
 import json
 import importlib.util
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from dbus_next import DBusError, Variant
@@ -62,6 +63,27 @@ async def main():
     properties = await proxy.get_interface("org.freedesktop.DBus.Properties").call_get_all(firmware.name)
     assert properties["Version"].value == "BF-25.10-20"
     assert properties["Purpose"].value == "xyz.openbmc_project.Software.Version.VersionPurpose.BMC"
+    with TemporaryDirectory() as directory:
+        state = Path(directory) / "bios.json"
+        bios = power.BlueFieldBios(state)
+        node = "/com/nvidia/Vmctl/Bios"
+        server.export(node, bios)
+        proxy = client.get_proxy_object(name, node, await client.introspect(name, node))
+        api = proxy.get_interface(bios.name)
+        await api.call_stage({"HostPrivilegeLevel": "Restricted"})
+        assert (await api.call_read(False))["HostPrivilegeLevel"] == "Privileged"
+        assert (await api.call_read(True))["HostPrivilegeLevel"] == "Restricted"
+        try:
+            await api.call_stage({"HostPrivilegeLevel": "Privileged", "InternalCPUModel": "invalid"})
+        except DBusError as error:
+            assert error.type == "org.freedesktop.DBus.Error.InvalidArgs"
+        else:
+            raise AssertionError("invalid mixed update succeeded")
+        restored = power.BlueFieldBios(state)
+        with patch.object(power, "target", return_value=""):
+            power.Host(restored).RequestedHostTransition = name + ".Transition.ForceWarmReboot"
+        assert await api.call_read(False) == {"HostPrivilegeLevel": "Restricted",
+                                               "InternalCPUModel": "Embedded"}
     client.disconnect()
     server.disconnect()
 

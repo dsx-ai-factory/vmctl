@@ -108,3 +108,12 @@ reports `OsIsRunning` after the installed guest confirms the current request ID.
 The board reads UEFI and BSP versions from the selected virtual BFB’s
 software inventory and publishes them under Redfish FirmwareInventory once
 the matching installed guest confirms boot.
+
+BlueField BIOS settings expose the modeled host privilege level and embedded
+CPU mode. PATCH `/redfish/v1/Systems/Bluefield/Bios/Settings` to stage them.
+GET on that resource returns pending values. GET on `/Bios` returns active
+values after a bound-target start or reset through the BMC. The virtual
+settings describe the modeled board and do not implement hardware isolation.
+The system settings resource accepts a one-time UEFI HTTP boot override and
+arms network boot on the bound target. The target firmware selects its enabled
+network protocol. Configure the target with HTTP-only netboot when required.

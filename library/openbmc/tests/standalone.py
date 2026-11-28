@@ -177,6 +177,12 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
             assert json.loads(http(cert_uri))["CertificateString"].strip() == ca.read_text().strip()
             print("PASS native BlueField truststore CA install and readback", flush=True)
             system_uri = system["@odata.id"]
+            bios = system_uri + "/Bios"
+            settings = json.loads(http(bios))["@Redfish.Settings"]["SettingsObject"]["@odata.id"]
+            http(settings, {"Attributes": {"HostPrivilegeLevel": "Restricted"}}, "PATCH")
+            assert json.loads(http(settings))["Attributes"]["HostPrivilegeLevel"] == "Restricted"
+            assert json.loads(http(bios))["Attributes"]["HostPrivilegeLevel"] == "Privileged"
+            print("PASS BlueField stages BIOS configuration", flush=True)
             rshim_action = system_uri + "/Oem/Nvidia/Actions/HostRshim.Set"
             manager_oem = manager + "/Oem/Nvidia"
             def rshim_side(property_name):

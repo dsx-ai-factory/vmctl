@@ -9,7 +9,7 @@ import subprocess
 
 from dbus_next import BusType, DBusError, PropertyAccess
 from dbus_next.aio import MessageBus
-from dbus_next.service import ServiceInterface, dbus_property
+from dbus_next.service import ServiceInterface, dbus_property, method
 
 HOST = "xyz.openbmc_project.State.Host"
 CHASSIS = "xyz.openbmc_project.State.Chassis"
@@ -33,9 +33,56 @@ def powered():
     return state == "running"
 
 
+class BlueFieldBios(ServiceInterface):
+    """Pending board settings become current on the next bound target startup."""
+    defaults = {"HostPrivilegeLevel": "Privileged", "InternalCPUModel": "Embedded"}
+    allowed = {"HostPrivilegeLevel": ("Privileged", "Restricted"),
+               "InternalCPUModel": ("Embedded",)}
+
+    def __init__(self, path=Path("/var/lib/vmctl-bluefield-bios.json")):
+        super().__init__("com.nvidia.Vmctl.Bios")
+        self.path = path
+
+    def load(self):
+        if self.path.exists():
+            return json.loads(self.path.read_text())
+        return {"active": self.defaults.copy(), "pending": {}}
+
+    def save(self, state):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(self.path)
+
+    @method()
+    def Read(self, pending: 'b') -> 'a{ss}':
+        state = self.load()
+        return state["active"] | (state["pending"] if pending else {})
+
+    @method()
+    def Stage(self, attributes: 'a{ss}'):
+        if not attributes or any(value not in self.allowed.get(key, ())
+                                 for key, value in attributes.items()):
+            raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", "Unsupported BIOS attribute")
+        state = self.load()
+        state["pending"].update(attributes)
+        self.save(state)
+
+    @method()
+    def ArmNetworkBoot(self):
+        target("boot-once-network")
+
+    def apply(self):
+        state = self.load()
+        if state["pending"]:
+            state["active"].update(state["pending"])
+            state["pending"].clear()
+            self.save(state)
+
+
 class Host(ServiceInterface):
-    def __init__(self):
+    def __init__(self, bios=None):
         super().__init__(HOST)
+        self.bios = bios
         self.requested = HOST + ".Transition.Off"
 
     @dbus_property(access=PropertyAccess.READ)
@@ -54,6 +101,8 @@ class Host(ServiceInterface):
         if not value.startswith(HOST + ".Transition.") or not command:
             raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", "Unsupported host transition")
         target(command)
+        if self.bios and command in ("start", "reset", "reboot"):
+            self.bios.apply()
         self.requested = value
 
 
@@ -163,6 +212,10 @@ async def main():
         bus.export(software, ServiceInterface("com.nvidia.Vmctl.SoftwareInventory"))
         bus.export(software + "/" + fields["FirmwareInventoryId"],
                    BoardFirmware(fields["FirmwareVersion"]))
+    bios = None
+    if fields.get("SystemId") == "Bluefield":
+        bios = BlueFieldBios()
+        bus.export("/com/nvidia/Vmctl/Bios", bios)
     if fields.get("RshimControl"):
         bus.export("/com/nvidia/Vmctl/Rshim", RshimControl())
     chassis_path = inventory + "/" + fields.get("ChassisId", "chassis")
@@ -170,7 +223,7 @@ async def main():
     if fields:
         for item in (inventory + "/system", chassis_path):
             bus.export(item, BoardAsset(fields))
-    for path, interface in (("host0", Host()), ("chassis0", Chassis())):
+    for path, interface in (("host0", Host(bios)), ("chassis0", Chassis())):
         bus.export("/xyz/openbmc_project/state/" + path, interface)
         await bus.request_name(interface.name)
     await bus.wait_for_disconnect()
