@@ -84,6 +84,48 @@ async def main():
             power.Host(restored).RequestedHostTransition = name + ".Transition.ForceWarmReboot"
         assert await api.call_read(False) == {"HostPrivilegeLevel": "Restricted",
                                                "InternalCPUModel": "Embedded"}
+        server.unexport(node)
+        hpe = power.HpeBios(Path(directory) / "hpe-bios.json")
+        server.export(node, hpe)
+        await api.call_stage({"UsbBoot": "Enabled"})
+        assert (await api.call_read(False))["UsbBoot"] == "Disabled"
+        assert (await api.call_read(True))["UsbBoot"] == "Enabled"
+        hpe.apply()
+        assert (await api.call_read(False))["UsbBoot"] == "Enabled"
+
+        hpe.configure_simulated({"IntelProcVtd": "Enabled"})
+        with patch.object(power, "target") as shim:
+            await api.call_stage({"IntelProcVtd": "Enabled"})
+            for pending in (False, True):
+                assert (await api.call_read(pending))["IntelProcVtd"] == "Enabled"
+            try:
+                await api.call_stage({"IntelProcVtd": "Disabled", "UsbBoot": "Disabled"})
+            except DBusError as error:
+                assert error.type == "org.freedesktop.DBus.Error.InvalidArgs"
+            else:
+                raise AssertionError("accepted a conflicting simulated value")
+            assert (await api.call_read(True))["UsbBoot"] == "Enabled"
+            shim.assert_not_called()
+        for invalid in ({"Tpm2Operation": "Clear"}, {"Other": 1}, []):
+            try:
+                hpe.configure_simulated(invalid)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid field definition accepted")
+        hpe.configure_simulated({})
+        assert "IntelProcVtd" not in await api.call_read(False)
+
+        manager = power.HpeManager(Path(directory) / "nic")
+        node = "/com/nvidia/Vmctl/HpeManager"
+        server.export(node, manager)
+        proxy = client.get_proxy_object(name, node, await client.introspect(name, node))
+        api = proxy.get_interface(manager.name)
+        assert not await api.call_get_virtual_nic()
+        await api.call_set_virtual_nic(True)
+        assert await api.call_get_virtual_nic()
+        await api.call_set_virtual_nic(False)
+        assert not await api.call_get_virtual_nic()
     client.disconnect()
     server.disconnect()
 

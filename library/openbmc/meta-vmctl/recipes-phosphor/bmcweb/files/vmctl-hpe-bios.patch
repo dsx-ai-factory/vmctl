@@ -1,0 +1,142 @@
+Describe the virtual HPE host BIOS for Redfish clients.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/bios.hpp
++++ b/redfish-core/lib/bios.hpp
+@@ -81,6 +81,11 @@
+             "/redfish/v1/Systems/{}/Bios/Actions/Bios.ResetBios",
+             BMCWEB_REDFISH_SYSTEM_URI_NAME);
+ 
++    if (systemName == "1")
++    {
++        asyncResp->res.jsonValue["@odata.context"] = "/redfish/v1/$metadata#Bios.Bios";
++        readVmctlBios(asyncResp, false);
++    }
+     if (systemName == "Bluefield")
+     {
+         asyncResp->res.jsonValue["@Redfish.Settings"]["SettingsObject"]["@odata.id"] =
+@@ -94,6 +99,38 @@
+ 
+ inline void requestRoutesBiosService(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/1/Bios/settings/")
++        .privileges(redfish::privileges::patchBios)
++        .methods(boost::beast::http::verb::patch)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (BMCWEB_REDFISH_SYSTEM_URI_NAME != "1")
++                {
++                    messages::resourceNotFound(resp->res, "Bios", "settings");
++                    return;
++                }
++                nlohmann::json::object_t attributes;
++                if (!json_util::readJsonPatch(req, resp->res, "Attributes", attributes)) return;
++                std::map<std::string, std::string> changes;
++                for (const auto& [key, value] : attributes)
++                {
++                    const auto* text = value.get_ptr<const std::string*>();
++                    if (text == nullptr)
++                    {
++                        messages::propertyValueTypeError(resp->res, value.dump(), key);
++                        return;
++                    }
++                    changes.emplace(key, *text);
++                }
++                dbus::utility::async_method_call(resp,
++                    [resp](const boost::system::error_code& ec) {
++                        if (ec == boost::system::errc::invalid_argument)
++                            messages::propertyValueIncorrect(resp->res, "Attributes", "unsupported board setting");
++                        else if (ec) messages::internalError(resp->res);
++                        else resp->res.result(boost::beast::http::status::no_content);
++                    }, vmctlBiosService, vmctlBiosPath, vmctlBiosInterface, "Stage",
++                    changes);
++            });
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Bios/Settings/")
+         .privileges(redfish::privileges::getBios)
+         .methods(boost::beast::http::verb::get)(
+--- a/redfish-core/lib/managers.hpp
++++ b/redfish-core/lib/managers.hpp
+@@ -750,6 +750,15 @@
+         if (oem != fields.end() && oem->is_object())
+         {
+             asyncResp->res.jsonValue["Oem"].merge_patch(*oem);
++            if (oem->contains("Hpe"))
++            {
++                dbus::utility::async_method_call(asyncResp,
++                    [asyncResp](const boost::system::error_code& ec, bool enabled) {
++                        if (ec) messages::internalError(asyncResp->res);
++                        else asyncResp->res.jsonValue["Oem"]["Hpe"]["VirtualNICEnabled"] = enabled;
++                    }, "xyz.openbmc_project.State.Host", "/com/nvidia/Vmctl/HpeManager",
++                    "com.nvidia.Vmctl.HpeManager", "GetVirtualNic");
++            }
+         }
+     }
+ 
+@@ -826,8 +835,11 @@
+             std::move(managerForServers);
+     }
+ 
++    // The HPE profile runs OpenBMC and has no iLO firmware version.
++    // Its actual firmware remains available through SoftwareInventory.
+     sw_util::populateSoftwareInformation(asyncResp, sw_util::bmcPurpose,
+-                                         "FirmwareVersion", true);
++                                         BMCWEB_REDFISH_SYSTEM_URI_NAME == "1" ?
++                                             "" : "FirmwareVersion", true);
+ 
+     managerGetLastResetTime(asyncResp);
+ 
+@@ -885,6 +897,7 @@
+         return;
+     }
+ 
++    std::optional<bool> virtualNic;
+     std::optional<std::string> activeSoftwareImageOdataId;
+     std::optional<std::string> datetime;
+     std::optional<std::string> timeZoneName;
+@@ -903,6 +916,7 @@
+             activeSoftwareImageOdataId,                       //
+             "LocationIndicatorActive",
+             locationIndicatorActive,                          //
++            "Oem/Hpe/VirtualNICEnabled", virtualNic,
+             "Oem/OpenBmc/Fan/FanControllers", fanControllers, //
+             "Oem/OpenBmc/Fan/FanZones", fanZones,             //
+             "Oem/OpenBmc/Fan/PidControllers", pidControllers, //
+@@ -916,6 +930,25 @@
+         return;
+     }
+ 
++    if (virtualNic)
++    {
++        if (fanControllers || fanZones || pidControllers || profile || stepwiseControllers)
++        {
++            messages::propertyValueConflict(asyncResp->res, "Oem/Hpe", "Oem/OpenBmc/Fan");
++            return;
++        }
++        if (BMCWEB_REDFISH_SYSTEM_URI_NAME != "1")
++        {
++            messages::propertyUnknown(asyncResp->res, "VirtualNICEnabled");
++            return;
++        }
++        dbus::utility::async_method_call(asyncResp,
++            [asyncResp](const boost::system::error_code& ec) {
++                if (ec) messages::internalError(asyncResp->res);
++            }, "xyz.openbmc_project.State.Host", "/com/nvidia/Vmctl/HpeManager",
++            "com.nvidia.Vmctl.HpeManager", "SetVirtualNic", *virtualNic);
++    }
++
+     if (activeSoftwareImageOdataId)
+     {
+         setActiveFirmwareImage(asyncResp, *activeSoftwareImageOdataId);
+@@ -943,7 +976,10 @@
+                                                 serviceIdentification.value());
+     }
+ 
+-    RedfishService::getInstance(app).handleSubRoute(req, asyncResp);
++    if (!virtualNic)
++    {
++        RedfishService::getInstance(app).handleSubRoute(req, asyncResp);
++    }
+ }
+ 
+ inline void handleManagerCollectionGet(

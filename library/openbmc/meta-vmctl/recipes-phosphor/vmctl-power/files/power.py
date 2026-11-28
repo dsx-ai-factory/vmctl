@@ -6,6 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 import subprocess
+import shlex
 
 from dbus_next import BusType, DBusError, PropertyAccess
 from dbus_next.aio import MessageBus
@@ -33,15 +34,19 @@ def powered():
     return state == "running"
 
 
-class BlueFieldBios(ServiceInterface):
+class BoardBios(ServiceInterface):
     """Pending board settings become current on the next bound target startup."""
-    defaults = {"HostPrivilegeLevel": "Privileged", "InternalCPUModel": "Embedded"}
-    allowed = {"HostPrivilegeLevel": ("Privileged", "Restricted"),
-               "InternalCPUModel": ("Embedded",)}
-
-    def __init__(self, path=Path("/var/lib/vmctl-bluefield-bios.json")):
+    def __init__(self, path):
         super().__init__("com.nvidia.Vmctl.Bios")
         self.path = path
+        self.simulated = {}
+
+    def configure_simulated(self, attributes):
+        if not isinstance(attributes, dict) or any(
+                not isinstance(key, str) or not key or key in self.allowed or key in self.defaults
+                or not isinstance(value, str) for key, value in attributes.items()):
+            raise ValueError("Expected additional string BIOS attributes")
+        self.simulated = attributes.copy()
 
     def load(self):
         if self.path.exists():
@@ -56,16 +61,22 @@ class BlueFieldBios(ServiceInterface):
     @method()
     def Read(self, pending: 'b') -> 'a{ss}':
         state = self.load()
-        return state["active"] | (state["pending"] if pending else {})
+        return state["active"] | (state["pending"] if pending else {}) | self.simulated
 
     @method()
     def Stage(self, attributes: 'a{ss}'):
-        if not attributes or any(value not in self.allowed.get(key, ())
+        if not attributes or any(value != self.simulated.get(key) and value not in self.allowed.get(key, ())
                                  for key, value in attributes.items()):
             raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", "Unsupported BIOS attribute")
+        native = {key: value for key, value in attributes.items() if key not in self.simulated}
+        if not native:
+            return
         state = self.load()
-        state["pending"].update(attributes)
+        state["pending"].update(self.stage_settings(native))
         self.save(state)
+
+    def stage_settings(self, attributes):
+        return attributes
 
     @method()
     def ArmNetworkBoot(self):
@@ -77,6 +88,58 @@ class BlueFieldBios(ServiceInterface):
             state["active"].update(state["pending"])
             state["pending"].clear()
             self.save(state)
+
+
+class BlueFieldBios(BoardBios):
+    defaults = {"HostPrivilegeLevel": "Privileged", "InternalCPUModel": "Embedded"}
+    allowed = {"HostPrivilegeLevel": ("Privileged", "Restricted"),
+               "InternalCPUModel": ("Embedded",)}
+
+    def __init__(self, path=Path("/var/lib/vmctl-bluefield-bios.json")):
+        super().__init__(path)
+
+
+class HpeBios(BoardBios):
+    defaults = {"UsbBoot": "Disabled"}
+    # The HPE board presents its single virtual console under the iLO BIOS names.
+    serial = {
+        "EmbeddedSerialPort": "Com2Irq3",
+        "EmsConsole": "Virtual",
+        "SerialConsoleBaudRate": "BaudRate115200",
+        "SerialConsoleEmulation": "Vt100Plus",
+        "SerialConsolePort": "Virtual",
+        "UefiSerialDebugLevel": "ErrorsOnly",
+        "VirtualSerialPort": "Com1Irq4",
+    }
+    allowed = {key: (value,) for key, value in serial.items()}
+    allowed["UsbBoot"] = ("Enabled", "Disabled")
+    allowed["Tpm2Operation"] = ("Clear",)
+    allowed["TpmVisibility"] = ("Visible",)
+
+    def stage_settings(self, attributes):
+        settings = dict(attributes)
+        if "TpmVisibility" in settings and "Tpm2Operation" not in settings:
+            raise DBusError("org.freedesktop.DBus.Error.InvalidArgs",
+                            "TPM visibility requires a bound TPM clear request")
+        if settings.pop("Tpm2Operation", None) == "Clear":
+            target("tpm-clear-on-reset")
+        return settings
+
+
+class HpeManager(ServiceInterface):
+    def __init__(self, path):
+        super().__init__("com.nvidia.Vmctl.HpeManager")
+        self.path = path
+
+    @method()
+    def GetVirtualNic(self) -> 'b':
+        return self.path.exists() and self.path.read_text() == "enabled"
+
+    @method()
+    def SetVirtualNic(self, enabled: 'b'):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text("enabled" if enabled else "disabled")
+        tmp.replace(self.path)
 
 
 class Host(ServiceInterface):
@@ -215,6 +278,14 @@ async def main():
     bios = None
     if fields.get("SystemId") == "Bluefield":
         bios = BlueFieldBios()
+    elif "Hpe" in fields.get("ManagerOem", {}):
+        bios = HpeBios(Path("/var/lib/vmctl-hpe-bios.json"))
+        bus.export("/com/nvidia/Vmctl/HpeManager", HpeManager(Path("/var/lib/vmctl-hpe-nic")))
+    if bios:
+        environment = Path("/etc/vm/environment")
+        if environment.exists():
+            values = dict(word.split("=", 1) for word in shlex.split(environment.read_text()))
+            bios.configure_simulated(json.loads(values.get("BMC_SIMULATED_BIOS_ATTRIBUTES", "{}")))
         bus.export("/com/nvidia/Vmctl/Bios", bios)
     if fields.get("RshimControl"):
         bus.export("/com/nvidia/Vmctl/Rshim", RshimControl())

@@ -117,3 +117,19 @@ settings describe the modeled board and do not implement hardware isolation.
 The system settings resource accepts a one-time UEFI HTTP boot override and
 arms network boot on the bound target. The target firmware selects its enabled
 network protocol. Configure the target with HTTP-only netboot when required.
+
+### Simulated BIOS attributes
+
+Set `BMC_SIMULATED_BIOS_ATTRIBUTES` in an individual BMC's environment to a
+JSON object of additional string fields. For example, use the following vmctl
+environment entry to model the HPE mock's virtualization setting.
+
+```yaml
+BMC_SIMULATED_BIOS_ATTRIBUTES:
+  value: '{"IntelProcVtd":"Enabled"}'
+```
+
+The active and pending BIOS resources expose these fixed values. Writing the
+configured value succeeds. A conflicting write rejects the entire PATCH.
+Built-in board attributes keep their existing handlers. These fields describe
+simulated Redfish state and have no effect on the bound VM's hardware.
