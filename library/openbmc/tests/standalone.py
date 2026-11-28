@@ -184,7 +184,12 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
             system_uri = system["@odata.id"]
             bios = system_uri + "/Bios"
             settings = json.loads(http(bios))["@Redfish.Settings"]["SettingsObject"]["@odata.id"]
-            http(settings, {"Attributes": {"HostPrivilegeLevel": "Restricted"}}, "PATCH")
+            password_fields = {"CurrentUefiPassword": "old-test-value", "UefiPassword": "new-test-value"}
+            http(settings, {"Attributes": password_fields}, "PATCH")
+            for path in (bios, settings):
+                fields = json.loads(http(path))["Attributes"]
+                assert all(fields[key] == "" for key in password_fields)
+            http(settings, {"Attributes": {**password_fields, "HostPrivilegeLevel": "Restricted"}}, "PATCH")
             assert json.loads(http(settings))["Attributes"]["HostPrivilegeLevel"] == "Restricted"
             assert json.loads(http(bios))["Attributes"]["HostPrivilegeLevel"] == "Privileged"
             print("PASS BlueField stages BIOS configuration", flush=True)
@@ -271,6 +276,12 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
                           f"IPMI LAN enabled={enabled}")
                 print("PASS HPE Redfish IPMI LAN service control", flush=True)
                 print("PASS HPE host inventory and manager virtual NIC state", flush=True)
+        if args.install_check:
+            guest = vm + ["shell", prefix + "-bmc", "--", "systemctl"]
+            call(guest + ["stop", "vmctl-dpu-install.service"])
+            call(guest + ["restart", "vmctl-power.service"])
+            until(lambda: call(guest + ["is-active", "vmctl-dpu-install.service"]) == "active",
+                  "installer recovery after power provider restart")
         def boot_id(role):
             return call(vm + ["shell", prefix + "-" + role, "--", "cat",
                               "/proc/sys/kernel/random/boot_id"])

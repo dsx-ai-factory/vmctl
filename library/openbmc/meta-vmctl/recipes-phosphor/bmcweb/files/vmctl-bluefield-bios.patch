@@ -14,7 +14,7 @@ SPDX-License-Identifier: MIT
  
  #include <boost/beast/http/verb.hpp>
  #include <boost/url/format.hpp>
-@@ -24,6 +27,24 @@
+@@ -24,6 +27,29 @@
  
  namespace redfish
  {
@@ -33,13 +33,18 @@ SPDX-License-Identifier: MIT
 +                return;
 +            }
 +            resp->res.jsonValue["Attributes"] = attributes;
++            if (BMCWEB_REDFISH_SYSTEM_URI_NAME == "Bluefield")
++            {
++                resp->res.jsonValue["Attributes"]["CurrentUefiPassword"] = "";
++                resp->res.jsonValue["Attributes"]["UefiPassword"] = "";
++            }
 +        }, vmctlBiosService, vmctlBiosPath, vmctlBiosInterface, "Read", pending);
 +}
 +
  /**
   * BiosService class supports handle get method for bios.
   */
-@@ -60,6 +81,12 @@
+@@ -60,6 +86,12 @@
              "/redfish/v1/Systems/{}/Bios/Actions/Bios.ResetBios",
              BMCWEB_REDFISH_SYSTEM_URI_NAME);
  
@@ -52,7 +57,7 @@ SPDX-License-Identifier: MIT
      // Get the ActiveSoftwareImage and SoftwareImages
      sw_util::populateSoftwareInformation(asyncResp, sw_util::biosPurpose, "",
                                           true);
-@@ -67,6 +94,63 @@
+@@ -67,6 +99,76 @@
  
  inline void requestRoutesBiosService(App& app)
  {
@@ -89,6 +94,16 @@ SPDX-License-Identifier: MIT
 +                std::map<std::string, std::string> changes;
 +                for (const auto& [key, value] : attributes)
 +                {
++                    // The virtual DPU accepts UEFI password writes without storing them.
++                    if (key == "CurrentUefiPassword" || key == "UefiPassword")
++                    {
++                        if (!value.is_string())
++                        {
++                            messages::propertyValueTypeError(resp->res, "[redacted]", key);
++                            return;
++                        }
++                        continue;
++                    }
 +                    if (key != "HostPrivilegeLevel" && key != "InternalCPUModel")
 +                    {
 +                        messages::propertyUnknown(resp->res, key);
@@ -104,7 +119,10 @@ SPDX-License-Identifier: MIT
 +                }
 +                if (changes.empty())
 +                {
-+                    messages::propertyMissing(resp->res, "Attributes");
++                    if (attributes.empty())
++                        messages::propertyMissing(resp->res, "Attributes");
++                    else
++                        resp->res.result(boost::beast::http::status::no_content);
 +                    return;
 +                }
 +                dbus::utility::async_method_call(resp,

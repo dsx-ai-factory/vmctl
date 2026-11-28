@@ -13,4 +13,4 @@ UMask=0077
 PrivateTmp=true
 Restart=on-failure
 [Install]
-WantedBy=multi-user.target
+WantedBy=multi-user.target vmctl-power.service
