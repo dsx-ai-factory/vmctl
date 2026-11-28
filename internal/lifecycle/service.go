@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -754,4 +755,15 @@ func machineTPMOptions(stateDir, machineID string) (backend.TPMOptions, error) {
 		StateDirectory:                filepath.Join(storage, machineTPMDirectories[0]),
 		CertificateAuthorityDirectory: filepath.Join(filepath.Clean(stateDir), "tpm-ca"),
 	}, nil
+}
+
+func StageBoundTPMClear(stateDir string, target domain.Machine) error {
+	if !target.TPM {
+		return fmt.Errorf("bound machine has no TPM")
+	}
+	options, err := machineTPMOptions(stateDir, target.ID)
+	if err != nil {
+		return err
+	}
+	return swtpm.StageClear(options.StateDirectory)
 }

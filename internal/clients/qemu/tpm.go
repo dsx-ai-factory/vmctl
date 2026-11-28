@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -459,6 +460,9 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		runner = execRunner{}
 	}
 	if err := manufactureTPM(ctx, runner, request.TPMStateDir, request.TPMCADir, directoryPath); err != nil {
+		return noop, err
+	}
+	if err := swtpm.ApplyPendingClear(ctx, request.TPMStateDir); err != nil {
 		return noop, err
 	}
 	arguments := []string{"socket", "--tpm2",
