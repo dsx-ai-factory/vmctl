@@ -36,6 +36,8 @@ def powered():
 
 class BoardBios(ServiceInterface):
     """Pending board settings become current on the next bound target startup."""
+    fixed = {}
+
     def __init__(self, path):
         super().__init__("com.nvidia.Vmctl.Bios")
         self.path = path
@@ -43,7 +45,7 @@ class BoardBios(ServiceInterface):
 
     def configure_simulated(self, attributes):
         if not isinstance(attributes, dict) or any(
-                not isinstance(key, str) or not key or key in self.allowed or key in self.defaults
+                not isinstance(key, str) or not key or key in self.allowed or key in self.defaults or key in self.fixed
                 or not isinstance(value, str) for key, value in attributes.items()):
             raise ValueError("Expected additional string BIOS attributes")
         self.simulated = attributes.copy()
@@ -61,14 +63,15 @@ class BoardBios(ServiceInterface):
     @method()
     def Read(self, pending: 'b') -> 'a{ss}':
         state = self.load()
-        return state["active"] | (state["pending"] if pending else {}) | self.simulated
+        return state["active"] | (state["pending"] if pending else {}) | self.simulated | self.fixed
 
     @method()
     def Stage(self, attributes: 'a{ss}'):
-        if not attributes or any(value != self.simulated.get(key) and value not in self.allowed.get(key, ())
+        fixed = self.simulated | self.fixed
+        if not attributes or any(value != fixed.get(key) and value not in self.allowed.get(key, ())
                                  for key, value in attributes.items()):
             raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", "Unsupported BIOS attribute")
-        native = {key: value for key, value in attributes.items() if key not in self.simulated}
+        native = {key: value for key, value in attributes.items() if key not in fixed}
         if not native:
             return
         state = self.load()
@@ -101,6 +104,9 @@ class BlueFieldBios(BoardBios):
 
 class HpeBios(BoardBios):
     defaults = {"UsbBoot": "Disabled"}
+    # On the qualified EDK2/MLX5 host, HTTPv4 obtains the boot URI via DHCP.
+    # These fixed firmware modes are independent of the next boot device.
+    fixed = {"Dhcpv4": "Enabled", "HttpSupport": "Auto"}
     # The HPE board presents its single virtual console under the iLO BIOS names.
     serial = {
         "EmbeddedSerialPort": "Com2Irq3",
@@ -115,6 +121,24 @@ class HpeBios(BoardBios):
     allowed["UsbBoot"] = ("Enabled", "Disabled")
     allowed["Tpm2Operation"] = ("Clear",)
     allowed["TpmVisibility"] = ("Visible",)
+
+    @method()
+    def GetBootOrder(self) -> 'as':
+        device = target("boot-order")
+        if device == "disk":
+            return ["HD.1", "NIC.1"]
+        if device == "network":
+            return ["NIC.1", "HD.1"]
+        raise DBusError("org.freedesktop.DBus.Error.Failed", "Unknown bound host boot order")
+
+    @method()
+    def SetBootOrder(self, order: 'as'):
+        if order == ["NIC.1", "HD.1"]:
+            target("boot-order-network")
+        elif order == ["HD.1", "NIC.1"]:
+            target("boot-order-disk")
+        else:
+            raise DBusError("org.freedesktop.DBus.Error.InvalidArgs", "Invalid boot order")
 
     def stage_settings(self, attributes):
         settings = dict(attributes)
@@ -212,6 +236,16 @@ class BoardAsset(ServiceInterface):
         return self.fields["PartNumber"]
 
 
+class BoardGuid(ServiceInterface):
+    def __init__(self, guid):
+        super().__init__("xyz.openbmc_project.Common.UUID")
+        self.guid = guid
+
+    @dbus_property(access=PropertyAccess.READ)
+    def UUID(self) -> 's':
+        return self.guid
+
+
 class BoardFirmware(ServiceInterface):
     def __init__(self, version):
         super().__init__("xyz.openbmc_project.Software.Version")
@@ -270,6 +304,9 @@ async def main():
     bus.export(inventory + "/system", ServiceInterface("xyz.openbmc_project.Inventory.Item.System"))
     descriptor = Path("/run/vmctl/profile.json")
     fields = json.loads(descriptor.read_text()) if descriptor.exists() else {}
+    if fields.get("IpmiLan"):
+        guid = Path("/var/lib/vmctl-ipmi-guid").read_text().strip()
+        bus.export(inventory + "/bmc", BoardGuid(guid))
     if "FirmwareVersion" in fields:
         software = "/xyz/openbmc_project/software"
         bus.export(software, ServiceInterface("com.nvidia.Vmctl.SoftwareInventory"))

@@ -87,12 +87,28 @@ async def main():
         server.unexport(node)
         hpe = power.HpeBios(Path(directory) / "hpe-bios.json")
         server.export(node, hpe)
+        proxy = client.get_proxy_object(name, node, await client.introspect(name, node))
+        api = proxy.get_interface(hpe.name)
         await api.call_stage({"UsbBoot": "Enabled"})
         assert (await api.call_read(False))["UsbBoot"] == "Disabled"
         assert (await api.call_read(True))["UsbBoot"] == "Enabled"
         hpe.apply()
         assert (await api.call_read(False))["UsbBoot"] == "Enabled"
 
+        with patch.object(power, "target", return_value="network") as bound:
+            assert await api.call_get_boot_order() == ["NIC.1", "HD.1"]
+            bound.assert_called_once_with("boot-order")
+            await api.call_set_boot_order(["HD.1", "NIC.1"])
+            bound.assert_called_with("boot-order-disk")
+        firmware_modes = {"Dhcpv4": "Enabled", "HttpSupport": "Auto"}
+        await api.call_stage(firmware_modes)
+        assert firmware_modes.items() <= (await api.call_read(False)).items()
+        try:
+            await api.call_stage({"Dhcpv4": "Disabled"})
+        except DBusError as error:
+            assert error.type == "org.freedesktop.DBus.Error.InvalidArgs"
+        else:
+            raise AssertionError("accepted unsupported firmware mode")
         hpe.configure_simulated({"IntelProcVtd": "Enabled"})
         with patch.object(power, "target") as shim:
             await api.call_stage({"IntelProcVtd": "Enabled"})
@@ -106,7 +122,7 @@ async def main():
                 raise AssertionError("accepted a conflicting simulated value")
             assert (await api.call_read(True))["UsbBoot"] == "Enabled"
             shim.assert_not_called()
-        for invalid in ({"Tpm2Operation": "Clear"}, {"Other": 1}, []):
+        for invalid in ({"Tpm2Operation": "Clear"}, {"Dhcpv4": "Enabled"}, {"Other": 1}, []):
             try:
                 hpe.configure_simulated(invalid)
             except ValueError:

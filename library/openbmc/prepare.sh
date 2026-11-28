@@ -24,7 +24,7 @@ mkdir -p "$stage/internal" "$stage/pkg" "$stage/library/bmc/shims"
 cp "$core"/go.{mod,sum} "$stage/"
 cp -r "$core"/internal/{diagnostic,vsock} "$stage/internal/"
 cp -r "$core/pkg/device" "$stage/pkg/"
-cp -r "$here/../bmc/shims/virsh" "$stage/library/bmc/shims/"
+cp -r "$core/library/bmc/shims/virsh" "$stage/library/bmc/shims/"
 (cd "$stage" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$work/vm-bmc-virsh" ./library/bmc/shims/virsh/cmd/vm-bmc-virsh)
 rsync -a --exclude=__pycache__ "$here/meta-vmctl/" "$work/meta-vmctl/"
 cp "$here/build.sh" "$work/"

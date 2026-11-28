@@ -1,0 +1,60 @@
+Expose native bound host boot policy through the HPE BIOS resource.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/bios.hpp
++++ b/redfish-core/lib/bios.hpp
+@@ -99,6 +99,53 @@
+ 
+ inline void requestRoutesBiosService(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/1/Bios/oem/hpe/boot/")
++        .privileges(redfish::privileges::getBios)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (BMCWEB_REDFISH_SYSTEM_URI_NAME != "1")
++                {
++                    messages::resourceNotFound(resp->res, "Boot", "1");
++                    return;
++                }
++                dbus::utility::async_method_call(resp,
++                    [resp](const boost::system::error_code& ec, const std::vector<std::string>& order) {
++                        if (ec) { messages::internalError(resp->res); return; }
++                        auto& body = resp->res.jsonValue;
++                        body["@odata.id"] = "/redfish/v1/Systems/1/Bios/oem/hpe/boot/";
++                        body["@odata.type"] = "#HpeServerBootSettings.v2_0_0.HpeServerBootSettings";
++                        body["Id"] = "boot";
++                        body["Name"] = "HPE Server Boot Settings";
++                        body["BootSources"] = nlohmann::json::array();
++                        body["DefaultBootOrder"] = {"HD.1", "NIC.1"};
++                        body["PersistentBootConfigOrder"] = order;
++                    }, vmctlBiosService, vmctlBiosPath, vmctlBiosInterface, "GetBootOrder");
++            });
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/1/Bios/oem/hpe/boot/settings/")
++        .privileges(redfish::privileges::patchBios)
++        .methods(boost::beast::http::verb::patch)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (BMCWEB_REDFISH_SYSTEM_URI_NAME != "1")
++                {
++                    messages::resourceNotFound(resp->res, "Boot", "1");
++                    return;
++                }
++                std::vector<std::string> order;
++                if (!json_util::readJsonPatch(req, resp->res, "PersistentBootConfigOrder", order)) return;
++                if (order != std::vector<std::string>{"HD.1", "NIC.1"} &&
++                    order != std::vector<std::string>{"NIC.1", "HD.1"})
++                {
++                    messages::propertyValueIncorrect(resp->res, "PersistentBootConfigOrder", "expected NIC.1 and HD.1");
++                    return;
++                }
++                dbus::utility::async_method_call(resp,
++                    [resp](const boost::system::error_code& ec) {
++                        if (ec) messages::internalError(resp->res);
++                        else resp->res.result(boost::beast::http::status::no_content);
++                    }, vmctlBiosService, vmctlBiosPath, vmctlBiosInterface, "SetBootOrder", order);
++            });
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/1/Bios/settings/")
+         .privileges(redfish::privileges::patchBios)
+         .methods(boost::beast::http::verb::patch)(

@@ -14,5 +14,6 @@
       "@odata.type": "#HpeiLO.v2_11_0.HpeiLO",
       "VirtualNICEnabled": false
     }
-  }
+  },
+  "IpmiLan": true
 }

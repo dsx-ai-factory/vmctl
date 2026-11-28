@@ -37,6 +37,7 @@ if "BMC_ROOT_PASSWORD_HASH" in values and not state.exists():
     subprocess.run(["chpasswd", "-e"], input="root:" + hashed + "\n", text=True, check=True)
     state.touch(mode=0o600)
 
+ipmi_lan = False
 profile_name = values.get("BMC_HARDWARE_PROFILE", "")
 if re.fullmatch(r"[A-Za-z0-9_-]+", profile_name):
     descriptor = Path("/usr/share/vmctl/profiles") / (profile_name + ".json")
@@ -54,6 +55,16 @@ if re.fullmatch(r"[A-Za-z0-9_-]+", profile_name):
             profile["FirmwareVersion"] = version
         runtime = Path("/run/vmctl")
         runtime.mkdir(exist_ok=True)
+        ipmi_lan = profile.get("IpmiLan", False)
+        if ipmi_lan:
+            for path, value in ((Path("/etc/key_file"), os.urandom(8)),
+                                (Path("/var/lib/vmctl-ipmi-guid"),
+                                 Path("/proc/sys/kernel/random/uuid").read_bytes())):
+                if not path.exists():
+                    pending = path.with_suffix(".pending")
+                    pending.write_bytes(value)
+                    pending.replace(path)
+            (runtime / "ipmi-lan").touch()
         for field, source in (("BaseMAC", "BaseMacEnvironment"), ("OobMAC", "OobMacEnvironment")):
             if source not in profile:
                 continue
@@ -61,6 +72,11 @@ if re.fullmatch(r"[A-Za-z0-9_-]+", profile_name):
             if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac) or int(mac[:2], 16) & 1:
                 raise ValueError(f"{profile[source]} must be a unicast MAC of the bound device")
             profile[field] = mac
+        if "Hpe" in profile.get("ManagerOem", {}) and "BMC_HOST_BOOT_MAC" in values:
+            mac = values["BMC_HOST_BOOT_MAC"]
+            if not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", mac) or int(mac[:2], 16) & 1 or mac == "00:00:00:00:00:00":
+                raise ValueError("Expected the unicast MAC of the host boot NIC")
+            profile["HostBootMAC"] = mac.upper()
         registry = values.get("BMC_DPU_BFB_REGISTRY")
         if registry and profile.get("RshimControl"):
             if not re.fullmatch(r"[a-zA-Z0-9.-]+:[0-9]{1,5}", registry):
@@ -85,3 +101,12 @@ if re.fullmatch(r"[A-Za-z0-9_-]+", profile_name):
         )
         dropin.chmod(0o644)
         subprocess.run(["networkctl", "reload"], check=True)
+
+# Non-IPMI profiles retain their original password policy.
+pam = Path("/etc/pam.d/common-password")
+policy = "/usr/share/vmctl/password-" + ("ipmi" if ipmi_lan else "local")
+if not pam.is_symlink() or os.readlink(pam) != policy:
+    link = pam.with_suffix(".pending")
+    link.unlink(missing_ok=True)
+    link.symlink_to(policy)
+    link.replace(pam)

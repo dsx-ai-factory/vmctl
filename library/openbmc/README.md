@@ -101,7 +101,13 @@ For a modeled HPE ProLiant DL380a Gen11 host, select
 `BMC_HARDWARE_PROFILE=hpe_proliant_dl380a_gen11` and set `BMC_HOST_SERIAL` to
 the bound host’s chassis serial. The profile supplies the Redfish service-root
 vendor, system and chassis inventory, and the manager’s disabled virtual NIC
-state. Run `tests/standalone.py --image IMAGE --host-profile` to exercise it.
+state. This profile exposes the network IPMI service on management interface
+`eth0` (UDP 623). Its Redfish control is
+`/redfish/v1/Managers/1/NetworkProtocol`, property `IPMI.ProtocolEnabled`.
+For LAN+ access, set the password of an IPMI-capable account through the
+account service. The initial SHA-512 login hash cannot supply the RMCP+ key.
+Run `tests/standalone.py --image IMAGE --host-profile` to exercise the host
+inventory and service control on an isolated network.
 
 On installer-enabled BlueField boards, the system’s `BootProgress.OemLastState`
 reports `OsIsRunning` after the installed guest confirms the current request ID.
@@ -133,3 +139,14 @@ The active and pending BIOS resources expose these fixed values. Writing the
 configured value succeeds. A conflicting write rejects the entire PATCH.
 Built-in board attributes keep their existing handlers. These fields describe
 simulated Redfish state and have no effect on the bound VM's hardware.
+
+The HPE host profile expects the bound host's UEFI firmware and boot NIC to
+support IPv4 DHCP and automatic HTTP boot. It exposes `Dhcpv4=Enabled` and
+`HttpSupport=Auto` as fixed board capabilities. Selecting the network device
+for a boot is a separate operation. When qualifying another firmware or NIC,
+check that UEFI obtains a DHCP address and loads the HTTP boot URI over that NIC.
+
+Set `BMC_HOST_BOOT_MAC` on the HPE BMC to the MAC of the bound host's
+network boot interface. The host advertises that interface and its disk in
+Redfish BootOptions. Standard BootOrder and the HPE BIOS boot resource read
+and update the same persistent vmctl policy.

@@ -1,0 +1,106 @@
+Expose boot options for the host board.
+Upstream-Status: Inappropriate [vmctl virtual platform]
+SPDX-License-Identifier: MIT
+
+--- a/redfish-core/lib/systems.hpp
++++ b/redfish-core/lib/systems.hpp
+@@ -3084,6 +3084,11 @@
+     return board;
+ }
+ 
++inline bool hasHostBootOptions()
++{
++    return BMCWEB_REDFISH_SYSTEM_URI_NAME == "1" && vmctlBoard().contains("HostBootMAC");
++}
++
+ inline void processComputerSystemGet(
+     const std::shared_ptr<bmcweb::AsyncResp>& asyncResp,
+     const std::string& systemName, const uint64_t computerSystemIndex)
+@@ -3096,6 +3101,15 @@
+     asyncResp->res.jsonValue["Name"] = systemName;
+     asyncResp->res.jsonValue["Id"] = systemName;
+     const auto& board = vmctlBoard();
++    if (hasHostBootOptions())
++    {
++        asyncResp->res.jsonValue["Boot"]["BootOptions"]["@odata.id"] = "/redfish/v1/Systems/1/BootOptions";
++        dbus::utility::async_method_call(asyncResp,
++            [asyncResp](const boost::system::error_code& ec, const std::vector<std::string>& order) {
++                if (ec) messages::internalError(asyncResp->res);
++                else asyncResp->res.jsonValue["Boot"]["BootOrder"] = order;
++            }, "xyz.openbmc_project.State.Host", "/com/nvidia/Vmctl/Bios", "com.nvidia.Vmctl.Bios", "GetBootOrder");
++    }
+     if (board.contains("OemId"))
+     {
+         const auto& vendor = board.at("OemId").get_ref<const std::string&>();
+@@ -3306,6 +3320,7 @@
+     std::optional<std::string> bootEnable;
+     std::optional<std::string> bootAutomaticRetry;
+     std::optional<uint32_t> bootAutomaticRetryAttempts;
++    std::optional<std::vector<std::string>> bootOrder;
+     std::optional<bool> bootTrustedModuleRequired;
+     std::optional<std::string> stopBootOnFault;
+     std::optional<bool> ipsEnable;
+@@ -3332,6 +3347,16 @@
+     std::string& systemName, PatchParams& patchParams,
+     const uint64_t computerSystemIndex)
+ {
++    if (patchParams.bootOrder)
++    {
++        const auto& order = *patchParams.bootOrder;
++        if (!hasHostBootOptions() || (order != std::vector<std::string>{"NIC.1", "HD.1"} && order != std::vector<std::string>{"HD.1", "NIC.1"}))
++        { messages::propertyValueIncorrect(asyncResp->res, "BootOrder", "unsupported boot order"); return; }
++        dbus::utility::async_method_call(asyncResp,
++            [asyncResp](const boost::system::error_code& ec) {
++                if (ec) messages::internalError(asyncResp->res);
++            }, "xyz.openbmc_project.State.Host", "/com/nvidia/Vmctl/Bios", "com.nvidia.Vmctl.Bios", "SetBootOrder", order);
++    }
+     if (patchParams.assetTag)
+     {
+         setAssetTag(asyncResp, *patchParams.assetTag);
+@@ -3451,6 +3476,7 @@
+     if (!json_util::readJsonPatch(
+             req, asyncResp->res,                                              //
+             "AssetTag", patchParams.assetTag,                                 //
++            "Boot/BootOrder", patchParams.bootOrder,
+             "Boot/AutomaticRetryAttempts",
+             patchParams.bootAutomaticRetryAttempts,                           //
+             "Boot/AutomaticRetryConfig", patchParams.bootAutomaticRetry,      //
+@@ -3691,6 +3717,38 @@
+ 
+ inline void requestRoutesSystems(App& app)
+ {
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/1/BootOptions/")
++        .privileges(redfish::privileges::getComputerSystem)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (!hasHostBootOptions()) { messages::resourceNotFound(resp->res, "BootOptions", "1"); return; }
++                std::string base = "/redfish/v1/Systems/1/BootOptions";
++                auto& body = resp->res.jsonValue;
++                body["@odata.id"] = base;
++                body["@odata.type"] = "#BootOptionCollection.BootOptionCollection";
++                body["Name"] = "Host boot options";
++                body["Members"] = nlohmann::json::array({{{"@odata.id", base + "/NIC.1"}}, {{"@odata.id", base + "/HD.1"}}});
++                body["Members@odata.count"] = 2;
++            });
++    BMCWEB_ROUTE(app, "/redfish/v1/Systems/1/BootOptions/<str>/")
++        .privileges(redfish::privileges::getComputerSystem)
++        .methods(boost::beast::http::verb::get)(
++            [&app](const crow::Request& req, const std::shared_ptr<bmcweb::AsyncResp>& resp,
++                   const std::string& id) {
++                if (!redfish::setUpRedfishRoute(app, req, resp)) return;
++                if (!hasHostBootOptions() || (id != "NIC.1" && id != "HD.1"))
++                { messages::resourceNotFound(resp->res, "BootOption", id); return; }
++                auto& body = resp->res.jsonValue;
++                body["@odata.id"] = "/redfish/v1/Systems/1/BootOptions/" + id;
++                body["@odata.type"] = "#BootOption.v1_0_0.BootOption";
++                body["Name"] = "Host boot option";
++                body["Id"] = id;
++                body["BootOptionReference"] = id;
++                body["BootOptionEnabled"] = true;
++                body["DisplayName"] = id == "NIC.1" ? "UEFI HTTP IPv4 " + vmctlBoard().at("HostBootMAC").get<std::string>() : "UEFI disk";
++            });
++
+     BMCWEB_ROUTE(app, "/redfish/v1/Systems/<str>/Settings/")
+         .privileges(redfish::privileges::patchComputerSystem)
+         .methods(boost::beast::http::verb::patch)(

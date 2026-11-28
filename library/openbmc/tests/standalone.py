@@ -75,11 +75,12 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
     for role in ("bmc", "unbound"):
         roles[prefix + "-" + role]["env"] = {"BMC_ROOT_PASSWORD_HASH": {"value": password_hash}}
     manifest = {"version": "0.6", "name": prefix, "vms": roles}
-    if args.bluefield3:
+    if args.bluefield3 or args.host_profile:
         network_name = prefix + "-oob"
         manifest["networks"] = {network_name: {}}
         bmc = roles[prefix + "-bmc"]
         bmc["nics"] = [{"network": network_name, "mac": "02:00:00:01:00:01"}]
+    if args.bluefield3:
         for key, value in {"BMC_HARDWARE_PROFILE": "bluefield3",
                            "BMC_DPU_SERIAL": "MT020000010003",
                            "BMC_DPU_BMC_FIRMWARE": "BF-25.10-20",
@@ -89,7 +90,8 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
     if args.host_profile:
         roles[prefix + "-bmc"]["env"].update(
             BMC_HARDWARE_PROFILE={"value": "hpe_proliant_dl380a_gen11"},
-            BMC_HOST_SERIAL={"value": "020000010004"})
+            BMC_HOST_SERIAL={"value": "020000010004"},
+            BMC_HOST_BOOT_MAC={"value": "02:00:00:01:00:02"})
     if args.install_check:
         bmc["env"]["BMC_DPU_BFB_REGISTRY"] = {"value": "127.0.0.1:1"}
         bmc["env"]["BMC_DPU_INSTALLER_SHA256"] = {"value": "0" * 64}
@@ -116,6 +118,9 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
         print("PASS unbound BMC refused target control", flush=True)
         root = json.loads(http("/redfish/v1"))
         if args.bluefield3:
+            call(vm + ["shell", prefix + "-bmc", "--", "sh", "-ec",
+                       "test ! -e /run/vmctl/ipmi-lan && "
+                       "! systemctl is-active --quiet phosphor-ipmi-net@eth0.socket"])
             assert root["Vendor"] == "Nvidia" and root["Product"] == "BlueField-3 DPU"
             system = json.loads(http("/redfish/v1/Systems/Bluefield"))
             assert system["SerialNumber"] == "MT020000010003"
@@ -240,10 +245,31 @@ with tempfile.TemporaryDirectory(prefix="openbmc-standalone-") as temp:
             assert "SecureBoot" not in json.loads(http(system_uri))
             if args.host_profile:
                 assert root["Vendor"] == "HPE"
+                bios = json.loads(http(system_uri + "/Bios"))
+                assert bios["@odata.context"].endswith("#Bios.Bios")
+                assert bios["Attributes"]["UsbBoot"] == "Disabled"
+                boot = json.loads(http(system_uri))["Boot"]
+                options = json.loads(http(boot["BootOptions"]["@odata.id"]))
+                members = [json.loads(http(ref["@odata.id"])) for ref in options["Members"]]
+                assert {m["BootOptionReference"] for m in members} == set(boot["BootOrder"])
+                assert next(m["DisplayName"] for m in members if m["Id"] == "NIC.1") == "UEFI HTTP IPv4 02:00:00:01:00:02"
                 for path in (system_uri, "/redfish/v1/Chassis/1"):
                     assert json.loads(http(path))["SerialNumber"] == "020000010004"
                 manager = json.loads(http("/redfish/v1/Managers/1"))
+                assert "FirmwareVersion" not in manager
                 assert manager["Oem"]["Hpe"]["VirtualNICEnabled"] is False
+                for enabled in (True, False):
+                    http("/redfish/v1/Managers/1/", {"Oem": {"Hpe": {"VirtualNICEnabled": enabled}}}, "PATCH")
+                    observed = json.loads(http("/redfish/v1/Managers/1"))
+                    assert observed["Oem"]["Hpe"]["VirtualNICEnabled"] is enabled
+                protocol = manager["NetworkProtocol"]["@odata.id"]
+                # srvcfg-manager discovers the protocol after systemd finishes booting.
+                for enabled in (False, True):
+                    until(lambda: http(protocol, {"IPMI": {"ProtocolEnabled": enabled}},
+                                       "PATCH") is not None, "Redfish IPMI service control")
+                    until(lambda: json.loads(http(protocol))["IPMI"]["ProtocolEnabled"] == enabled,
+                          f"IPMI LAN enabled={enabled}")
+                print("PASS HPE Redfish IPMI LAN service control", flush=True)
                 print("PASS HPE host inventory and manager virtual NIC state", flush=True)
         def boot_id(role):
             return call(vm + ["shell", prefix + "-" + role, "--", "cat",
