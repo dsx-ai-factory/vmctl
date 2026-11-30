@@ -14,19 +14,18 @@ release notes rather than implied indefinitely.
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Use **Report a
-vulnerability** on this repository's Security page to create a private GitHub
-security advisory. If that control is unavailable, open an issue that contains
-no vulnerability details and asks the maintainer to establish a private
-reporting channel.
+Report suspected vulnerabilities through
+[NVIDIA Product Security](https://www.nvidia.com/en-us/security/report-vulnerability/).
+Do not open a public issue or pull request with vulnerability details.
 
 Include the affected version and revision from `vm version --format json`, host
 distribution and architecture, impact, prerequisites, and the smallest safe
-reproduction. Do not attach registry credentials, SSH private keys, VM disks,
-state databases, or other sensitive data unless the maintainer explicitly
-requests a protected transfer.
+reproduction.
 
-The maintainer will coordinate validation, remediation, release notes, and
-disclosure through the private advisory. Public timelines depend on severity,
-reproducibility, and the availability of a safe fix; this policy does not
-promise a fixed response or remediation deadline.
+Do not attach registry credentials, SSH private keys, VM disks, state databases,
+or other sensitive data unless a protected transfer has been arranged through
+the private reporting channel.
+
+The maintainers will coordinate validation, remediation, release notes, and
+disclosure through NVIDIA Product Security. This policy does not promise a fixed
+response or remediation deadline.
