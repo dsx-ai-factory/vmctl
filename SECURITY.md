@@ -7,10 +7,9 @@ SPDX-License-Identifier: MIT
 
 ## Supported versions
 
-Before the first public release, security fixes land on `main`. After 1.0, the
-latest 1.x release receives security fixes. Older minors may require upgrading
-to the latest 1.x release; support for a superseded line is announced in its
-release notes rather than implied indefinitely.
+During 0.x development, security fixes land on `main`. Users may need to update
+to the latest revision to receive fixes. Support for future release lines will
+be documented in their release notes.
 
 ## Reporting a vulnerability
 
