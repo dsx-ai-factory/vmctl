@@ -1,0 +1,25 @@
+/bin/
+/build/
+/dist/
+*.efi
+*.EFI
+*.test
+*.out
+__pycache__/
+*.py[cod]
+.vm/
+/.state/
+/examples/**/output/
+/examples/**/packer-manifest.json
+/library/**/output/
+/library/**/packer-manifest.json
+**/.state/
+
+# Generated NICo payloads are hashed as part of each build context.
+/library/bmc/**/inputs/
+
+# Local working notes.
+/HANDOFF.md
+
+# vmctl development image source staged by build-inputs.sh.
+/library/agents/vmctl/**/build/source/

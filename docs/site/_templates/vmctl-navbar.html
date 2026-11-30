@@ -1,0 +1,18 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: MIT
+-->
+
+<nav aria-label="Main navigation">
+  <ul class="navbar-nav vmctl-navbar">
+    {% for label, doc in [
+      ("Overview", "index"),
+      ("Installation", "components/core/docs/user/installation"),
+      ("Tutorials", "components/core/docs/user/first-vm"),
+      ("Concepts", "components/core/docs/user/concepts/vms"),
+      ("Guides", "components/core/docs/user/manage-stacks")
+    ] %}
+    <li class="nav-item"><a class="nav-link{% if pagename == doc %} active{% endif %}" href="{{ pathto(doc) }}"{% if pagename == doc %} aria-current="page"{% endif %}>{{ label }}</a></li>
+    {% endfor %}
+  </ul>
+</nav>
