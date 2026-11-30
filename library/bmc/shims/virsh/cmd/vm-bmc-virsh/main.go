@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/NVIDIA/vmctl/internal/vsock"
+	virsh "github.com/NVIDIA/vmctl/library/bmc/shims/virsh/internal"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(arguments []string, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	output, err := (virsh.Client{Dialer: vsock.Dialer{}}).Run(ctx, arguments)
+	if err != nil {
+		if _, writeErr := fmt.Fprintf(stderr, "vm-bmc-virsh: %s\n", err); writeErr != nil {
+			return 1
+		}
+		return 1
+	}
+	if output == "" {
+		return 0
+	}
+	if _, err := io.WriteString(stdout, output); err != nil {
+		if _, writeErr := fmt.Fprintln(stderr, "vm-bmc-virsh: standard output cannot be written"); writeErr != nil {
+			return 1
+		}
+		return 1
+	}
+	return 0
+}
