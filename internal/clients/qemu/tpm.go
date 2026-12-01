@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/hostcheck"
 	"github.com/NVIDIA/vmctl/internal/launch"
@@ -183,7 +183,11 @@ func manufactureTPM(ctx context.Context, runner Runner, stateDir, caDir, configD
 		}
 	}
 	if err := action.Do(ctx, "manufacture TPM", func() error {
-		return runner.Run(ctx, "swtpm_setup", nil, "--tpm2", "--tpmstate", staging,
+		state, directory := staging, ""
+		if strings.Contains(staging, ",") {
+			state, directory = ".", staging
+		}
+		return runTPMCommand(ctx, runner, directory, "swtpm_setup", "--tpm2", "--tpmstate", state,
 			"--config", filepath.Join(configDir, "swtpm_setup.conf"),
 			"--create-ek-cert", "--create-platform-cert", "--lock-nvram", "--not-overwrite")
 	}); err != nil {
@@ -475,12 +479,19 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		"--pid", "file=" + runtime.TPMPIDFile,
 		"--log", "file=" + filepath.Join(directoryPath, tpmLogName),
 		"--daemon", "--terminate"}
+	workingDirectory := ""
+	if strings.Contains(request.TPMStateDir, ",") {
+		// swtpm has no escaping for commas in its state option. Use the
+		// state directory as cwd while keeping runtime paths absolute.
+		workingDirectory = request.TPMStateDir
+		arguments[3] = "dir=."
+	}
 	if err := action.Do(ctx, "start TPM emulator", func() error {
 		return launch.Launch(ctx, launch.Spec{
 			Operation: "swtpm start", Executable: "swtpm", Arguments: arguments,
 			PIDFile: runtime.TPMPIDFile, IdentityPath: identityPath,
 			Run: func(ctx context.Context) error {
-				if err := runner.Run(ctx, "swtpm", nil, arguments...); err != nil {
+				if err := runTPMCommand(ctx, runner, workingDirectory, "swtpm", arguments...); err != nil {
 					return err
 				}
 				return waitForTPMPID(ctx, runtime.TPMPIDFile)
@@ -513,6 +524,21 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func runTPMCommand(ctx context.Context, runner Runner, directory, executable string, args ...string) error {
+	if directory == "" {
+		return runner.Run(ctx, executable, nil, args...)
+	}
+	directoryRunner, ok := runner.(DirectoryRunner)
+	if !ok {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "TPM launcher cannot set a working directory",
+			Fields: []diagnostic.Field{{Label: "executable", Value: executable}, {Label: "working directory", Value: directory}},
+			Hint:   "use a launcher that supports per-process working directories",
+		}
+	}
+	return directoryRunner.RunInDirectory(ctx, directory, executable, nil, args...)
 }
 
 // stopEarlierTPMEmulators stops the emulators that interrupted starts left in

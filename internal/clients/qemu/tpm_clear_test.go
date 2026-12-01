@@ -117,3 +117,61 @@ func TestStartTPMColdStartClearsBeforeEmulatorLaunch(t *testing.T) {
 		t.Fatalf("cold start did not launch its emulator: %v", runner.calls)
 	}
 }
+
+func TestTPMStartWithCommaStatePath(t *testing.T) {
+	for _, tool := range []string{"swtpm", "swtpm_setup"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " unavailable")
+		}
+	}
+	// Keep the real emulator's Unix socket path below its length limit.
+	root, err := os.MkdirTemp("", "tpm-start-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	state, config := filepath.Join(root, "state,with-comma"), filepath.Join(root, "run")
+	for _, dir := range []string{state, config} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), "swtpm_setup", "--tpm2", "--tpmstate", ".", "--createek")
+	cmd.Dir = state
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("initialize TPM state: %v: %s", err, output)
+	}
+	if err := os.WriteFile(filepath.Join(state, tpmManufacturedFile), []byte(`{"version":1,"ek_certificate":true,"platform_certificate":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := swtpm.StageClear(state); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := os.Open(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	request := StartRequest{ID: "host", TPMStateDir: state}
+	runtime := plannedRuntime(request, config)
+	live := &Live{Runner: execRunner{}}
+	stop, err := live.startTPM(t.Context(), request, runtime, directory, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if _, err := os.Stat(state + ".clear-pending"); !os.IsNotExist(err) {
+		t.Fatalf("pending clear was not consumed: %v", err)
+	}
+	if _, err := os.Stat(runtime.TPMSocketPath); err != nil {
+		t.Fatalf("TPM emulator did not publish its socket: %v", err)
+	}
+}
