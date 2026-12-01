@@ -163,6 +163,21 @@ func (s Service) captureMachine(ctx context.Context, stack, staging string, froz
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		// The pending clear is a sibling of the TPM directory. Preserve it
+		// as a verified chunk so restore recreates it before loading execution.
+		const pendingClear = "tpm.clear-pending"
+		if _, err := os.Lstat(tpmDir + ".clear-pending"); err == nil {
+			if err := copyFile(ctx, tpmDir+".clear-pending", filepath.Join(dir, pendingClear)); err != nil {
+				return err
+			}
+			file, err := describeFile(ctx, staging, filepath.Join(base, pendingClear))
+			if err != nil {
+				return err
+			}
+			chunk.Files[pendingClear] = file
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		if err := syncDir(dir); err != nil {
 			return err
 		}

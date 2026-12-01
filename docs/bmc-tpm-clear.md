@@ -19,6 +19,12 @@ starting the guest, including when that start leaves the guest paused. A failure
 blocks startup and leaves the request pending for retry. Repeated pending
 requests coalesce.
 
+Stack snapshots preserve the pending clear alongside the TPM state and restore
+it before loading guest execution, including when transferred to another host.
+Resuming saved execution defers the request until a subsequent cold start.
+Snapshots without a pending-clear marker restore without a clear request;
+requests omitted by older snapshot writers cannot be recovered from the bundle.
+
 The offline helper uses platform authorization to send TPM2_ClearControl(NO),
 then TPM2_Clear and TPM2_Shutdown. This enables the requested clear even if the
 guest previously set the TPM's disableClear flag. A failure to re-enable clearing
