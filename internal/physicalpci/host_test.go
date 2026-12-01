@@ -30,7 +30,7 @@ func linkTest(t *testing.T, target, path string) {
 }
 func fakeHost(t *testing.T) (Host, []domain.PhysicalDeviceAttachment) {
 	t.Helper()
-	h := Host{Sysfs: filepath.Join(t.TempDir(), "sys"), Dev: filepath.Join(t.TempDir(), "dev")}
+	h := Host{BootID: func() (string, error) { return "original-boot", nil }, Sysfs: filepath.Join(t.TempDir(), "sys"), Dev: filepath.Join(t.TempDir(), "dev")}
 	devices := []domain.PhysicalDeviceAttachment{{Name: "gpu", HostPCIAddress: "0000:41:00.0"}, {Name: "audio", HostPCIAddress: "0000:41:00.1"}}
 	group := filepath.Join(h.sysfs(), "kernel/iommu_groups/29")
 	for _, d := range devices {
@@ -270,5 +270,87 @@ func TestBindingAndReleaseRejectInvalidAddressBeforeHostAccess(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Fatalf("got %v; want %s", err, want)
 		}
+	}
+}
+
+func TestReleaseAfterHostRebootDoesNotTouchDevice(t *testing.T) {
+	h, devices := fakeHost(t)
+	plan, err := h.Plan(devices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Bind(plan); err != nil {
+		t.Fatal(err)
+	}
+	// A reboot loses sysfs state and can give the function back to a host driver.
+	for _, d := range devices {
+		if err := os.Remove(filepath.Join(h.device(d.HostPCIAddress), "driver")); err != nil {
+			t.Fatal(err)
+		}
+		linkTest(t, "/sys/bus/pci/drivers/nvidia", filepath.Join(h.device(d.HostPCIAddress), "driver"))
+	}
+	h.BootID = func() (string, error) { return "next-boot", nil }
+	h.Write = func(string, string) error { t.Fatal("wrote stale restore state after reboot"); return nil }
+	if err := h.Release(plan); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseMissingDeviceNeedsNoSysfsRestore(t *testing.T) {
+	h, devices := fakeHost(t)
+	plan, err := h.Plan(devices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range devices {
+		if err := os.RemoveAll(h.device(d.HostPCIAddress)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := h.Release(plan); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReleaseRetainsRecordWhenBootIdentityCannotBeVerified(t *testing.T) {
+	h, devices := fakeHost(t)
+	plan, err := h.Plan(devices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.BootID = func() (string, error) { return "", os.ErrPermission }
+	h.Write = func(string, string) error { t.Fatal("wrote before verifying boot identity"); return nil }
+	if err := h.Release(plan); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("lost boot identity error: %v", err)
+	}
+	// Old records have no proof of a reboot. Keep refusing a foreign driver.
+	h, devices = fakeHost(t)
+	devices[0].RestoreUnbound = true
+	linkTest(t, "/sys/bus/pci/drivers/nvidia", filepath.Join(h.device(devices[0].HostPCIAddress), "driver"))
+	err = h.Release(devices)
+	if err == nil || !strings.Contains(err.Error(), "PCI driver changed before release") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestHostBootIdentityDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		cause    error
+		want     string
+	}{
+		{name: "empty", want: "host boot identity is empty"},
+		{name: "unreadable", cause: os.ErrPermission, want: "host boot identity cannot be read\n  system error: permission denied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Host{BootID: func() (string, error) { return tc.id, tc.cause }}
+			_, err := h.bootID()
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v; want %s", err, tc.want)
+			}
+			if tc.cause != nil && !errors.Is(err, tc.cause) {
+				t.Fatal("lost cause")
+			}
+		})
 	}
 }

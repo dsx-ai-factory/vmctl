@@ -98,6 +98,7 @@ type PhysicalDeviceAttachment struct {
 	HostPCIAddress string `json:"host_pci_address"`
 	PCIAddress     string `json:"pci_address,omitempty"`
 	RestoreUnbound bool   `json:"-"`
+	RestoreBootID  string `json:"-"`
 	DriverOverride string `json:"-"`
 }
 

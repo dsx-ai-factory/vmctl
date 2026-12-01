@@ -61,6 +61,7 @@ func TestPhysicalRestoreRecordIsDurableBeforeBinding(t *testing.T) {
 			d = append([]domain.PhysicalDeviceAttachment(nil), d...)
 			d[0].RestoreUnbound = true
 			d[0].DriverOverride = "original"
+			d[0].RestoreBootID = "host-boot"
 			return d, nil
 		},
 		bind: func(d []domain.PhysicalDeviceAttachment) error {
@@ -68,7 +69,7 @@ func TestPhysicalRestoreRecordIsDurableBeforeBinding(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !saved.PhysicalDevices[0].RestoreUnbound || saved.PhysicalDevices[0].DriverOverride != "original" {
+			if !saved.PhysicalDevices[0].RestoreUnbound || saved.PhysicalDevices[0].DriverOverride != "original" || saved.PhysicalDevices[0].RestoreBootID != "host-boot" {
 				t.Fatal("binding preceded durable restore record")
 			}
 			bound = true
@@ -96,7 +97,7 @@ func TestPhysicalRestoreRecordIsDurableBeforeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !saved.PhysicalDevices[0].RestoreUnbound {
+	if !saved.PhysicalDevices[0].RestoreUnbound || saved.PhysicalDevices[0].RestoreBootID != "host-boot" {
 		t.Fatal("lost restore record after cleanup failure")
 	}
 	host.release = func([]domain.PhysicalDeviceAttachment) error { return nil }
@@ -107,7 +108,7 @@ func TestPhysicalRestoreRecordIsDurableBeforeBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.PhysicalDevices[0].RestoreUnbound || saved.PhysicalDevices[0].DriverOverride != "" {
+	if saved.PhysicalDevices[0].RestoreUnbound || saved.PhysicalDevices[0].DriverOverride != "" || saved.PhysicalDevices[0].RestoreBootID != "" {
 		t.Fatal("restore record retained after cleanup")
 	}
 }

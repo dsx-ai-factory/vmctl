@@ -457,7 +457,11 @@ func rejectCoercedStrings(node *yaml.Node) error {
 			}
 		}
 	}
-	for _, child := range node.Content {
+	for index, child := range node.Content {
+		// Function members were already checked above. Their names are not fields.
+		if node.Kind == yaml.MappingNode && index%2 == 1 && node.Content[index-1].Value == "functions" && child.Kind == yaml.MappingNode {
+			continue
+		}
 		if err := rejectCoercedStrings(child); err != nil {
 			return err
 		}

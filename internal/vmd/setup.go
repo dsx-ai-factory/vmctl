@@ -147,7 +147,7 @@ func (m *SetupManager) Install(ctx context.Context) (SetupResult, error) {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "user service directory cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: unitDirectory}}, Cause: err}
 	}
 	limitPath := filepath.Join(m.SystemConfigRoot, memlock.ConfigPath(m.effectiveUID()))
-	limitData, err := os.ReadFile(limitPath)
+	limitData, err := os.ReadFile(limitPath) // #nosec G304 -- fixed system configuration path keyed by numeric effective UID; SystemConfigRoot is an internal test seam, not user input
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "daemon locked-memory configuration cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: limitPath}}, Cause: err}
 	}

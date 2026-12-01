@@ -4,7 +4,9 @@
 package qemu
 
 import (
+	"context"
 	"github.com/NVIDIA/vmctl/internal/acceleration"
+	"math"
 	"strings"
 	"testing"
 )
@@ -95,5 +97,15 @@ func TestPhysicalFunctionBundleAutomaticCommand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLivePassthroughRejectsInsufficientMemlockBeforeRuntimeAccess(t *testing.T) {
+	request := StartRequest{MemoryMiB: math.MaxInt, PhysicalDevices: []PhysicalDevice{{HostPCIAddress: "0000:41:00.0"}}}
+	for _, operation := range []func(context.Context, StartRequest) (Runtime, error){NewLive(t.TempDir()).PlanStart, NewLive(t.TempDir()).Start} {
+		_, err := operation(t.Context(), request)
+		if err == nil || !strings.Contains(err.Error(), "locked-memory limit cannot cover passthrough guest RAM") {
+			t.Fatalf("got %v", err)
+		}
 	}
 }

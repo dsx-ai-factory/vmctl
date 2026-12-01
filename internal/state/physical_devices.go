@@ -17,20 +17,20 @@ func syncPhysicalDevices(ctx context.Context, r sqlRunner, machine domain.Machin
 		return fmt.Errorf("remove physical device reservations: %w", err)
 	}
 	for i, d := range machine.PhysicalDevices {
-		if _, err := r.ExecContext(ctx, `INSERT INTO machine_physical_devices (machine_id, ordinal, name, source, host_pci_address, pci_address, restore_unbound, driver_override) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, machine.ID, i, d.Name, d.Source, d.HostPCIAddress, d.PCIAddress, boolInt(d.RestoreUnbound), d.DriverOverride); err != nil {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_physical_devices (machine_id, ordinal, name, source, host_pci_address, pci_address, restore_unbound, driver_override, restore_boot_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, machine.ID, i, d.Name, d.Source, d.HostPCIAddress, d.PCIAddress, boolInt(d.RestoreUnbound), d.DriverOverride, d.RestoreBootID); err != nil {
 			return fmt.Errorf("reserve host PCI address %q for machine %q: %w", d.HostPCIAddress, machine.Name, err)
 		}
 	}
 	return nil
 }
 func hydratePhysicalDevices(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	rows, err := r.QueryContext(ctx, `SELECT name, source, host_pci_address, pci_address, restore_unbound, driver_override FROM machine_physical_devices WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
+	rows, err := r.QueryContext(ctx, `SELECT name, source, host_pci_address, pci_address, restore_unbound, driver_override, restore_boot_id FROM machine_physical_devices WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err != nil {
 		return fmt.Errorf("load physical device reservations: %w", err)
 	}
 	for rows.Next() {
 		var d domain.PhysicalDeviceAttachment
-		if err := rows.Scan(&d.Name, &d.Source, &d.HostPCIAddress, &d.PCIAddress, &d.RestoreUnbound, &d.DriverOverride); err != nil {
+		if err := rows.Scan(&d.Name, &d.Source, &d.HostPCIAddress, &d.PCIAddress, &d.RestoreUnbound, &d.DriverOverride, &d.RestoreBootID); err != nil {
 			return closeRows(fmt.Errorf("decode physical device reservation: %w", err), rows)
 		}
 		machine.PhysicalDevices = append(machine.PhysicalDevices, d)

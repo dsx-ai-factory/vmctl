@@ -73,6 +73,7 @@ func releasePhysicalDevices(ctx context.Context, store physicalDeviceStore, mach
 		for i := range current.PhysicalDevices {
 			current.PhysicalDevices[i].RestoreUnbound = false
 			current.PhysicalDevices[i].DriverOverride = ""
+			current.PhysicalDevices[i].RestoreBootID = ""
 		}
 		return nil
 	})

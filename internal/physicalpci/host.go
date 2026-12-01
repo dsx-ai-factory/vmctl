@@ -25,10 +25,31 @@ func ValidateAddress(address string) error {
 }
 
 type Host struct {
-	Sysfs string
-	Dev   string
+	// BootID replaces the kernel boot identity reader in provider tests.
+	BootID func() (string, error)
+	Sysfs  string
+	Dev    string
 	// Write replaces sysfs writes in provider tests.
 	Write func(string, string) error
+}
+
+func (h Host) bootID() (string, error) {
+	var id string
+	var err error
+	if h.BootID != nil {
+		id, err = h.BootID()
+	} else {
+		var data []byte
+		data, err = os.ReadFile("/proc/sys/kernel/random/boot_id")
+		id = strings.TrimSpace(string(data))
+	}
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host boot identity cannot be read", Cause: err}
+	}
+	if id == "" {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host boot identity is empty"}
+	}
+	return id, nil
 }
 
 func (h Host) sysfs() string {
@@ -113,6 +134,11 @@ func (h Host) Plan(devices []domain.PhysicalDeviceAttachment) ([]domain.Physical
 			if d.DriverOverride == "(null)" {
 				d.DriverOverride = ""
 			}
+			bootID, err := h.bootID()
+			if err != nil {
+				return nil, err
+			}
+			d.RestoreBootID = bootID
 			d.RestoreUnbound = true
 		}
 	}
@@ -198,6 +224,21 @@ func (h Host) release(d domain.PhysicalDeviceAttachment) error {
 	address := d.HostPCIAddress
 	if err := ValidateAddress(address); err != nil {
 		return err
+	}
+	if d.RestoreBootID != "" {
+		current, err := h.bootID()
+		if err != nil {
+			return err
+		}
+		if current != d.RestoreBootID {
+			return nil
+		}
+	}
+	if _, err := os.Stat(h.device(address)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return failure(address, "host PCI device cannot be inspected before release", "check PCI sysfs permissions", err)
 	}
 	driver, err := h.driver(address)
 	if err != nil {
