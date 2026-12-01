@@ -11,9 +11,11 @@ The daemon identifies the BMC by its vsock peer CID. The request accepts no
 machine ID or filesystem path.
 
 A successful reply acknowledges a pending request. The running guest keeps
-using its current TPM state until vmctl starts a new TPM emulator for that
-machine. A guest-only warm reboot can leave the emulator running. On the next
-cold start, vmctl performs TPM2_Clear before starting the guest. A failure
+using its current TPM state until the next cold start. A guest-only warm reboot
+can leave the emulator running. Restoring saved execution from a checkpoint
+preserves the TPM state and leaves the clear request pending, even though it
+starts a new emulator. On the next cold start, vmctl performs TPM2_Clear before
+starting the guest, including when that start leaves the guest paused. A failure
 blocks startup and leaves the request pending for retry. Repeated pending
 requests coalesce.
 
