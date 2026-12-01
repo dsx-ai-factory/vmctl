@@ -251,6 +251,9 @@ Migration 66 adds `machine_memory_merge_disabled`, recording which machines opt
 out of QEMU memory merging. Existing machines keep QEMU's default, which allows
 merging.
 
+Migration 67 adds the per-machine board type, preserving existing machines with
+no explicit board selection.
+
 Migration 68 adds the per-machine default boot order and snapshots that default
 in accepted boot intents. Existing machines retain the implicit disk policy;
 board type and memory-merge settings introduced by earlier migrations are
@@ -260,3 +263,8 @@ Migration 69 adds `machine_physical_devices`, recording host PCI reservations,
 guest PCI placement, and pending driver-binding restoration for each machine.
 Host PCI addresses are unique within a state directory. Existing machines keep
 their settings and have no physical devices until explicitly configured.
+
+Migration 70 records the host boot identity alongside pending PCI binding
+restoration. Cleanup after a different host boot discards the stale sysfs
+restore record without touching the device. Existing records receive an empty
+boot identity and retain conservative cleanup; no boot identity is invented.

@@ -22,6 +22,7 @@ func TestPhysicalReservationsPersistAndReleaseOnRemoval(t *testing.T) {
 	first := pciMachine("first", "0000:41:00.0")
 	first.PhysicalDevices[0].RestoreUnbound = true
 	first.PhysicalDevices[0].DriverOverride = "original"
+	first.PhysicalDevices[0].RestoreBootID = "host-boot"
 	if err := store.Add(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +162,26 @@ func TestPhysicalFunctionBundleReservationRollback(t *testing.T) {
 	// A conflict on the second function must not leave the first reserved.
 	if err := store.Add(t.Context(), pciMachine("probe", "0000:41:00.0")); err != nil {
 		t.Fatalf("failed bundle left a reservation: %v", err)
+	}
+}
+
+func TestPhysicalRestoreBootMigrationPreservesPendingRecord(t *testing.T) {
+	dir := t.TempDir()
+	db := openStoreAtMigrationVersion(t, dir, 69)
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO machines (id,name,image,disk_path,arch,machine_type,cpu_model,nic_model,firmware,cpus,memory_mib,allow_egress,boot_once_network,vsock_cid,ssh_user,state,created_at,stack) VALUES ('node','node','','','x86_64','','','','',2,1024,0,0,0,'','stopped','2026-11-09T00:00:00Z','')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO machine_physical_devices (machine_id,ordinal,name,source,host_pci_address,pci_address,restore_unbound,driver_override) VALUES ('node',0,'gpu','gpu','0000:41:00.0','0000:01:00.0',1,'original')`); err != nil {
+		t.Fatal(err)
+	}
+	closeTestResource(t, db)
+	store := MustNew(dir)
+	defer closeTestResource(t, store)
+	m, err := store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.PhysicalDevices) != 1 || !m.PhysicalDevices[0].RestoreUnbound || m.PhysicalDevices[0].DriverOverride != "original" || m.PhysicalDevices[0].RestoreBootID != "" {
+		t.Fatalf("changed historical restore evidence: %+v", m.PhysicalDevices)
 	}
 }

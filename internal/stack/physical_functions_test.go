@@ -148,3 +148,14 @@ func TestPhysicalFunctionGuestCollisionAndMissingZero(t *testing.T) {
 		}
 	}
 }
+
+func TestPhysicalFunctionNamesAreNotSchemaFields(t *testing.T) {
+	for _, name := range []string{"env", "parameters", "source", "type", "functions"} {
+		t.Run(name, func(t *testing.T) {
+			data := strings.ReplaceAll(groupedPhysicalStack, "graphics:", name+":")
+			if _, err := decode("vm.yaml", []byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

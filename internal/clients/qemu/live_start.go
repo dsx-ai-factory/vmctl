@@ -23,6 +23,9 @@ import (
 )
 
 func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, returnErr error) {
+	if err := checkPassthroughMemlock(request); err != nil {
+		return Runtime{}, err
+	}
 	var planErr error
 	request, planErr = planHardwareForHost(request, c.HostArchitecture)
 	if planErr != nil {

@@ -509,8 +509,36 @@ access to VFIO control/group nodes and, for initially unbound functions, write
 access to PCI driver-override and binding files. Ordinary guest GPU drivers
 remain part of the guest image or guest provisioning.
 
+The user daemon does not elevate privileges or install PCI binding permissions.
+For a normal user service, have the administrator prebind the selected functions
+to `vfio-pci` at boot, then grant access only to their VFIO group nodes. This avoids
+giving the daemon write access to the driver's global `bind` and `unbind` files.
+See the [kernel VFIO setup guide](https://docs.kernel.org/driver-api/vfio.html).
+
+For example, after confirming the selected functions belong to IOMMU group 29,
+an administrator can create a dedicated `vm-vfio` Unix group, add the daemon user
+to it, and install `/etc/udev/rules.d/70-vm-vfio.rules` with:
+
+```udev
+SUBSYSTEM=="vfio", KERNEL=="29", GROUP="vm-vfio", MODE="0660"
+```
+
+Reload udev rules and reapply the rule to that group device, then restart the
+user manager/session so it receives the new supplementary group. Check the
+selected group's ownership and the daemon user's read/write access to both
+`/dev/vfio/29` and `/dev/vfio/vfio`. The control node normally already allows
+access. Group numbers can change after hardware changes; recheck the mapping
+before retaining a numeric rule. Prebound devices remain bound to VFIO after
+VM cleanup. Administrator-managed binding is separate from `vm host setup`.
+For automatic binding of initially unbound functions, the administrator must
+also delegate the selected functions' `driver_override` files and the global
+VFIO `bind`/`unbind` files; vmctl does not install that broader permission policy.
+
 VFIO pins guest system RAM. The daemon's locked-memory allowance must cover the
 RAM of the passthrough guest plus mapping overhead; GPU VRAM is separate.
+Live launch preflight rejects an allowance below guest RAM before binding or
+creating runtime files. Passing preflight does not guarantee enough mapping
+overhead or available locked memory.
 For a 24 GiB guest, preview an optional 32 GiB allowance with:
 
 ```sh
@@ -548,7 +576,11 @@ Before binding an unbound function, vmctl durably records its original driver
 override. After a confirmed guest process exit, stop, forced stop, failed-launch
 recovery, and teardown restore that function to unbound and restore its original
 override. Functions already bound to VFIO remain bound to VFIO. Cleanup failures
-retain the restore record for retry. Host drivers are never automatically
+retain the restore record for retry. New restore records include the host boot
+identity: after a reboot, cleanup discards the stale record without touching the
+device. A removed device has no sysfs state to restore. Records from before
+migration 70 have no boot identity and keep the conservative driver checks.
+Host drivers are never automatically
 unbound or reprobed.
 
 Each host PCI address is reserved transactionally within the daemon's selected
@@ -558,7 +590,8 @@ them. Duplicate declarations and attachments within a stack fail validation;
 another stack or machine in that daemon cannot reserve the same address.
 Reservations do not coordinate separate daemons or state directories. Changing
 passthrough sources, addresses, or bindings requires machine recreation. Machines
-with passthrough attachments cannot be cloned. Existing state migrates with no
+with passthrough attachments cannot be cloned or checkpointed. Checkpoint
+preflight rejects them before pausing any member of the stack. Existing state migrates with no
 passthrough attachments, leaving emulated devices unchanged.
 
 ## Native devices (0.5–0.7 prototype)
