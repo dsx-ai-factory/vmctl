@@ -304,7 +304,9 @@ func validateMemoryMerge(vm VMConfig) error {
 	if vm.MemoryMerge == nil {
 		return nil
 	}
-	for _, property := range strings.Split(vm.MachineType, ",")[1:] {
+	// Every part is checked: QEMU also accepts the property-first form
+	// "mem-merge=off,type=virt", where the first part is not the machine name.
+	for _, property := range strings.Split(vm.MachineType, ",") {
 		if strings.HasPrefix(property, "mem-merge=") {
 			return fmt.Errorf("memory_merge conflicts with %q in machine_type; set only one", property)
 		}

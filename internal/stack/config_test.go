@@ -882,6 +882,10 @@ func TestMemoryMergeStackConfiguration(t *testing.T) {
 			}
 		}
 	}
+	// The property-first form of machine_type conflicts as well.
+	if _, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    machine_type: mem-merge=off,type=virt\n    memory_merge: true\n")); err == nil || !strings.Contains(err.Error(), `memory_merge conflicts with "mem-merge=off" in machine_type; set only one`) {
+		t.Fatalf("property-first mem-merge error=%v", err)
+	}
 	if _, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    machine_type: virt,mem-merge=off\n")); err != nil {
 		t.Fatalf("mem-merge in machine_type without memory_merge: %v", err)
 	}
