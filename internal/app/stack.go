@@ -480,8 +480,12 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		for _, binding := range vmstack.SortedKeys(vm.Devices) {
 			configured := vm.Devices[binding]
 			declaration := request.Config.Devices[configured.Source]
-			if declaration.Type == "physical" {
-				resolvedMachine.PhysicalDevices = append(resolvedMachine.PhysicalDevices, domain.PhysicalDeviceAttachment{Name: binding, Source: request.Config.Name + "/" + configured.Source, HostPCIAddress: declaration.HostPCIAddress, PCIAddress: configured.PCIAddress})
+			if declaration.Type == "passthrough" {
+				functions, err := request.Config.PhysicalAttachments(name, binding)
+				if err != nil {
+					return plan, err
+				}
+				resolvedMachine.PhysicalDevices = append(resolvedMachine.PhysicalDevices, functions...)
 				continue
 			}
 			d := devices[configured.Source]
@@ -844,7 +848,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	for _, resource := range order {
 		if resource.Kind == "device" {
 			declaration := config.Devices[resource.Name]
-			if declaration.Type == "physical" {
+			if declaration.Type == "passthrough" {
 				continue
 			}
 			if s.config.Devices == nil {
@@ -874,7 +878,7 @@ func (s stackApplication) prepareDevices(ctx context.Context, config vmstack.Con
 	for _, machine := range vmstack.SortedKeys(config.VMs) {
 		for _, binding := range vmstack.SortedKeys(config.VMs[machine].Devices) {
 			a := config.VMs[machine].Devices[binding]
-			if config.Devices[a.Source].Type == "physical" {
+			if config.Devices[a.Source].Type == "passthrough" {
 				continue
 			}
 			if _, declared := result[a.Source].Descriptor.Ports[a.Port]; !declared {

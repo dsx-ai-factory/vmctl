@@ -144,3 +144,22 @@ func TestPhysicalMigrationPreservesExistingMachine(t *testing.T) {
 		t.Fatalf("migration changed existing machine: %+v", m)
 	}
 }
+
+func TestPhysicalFunctionBundleReservationRollback(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestResource(t, store) })
+	owner := pciMachine("owner", "0000:41:00.1")
+	if err := store.Add(t.Context(), owner); err != nil {
+		t.Fatal(err)
+	}
+	bundle := pciMachine("bundle", "0000:41:00.0")
+	bundle.PhysicalDevices[0].Name = "gpu/graphics"
+	bundle.PhysicalDevices = append(bundle.PhysicalDevices, domain.PhysicalDeviceAttachment{Name: "gpu/audio", Source: "gpu", HostPCIAddress: "0000:41:00.1"})
+	if err := store.Add(t.Context(), bundle); err == nil {
+		t.Fatal("stole occupied audio function")
+	}
+	// A conflict on the second function must not leave the first reserved.
+	if err := store.Add(t.Context(), pciMachine("probe", "0000:41:00.0")); err != nil {
+		t.Fatalf("failed bundle left a reservation: %v", err)
+	}
+}

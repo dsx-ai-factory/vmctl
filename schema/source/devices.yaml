@@ -8,7 +8,8 @@ $defs:
     description: >-
       One device instance, either named at the root or owned by an inline VM
       binding. Repeated definitions create separate instances even for the same
-      package. Exactly one of image or build is required. Package capabilities
+      package. Type defaults to emulated, which requires exactly one of image or build.
+      Passthrough devices instead select host PCI functions without a package. Package capabilities
       determine whether standalone networking, guest attachment, or sharing is supported.
     $comment: >-
       Normalize named and inline forms into one internal device model with the same
@@ -28,9 +29,38 @@ $defs:
       virtual GPUs, distinguish the VM-owned instance from the physical GPU. The
       backend must validate profiles, capacity, allocation, and release. A named
       device does not make an arbitrary guest endpoint shareable.
+      Passthrough requires host-native KVM, exclusive per-function reservations,
+      and complete IOMMU-group ownership by one machine. Validate driver binding
+      and IOMMU membership at deployment; schema validation never inspects sysfs.
+      Persist restoration records for every function before binding any member.
+      Failed startup and teardown restore changed bindings; incomplete cleanup
+      retains recovery records. A logical bundle is not an IOMMU group.
     type: object
     additionalProperties: false
     properties:
+      type:
+        description: >-
+          Device implementation. Omission selects emulated. Passthrough assigns
+          explicitly listed host PCI functions to one machine. Physical is not
+          an alias. Normalized output emits the effective type.
+        enum: [emulated, passthrough]
+        default: emulated
+      host_pci_address:
+        description: >-
+          Single host PCI function for passthrough. Mutually exclusive with functions.
+          This is a host address, independent of the guest attachment address.
+        $ref: '#/$defs/hostPCIAddress'
+      functions:
+        description: >-
+          Named host PCI functions forming one passthrough device, such as GPU
+          graphics and audio. Attach the entire bundle to one machine; no implicit
+          sibling discovery or partial assignment. Names are stable identities.
+        type: object
+        minProperties: 1
+        propertyNames:
+          $ref: 'shared.yaml#/$defs/localName'
+        additionalProperties:
+          $ref: '#/$defs/passthroughFunction'
       image:
         description: >-
           Device package OCI reference with a registry host. This is not a VM boot
@@ -69,9 +99,45 @@ $defs:
       x-metadata:
         description: Metadata for the device instance, separate from VM attachment metadata.
         $ref: 'shared.yaml#/$defs/metadata'
-    oneOf:
-      - required: [image]
-      - required: [build]
+    allOf:
+      - if:
+          required: [type]
+          properties:
+            type: {const: passthrough}
+        then:
+          oneOf:
+            - required: [host_pci_address]
+            - required: [functions]
+          not:
+            anyOf:
+              - required: [image]
+              - required: [build]
+              - required: [parameters]
+              - required: [ports]
+        else:
+          oneOf:
+            - required: [image]
+            - required: [build]
+          not:
+            anyOf:
+              - required: [host_pci_address]
+              - required: [functions]
+
+  hostPCIAddress:
+    description: Lowercase full host PCI address; device slots 00–1f and functions 0–7.
+    type: string
+    pattern: '^[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7](?![\s\S])'
+    examples: ['0000:41:00.0']
+
+  passthroughFunction:
+    description: One explicitly selected host PCI function in a logical device bundle.
+    type: object
+    additionalProperties: false
+    required: [host_pci_address]
+    properties:
+      host_pci_address:
+        description: Host function reserved exclusively for the owning machine.
+        $ref: '#/$defs/hostPCIAddress'
 
   devicePortConnection:
     description: Standalone Ethernet endpoint wiring; support requires a device runtime capability extension.

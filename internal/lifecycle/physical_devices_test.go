@@ -212,3 +212,65 @@ func TestPhysicalRestoreBeforeRestartRuntimeIsCleared(t *testing.T) {
 		})
 	}
 }
+
+func TestPhysicalFunctionBundlePartialBindRecovery(t *testing.T) {
+	machine := physicalMachine()
+	machine.PhysicalDevices[0].Name = "gpu/graphics"
+	machine.PhysicalDevices = append(machine.PhysicalDevices, domain.PhysicalDeviceAttachment{Name: "gpu/audio", HostPCIAddress: "0000:41:00.1"})
+	store := physicalStore(t, machine)
+	bindFailure := errors.New("second function bind failed")
+	host := recordingPCI{
+		plan: func(d []domain.PhysicalDeviceAttachment) ([]domain.PhysicalDeviceAttachment, error) {
+			d = append([]domain.PhysicalDeviceAttachment(nil), d...)
+			for i := range d {
+				d[i].RestoreUnbound = true
+				d[i].DriverOverride = "original"
+			}
+			return d, nil
+		},
+		bind: func(d []domain.PhysicalDeviceAttachment) error {
+			saved, err := store.Resolve(t.Context(), machine.ID)
+			if err != nil {
+				return err
+			}
+			for _, member := range saved.PhysicalDevices {
+				if !member.RestoreUnbound {
+					t.Fatal("bundle binding preceded durable restoration records")
+				}
+			}
+			return bindFailure
+		},
+	}
+	service := transitionService{Store: store, PCI: host}
+	machine, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.preparePhysicalDevices(t.Context(), machine); !errors.Is(err, bindFailure) {
+		t.Fatalf("got %v", err)
+	}
+	restored := false
+	recovery := newMachineRecovery(store, nil, identityObserver{})
+	recovery.PCI = recordingPCI{release: func(d []domain.PhysicalDeviceAttachment) error {
+		if len(d) != 2 || !d[0].RestoreUnbound || !d[1].RestoreUnbound {
+			t.Fatalf("incomplete bundle recovery: %+v", d)
+		}
+		restored = true
+		return nil
+	}}
+	if err := recovery.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restored || saved.Runtime != nil {
+		t.Fatal("partial binding did not recover")
+	}
+	for _, member := range saved.PhysicalDevices {
+		if member.RestoreUnbound {
+			t.Fatal("restored bundle retained pending restore flag")
+		}
+	}
+}

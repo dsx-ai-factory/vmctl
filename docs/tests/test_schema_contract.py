@@ -419,12 +419,38 @@ class SchemaContractTests(unittest.TestCase):
         for binding in (
             {"port": "pci0"},
             {**inline, "source": "_gpu"},
-            {"source": "_gpu"},
             {**named, "parameters": {"profile": "small"}},
             {"device": {"image": "registry.example/devices/gpu:1", "port": "pci0"}},
         ):
             with self.subTest(binding=binding):
                 self.assertInvalid(self.stack(devices={"_gpu": binding}))
+
+    def test_passthrough_device_definitions_and_bindings(self):
+        definition = {"type": "passthrough", "functions": {
+            "_graphics": {"host_pci_address": "0000:41:00.0"},
+            "_audio": {"host_pci_address": "0000:41:00.1"},
+        }}
+        binding = {"device": definition, "functions": {
+            "_graphics": {"pci_address": "0000:03:00.0"},
+            "_audio": {"pci_address": "0000:03:00.1"},
+        }}
+        self.assertValid(self.stack(devices={"_gpu": binding}))
+        # A source's type is resolved by semantic validation, not JSON Schema.
+        self.assertValid(self.stack(devices={"_gpu": {"source": "_gpu"}}))
+        for bad in (
+            {**definition, "type": "physical"},
+            {**definition, "type": "emulated"},
+            {**definition, "host_pci_address": "0000:61:00.0"},
+            {**definition, "parameters": {}},
+            {**definition, "ports": {}},
+            {**definition, "functions": {}},
+            {"type": "passthrough", "host_pci_address": "0000:41:00.8"},
+        ):
+            with self.subTest(definition=bad):
+                self.assertInvalid(self.stack(devices={"_gpu": {"device": bad}}))
+        for extra in ({"port": "pci0"}, {"network": ""}, {"lifecycle": []}, {"pci_address": "0000:03:00.0"}):
+            with self.subTest(extra=extra):
+                self.assertInvalid(self.stack(devices={"_gpu": {**binding, **extra}}))
 
     def test_device_definition_rules_apply_to_root_and_inline_devices(self):
         for definition in (

@@ -9,8 +9,9 @@ Specification version: 0.7 (native devices are a prototype)
 
 Status: accepted description of the current implementation
 
-This document is the normative field reference for files consumed by
-`vm stack`. The [YAML stacks guide](yaml-stacks.md) explains lifecycle and
+This document is the normative field reference for legacy stack formats
+0.1 through 0.7 consumed by `vm stack`. For format 1.0, see the
+[generated schema reference](schema/index.md). The [YAML stacks guide](yaml-stacks.md) explains lifecycle and
 operator workflows; this specification defines the accepted document shape,
 defaults, normalization, and reference rules.
 
@@ -406,27 +407,50 @@ that raw file with host block tooling only while the volume is detached; Vmctl
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
-## Physical PCI devices (0.5–0.7)
+## PCI passthrough devices (0.5–0.7)
 
-Device-capable formats accept `devices.<name>.type` as `emulated` or `physical`.
+Device-capable formats accept `devices.<name>.type` as `emulated` or `passthrough`.
 Omission defaults to `emulated`, preserving existing stack files; normalized
 output emits the effective type. No format-version change is required. Formats
 0.1–0.4 continue to reject device declarations.
 
-A physical declaration requires `host_pci_address`, a lowercase full host PCI
-function address, and forbids `image`, `build`, and `parameters`. An emulated
-declaration forbids `host_pci_address` and retains its existing package rules.
-A physical VM attachment requires `source`, accepts optional guest `pci_address`,
-and forbids `port`, `network`, and `lifecycle`. The host and guest addresses
-identify different PCI topologies. Existing guest address ranges, multifunction
-rules, and the combined 13-attachment PCI limit apply to both device types.
-Automatic placement assigns emulated attachments first and physical attachments
-second, in binding-name order within each type. Explicit guest addresses reserve
-placement before either type receives automatic addresses.
+A passthrough declaration requires either a scalar `host_pci_address` or a nonempty
+`functions` mapping. Each named function contains one `host_pci_address`, a
+lowercase full host PCI function address. The two declaration forms cannot be
+combined, even with empty values. Passthrough declarations forbid `image`, `build`,
+and `parameters`; emulated declarations forbid `host_pci_address` and `functions`.
+
+A passthrough VM attachment requires `source` and attaches every declared function
+of that source to one VM. Scalar devices retain their optional `pci_address`.
+Grouped devices instead accept `functions.<name>.pci_address` for guest placement;
+names must match the declaration. Omitted entries or addresses use automatic
+placement; they do not exclude functions. Grouped attachments cannot set a
+binding-level `pci_address`. All passthrough attachments forbid `port`, `network`,
+and `lifecycle`. The host and guest addresses identify different PCI topologies.
+
+Explicit and saved guest positions take precedence. Automatic placement assigns
+emulated attachments first, then passthrough bindings in name order. Within a
+passthrough bundle, members are ordered by host address and packed into free
+functions of shared guest slots (eight functions per slot, then another slot).
+Explicitly placed members may use different slots; automatic members prefer
+slots already used by their bundle. Every occupied multifunction slot still
+requires function zero. Existing address-range and collision checks apply;
+capacity is bounded by available PCI positions, not a fixed attachment count.
+
+The only supported type values are `emulated` and `passthrough`. `physical` is
+not an alias: stacks from earlier PR revisions must replace `type: physical`
+with `type: passthrough`. Normalized output emits `passthrough`.
+
+Both scalar and grouped passthrough declarations are supported; the existing
+single-function `host_pci_address` and optional guest `pci_address` shape is
+unchanged apart from the type value.
+Normalized grouped output preserves named mappings. Runtime reservations retain
+one record per host address, with stable `binding/function` names and independent
+binding-restore metadata. No additional database migration is required.
 
 This example assigns two separate GPUs, including their companion audio
 functions, to two VMs. Replace the host addresses with the functions present on
-the deployment host. A physical function cannot be shared by the two VMs.
+the deployment host. Each bundle can be attached only once.
 
 ```yaml
 version: "0.7"
@@ -434,17 +458,15 @@ name: dual-gpu
 
 devices:
   gpu-a:
-    type: physical
-    host_pci_address: "0000:01:00.0"
-  audio-a:
-    type: physical
-    host_pci_address: "0000:01:00.1"
+    type: passthrough
+    functions:
+      graphics: {host_pci_address: "0000:01:00.0"}
+      audio: {host_pci_address: "0000:01:00.1"}
   gpu-b:
-    type: physical
-    host_pci_address: "0000:e1:00.0"
-  audio-b:
-    type: physical
-    host_pci_address: "0000:e1:00.1"
+    type: passthrough
+    functions:
+      graphics: {host_pci_address: "0000:e1:00.0"}
+      audio: {host_pci_address: "0000:e1:00.1"}
 
 networks:
   default: {}
@@ -456,16 +478,18 @@ vms:
     cpus: 4
     memory_mib: 8192
     devices:
-      gpu: {source: gpu-a, pci_address: "0000:01:00.0"}
-      audio: {source: audio-a, pci_address: "0000:01:00.1"}
+      gpu:
+        source: gpu-a
+        functions:
+          graphics: {pci_address: "0000:01:00.0"}
+          audio: {pci_address: "0000:01:00.1"}
   node-b:
     image: library/ubuntu-26.04-amd64:latest
     accelerator: kvm
     cpus: 4
     memory_mib: 8192
     devices:
-      gpu: {source: gpu-b, pci_address: "0000:01:00.0"}
-      audio: {source: audio-b, pci_address: "0000:01:00.1"}
+      gpu: {source: gpu-b} # Attach both functions with automatic placement.
 ```
 
 `stack validate` and `stack config` check declaration syntax and duplicate
@@ -486,7 +510,7 @@ access to PCI driver-override and binding files. Ordinary guest GPU drivers
 remain part of the guest image or guest provisioning.
 
 VFIO pins guest system RAM. The daemon's locked-memory allowance must cover the
-RAM of the physical-device guest plus mapping overhead; GPU VRAM is separate.
+RAM of the passthrough guest plus mapping overhead; GPU VRAM is separate.
 For a 24 GiB guest, preview an optional 32 GiB allowance with:
 
 ```sh
@@ -527,15 +551,15 @@ override. Functions already bound to VFIO remain bound to VFIO. Cleanup failures
 retain the restore record for retry. Host drivers are never automatically
 unbound or reprobed.
 
-Each physical address is reserved transactionally within the daemon's selected
+Each host PCI address is reserved transactionally within the daemon's selected
 state directory when its machine is registered. Reservations survive daemon
 restarts and remain held while machines are stopped; machine removal releases
 them. Duplicate declarations and attachments within a stack fail validation;
 another stack or machine in that daemon cannot reserve the same address.
 Reservations do not coordinate separate daemons or state directories. Changing
-physical sources, addresses, or bindings requires machine recreation. Machines
-with physical attachments cannot be cloned. Existing state migrates with no
-physical attachments, leaving emulated devices unchanged.
+passthrough sources, addresses, or bindings requires machine recreation. Machines
+with passthrough attachments cannot be cloned. Existing state migrates with no
+passthrough attachments, leaving emulated devices unchanged.
 
 ## Native devices (0.5–0.7 prototype)
 

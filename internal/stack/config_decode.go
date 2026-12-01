@@ -378,6 +378,16 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
 			key, value := node.Content[index], node.Content[index+1]
+			// Function names are user keys, even when they match schema words
+			// such as "source" or "type". Validate fields inside each member.
+			if key.Value == "functions" && value.Kind == yaml.MappingNode {
+				for i := 1; i < len(value.Content); i += 2 {
+					if err := rejectCoercedStrings(value.Content[i]); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			if stringFields[key.Value] && value.Kind == yaml.ScalarNode && value.Tag != "!!str" {
 				return fmt.Errorf("line %d: field %q must be a string", value.Line, key.Value)
 			}

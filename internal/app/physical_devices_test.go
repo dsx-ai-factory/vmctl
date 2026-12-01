@@ -52,7 +52,7 @@ func TestPhysicalStackPlanningAndRegistration(t *testing.T) {
 		if err := os.Symlink(group, filepath.Join(device, "iommu_group")); err != nil {
 			t.Fatal(err)
 		}
-		config.Devices[key] = vmstack.DeviceConfig{Type: "physical", HostPCIAddress: address}
+		config.Devices[key] = vmstack.DeviceConfig{Type: "passthrough", HostPCIAddress: address}
 		config.VMs[key] = vmstack.VMConfig{Image: "base", Accelerator: "kvm", Devices: map[string]vmstack.VMDeviceConfig{"gpu": {Source: key, PCIAddress: "0000:01:00.0"}}}
 	}
 	resources := vmstack.NewStackService(store, nil)
@@ -91,9 +91,69 @@ func TestPhysicalStackPlanningAndRegistration(t *testing.T) {
 
 func TestPhysicalStackBuildNeedsNoEmulationService(t *testing.T) {
 	application := stackApplication{}
-	config := vmstack.Config{Version: "0.5", Name: "lab", Devices: map[string]vmstack.DeviceConfig{"gpu": {Type: "physical", HostPCIAddress: "0000:41:00.0"}}, VMs: map[string]vmstack.VMConfig{"node": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"gpu": {Source: "gpu"}}}}}
+	config := vmstack.Config{Version: "0.5", Name: "lab", Devices: map[string]vmstack.DeviceConfig{"gpu": {Type: "passthrough", HostPCIAddress: "0000:41:00.0"}}, VMs: map[string]vmstack.VMConfig{"node": {Image: "base", Devices: map[string]vmstack.VMDeviceConfig{"gpu": {Source: "gpu"}}}}}
 	devices, err := application.prepareDevices(t.Context(), config)
 	if err != nil || len(devices) != 0 {
 		t.Fatalf("physical declaration entered emulation package path: %v %v", devices, err)
+	}
+}
+
+func TestPhysicalFunctionBundlePlanningAndRegistration(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	host := physicalpci.Host{Sysfs: filepath.Join(t.TempDir(), "sys")}
+	image := domain.Image{ID: "base-id", Tag: "base", Hash: "sha256:base", Current: true, Arch: "amd64", CPUs: 1, MemoryMiB: 512}
+	if err := store.AddImage(t.Context(), image); err != nil {
+		t.Fatal(err)
+	}
+	group := filepath.Join(host.Sysfs, "kernel/iommu_groups/1")
+	for _, address := range []string{"0000:41:00.0", "0000:41:00.1"} {
+		device := filepath.Join(host.Sysfs, "bus/pci/devices", address)
+		for _, dir := range []string{device, filepath.Join(group, "devices")} {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(group, "devices", address), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(device, "driver_override"), []byte("(null)\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(group, filepath.Join(device, "iommu_group")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := vmstack.Config{Version: "0.7", Name: "lab", Devices: map[string]vmstack.DeviceConfig{"gpu": {Type: "passthrough", Functions: map[string]vmstack.PhysicalFunctionConfig{"graphics": {HostPCIAddress: "0000:41:00.0"}, "audio": {HostPCIAddress: "0000:41:00.1"}}}}, VMs: map[string]vmstack.VMConfig{"node": {Image: "base", Accelerator: "kvm", Devices: map[string]vmstack.VMDeviceConfig{"gpu": {Source: "gpu"}}}}}
+	resources := vmstack.NewStackService(store, nil)
+	application := stackApplication{config: StackServiceConfig{PhysicalPCI: host, HostArchitecture: "amd64", ResolveUpResolved: resources.ResolveUp, ResolveImage: store.ResolveImage}}
+	plan, err := application.prepareUp(t.Context(), StackUpRequest{Config: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := plan.request.Machines["node"]
+	if len(resolved.PhysicalDevices) != 2 || resolved.PhysicalDevices[0].Name != "gpu/graphics" || resolved.PhysicalDevices[1].Name != "gpu/audio" {
+		t.Fatalf("incorrect bundle expansion: %+v", resolved.PhysicalDevices)
+	}
+	runtime := NewStackRuntime(StackRuntimeConfig{Store: store, CreateMachine: func(ctx context.Context, request lifecycle.CreationRequest) (domain.Machine, error) {
+		if err := store.Add(ctx, request.Machine); err != nil {
+			return domain.Machine{}, err
+		}
+		return request.Machine, nil
+	}})
+	created, err := runtime.CreateMachine(t.Context(), resolved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.Resolve(t.Context(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.PhysicalDevices) != 2 || saved.PhysicalDevices[0].PCIGroup() != "physical:gpu" || saved.PhysicalDevices[1].PCIGroup() != "physical:gpu" {
+		t.Fatalf("lost bundle identity: %+v", saved.PhysicalDevices)
 	}
 }
