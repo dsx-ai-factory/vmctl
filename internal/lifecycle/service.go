@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -23,6 +22,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/media"
 	"github.com/NVIDIA/vmctl/internal/network"
+	"github.com/NVIDIA/vmctl/internal/tpmclear"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
@@ -765,5 +765,5 @@ func StageBoundTPMClear(stateDir string, target domain.Machine) error {
 	if err != nil {
 		return err
 	}
-	return swtpm.StageClear(options.StateDirectory)
+	return tpmclear.StageClear(options.StateDirectory)
 }

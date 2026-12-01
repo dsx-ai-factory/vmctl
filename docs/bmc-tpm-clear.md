@@ -15,9 +15,9 @@ using its current TPM state until the next cold start. A guest-only warm reboot
 can leave the emulator running. Restoring saved execution from a checkpoint
 preserves the TPM state and leaves the clear request pending, even though it
 starts a new emulator. On the next cold start, vmctl performs TPM2_Clear before
-starting the guest, including when that start leaves the guest paused. A failure
-blocks startup and leaves the request pending for retry. Repeated pending
-requests coalesce.
+starting the guest, including when that start leaves the guest paused. Clear
+failures block startup and leave the request pending for retry. Repeated
+pending requests coalesce.
 
 Stack snapshots preserve the pending clear alongside the TPM state and restore
 it before loading guest execution, including when transferred to another host.
@@ -35,8 +35,15 @@ failed operation and its underlying cause, and whether the request remains
 pending. Missing executables, permission failures and timeouts include a
 specific recovery hint. Correct the reported host problem and retry the
 machine's cold start; it attempts the pending clear again before booting.
-If clearing succeeded but removing or synchronizing the pending request failed,
-the error identifies that later failure. A subsequent attempt may clear again.
+After the offline emulator exits successfully, vmctl synchronizes the TPM state
+files and their directories before removing the pending request. A failure to
+synchronize state or remove the marker blocks startup and retains the request.
+If removal succeeds but synchronizing its parent directory fails, the marker is
+absent and persistence is unconfirmed. Startup remains blocked; each retry must
+synchronize the parent directory before allowing the guest to run, even when
+the marker is absent. A crash before that synchronization may restore the
+pending marker and cause another clear before boot. Emulator failures include
+bounded stderr so the underlying state, lock, or host-policy error is visible.
 
 Clearing destroys owner-created TPM data and affects access to sealed secrets.
 The TPM retains its endorsement identity and manufacturer certificates.

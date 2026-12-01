@@ -18,11 +18,11 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/architecture"
-	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/hostcheck"
 	"github.com/NVIDIA/vmctl/internal/launch"
 	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/tpmclear"
 )
 
 const (
@@ -469,7 +469,7 @@ func (c *Live) startTPM(ctx context.Context, request StartRequest, runtime Runti
 	// Restoring saved execution must preserve the TPM state the guest froze
 	// against. Leave its clear request pending until a subsequent cold boot.
 	if request.RestoreExecution == "" {
-		if err := swtpm.ApplyPendingClear(ctx, request.TPMStateDir); err != nil {
+		if err := tpmclear.ApplyPendingClear(ctx, request.TPMStateDir); err != nil {
 			return noop, err
 		}
 	}

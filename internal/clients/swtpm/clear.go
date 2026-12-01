@@ -12,88 +12,24 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 
-	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/commandlog"
 )
 
-func syncParent(path string) (result error) {
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, d.Close()) }()
-	return d.Sync()
+type emulatorError struct {
+	cause  error
+	stderr string
 }
 
-// StageClear records a request under the machine lifecycle claim.
-func StageClear(dir string) (result error) {
-	path := dir + ".clear-pending"
-	root, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, root.Close()) }()
-	f, err := root.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	if f != nil {
-		if err := errors.Join(f.Sync(), f.Close()); err != nil {
-			return err
-		}
-	}
-	return syncParent(path)
-}
+func (e *emulatorError) Error() string { return e.cause.Error() + "\nemulator stderr: " + e.stderr }
+func (e *emulatorError) Unwrap() error { return e.cause }
 
-// ApplyPendingClear runs with exclusive ownership of the offline TPM state.
-func ApplyPendingClear(ctx context.Context, dir string) error {
-	path := dir + ".clear-pending"
-	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return clearDiagnostic("pending TPM clear could not be inspected", dir, "unchanged", err)
-	}
-	if err := clearOffline(ctx, dir); err != nil {
-		return clearDiagnostic("pending TPM clear could not be applied", dir, "retained for retry", err)
-	}
-	if err := os.Remove(path); err != nil {
-		return clearDiagnostic("TPM clear succeeded but its pending request could not be removed", dir, "retained for retry", err)
-	}
-	if err := syncParent(path); err != nil {
-		return clearDiagnostic("TPM clear succeeded but request removal could not be synchronized", dir, "removed; persistence unconfirmed", err)
-	}
-	return nil
-}
-
-func clearDiagnostic(summary, dir, pending string, cause error) error {
-	code := diagnostic.CodeUnavailable
-	hint := "resolve the reported problem and retry the machine's cold start"
-	switch {
-	case errors.Is(cause, context.DeadlineExceeded), errors.Is(cause, os.ErrDeadlineExceeded):
-		code = diagnostic.CodeTimeout
-		hint = "check host load and TPM emulator responsiveness, then retry the machine's cold start"
-	case errors.Is(cause, os.ErrPermission):
-		code = diagnostic.CodePermission
-		hint = "check TPM state permissions and host security-policy denials, then retry the machine's cold start"
-	case errors.Is(cause, exec.ErrNotFound):
-		hint = "install swtpm on the host and retry the machine's cold start"
-	}
-	return &diagnostic.Error{
-		Code: code, Summary: summary,
-		Fields: []diagnostic.Field{
-			{Label: "TPM state directory", Value: dir},
-			{Label: "pending request", Value: pending},
-			{Label: "reason", Value: cause.Error()},
-		},
-		Hint: hint, Cause: cause,
-	}
-}
-
-func clearOffline(ctx context.Context, dir string) (result error) {
+// ClearOffline executes the platform-authorized clear sequence against offline TPM state.
+func ClearOffline(ctx context.Context, dir string) (result error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	defer func() {
@@ -116,6 +52,7 @@ func clearOffline(ctx context.Context, dir string) (result error) {
 	// FileConn duplicates the descriptor; release the original even on error.
 	err = errors.Join(err, parent.Close())
 	var cmd *exec.Cmd
+	stderr := commandlog.NewBuffer(8 << 10)
 	if conn != nil {
 		defer func() {
 			// Close the data socket before waiting, so chardev exits normally
@@ -124,6 +61,16 @@ func clearOffline(ctx context.Context, dir string) (result error) {
 			if cmd != nil && cmd.Process != nil {
 				if err := cmd.Wait(); err != nil {
 					result = errors.Join(result, fmt.Errorf("wait for TPM clear emulator: %w", err))
+				}
+				if result != nil {
+					output := stderr.Snapshot()
+					text := string(output.Data)
+					if output.Truncated {
+						text = string(output.Data[:output.PrefixBytes]) + "\n[stderr truncated]\n" + string(output.Data[output.PrefixBytes:])
+					}
+					if text = strings.TrimSpace(text); text != "" {
+						result = &emulatorError{cause: result, stderr: text}
+					}
 				}
 			}
 		}()
@@ -139,6 +86,7 @@ func clearOffline(ctx context.Context, dir string) (result error) {
 	cmd = exec.CommandContext(ctx, "swtpm", "chardev", "--tpm2", "--fd", "3", "--tpmstate", "dir=.", "--flags", "not-need-init,startup-clear")
 	cmd.Dir = dir
 	cmd.ExtraFiles = []*os.File{child}
+	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start TPM clear emulator: %w", err)
 	}

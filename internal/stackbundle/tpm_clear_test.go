@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/tpmclear"
 )
 
 func TestTPMClearRequestSurvivesSnapshotTransfer(t *testing.T) {
@@ -32,7 +32,7 @@ func TestTPMClearRequestSurvivesSnapshotTransfer(t *testing.T) {
 				}
 			}
 			if pending {
-				if err := swtpm.StageClear(tpmDir); err != nil {
+				if err := tpmclear.StageClear(tpmDir); err != nil {
 					t.Fatal(err)
 				}
 			}

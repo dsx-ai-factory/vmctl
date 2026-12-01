@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/vmctl/internal/clients/swtpm"
+	"github.com/NVIDIA/vmctl/internal/tpmclear"
 )
 
 func TestStartTPMRestorePreservesPendingClear(t *testing.T) {
@@ -27,7 +27,7 @@ func TestStartTPMRestorePreservesPendingClear(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := swtpm.StageClear(request.TPMStateDir); err != nil {
+			if err := tpmclear.StageClear(request.TPMStateDir); err != nil {
 				t.Fatal(err)
 			}
 			runner := &swtpmDaemonRunner{t: t}
@@ -40,7 +40,7 @@ func TestStartTPMRestorePreservesPendingClear(t *testing.T) {
 			if len(runner.calls) != 1 {
 				t.Fatalf("restore did not start the TPM emulator: %v", runner.calls)
 			}
-			if _, err := os.Stat(request.TPMStateDir + ".clear-pending"); err != nil {
+			if _, err := os.Stat(tpmclear.PendingPath(request.TPMStateDir)); err != nil {
 				t.Fatalf("restore lost the pending clear: %v", err)
 			}
 			after, err := os.ReadFile(statePath)
@@ -53,7 +53,7 @@ func TestStartTPMRestorePreservesPendingClear(t *testing.T) {
 
 func TestStartTPMColdStartBlocksOnFailedClear(t *testing.T) {
 	directory, request, runtime, config := newTPMStartFixture(t)
-	if err := swtpm.StageClear(request.TPMStateDir); err != nil {
+	if err := tpmclear.StageClear(request.TPMStateDir); err != nil {
 		t.Fatal(err)
 	}
 	// The fixture supplies an existing state directory and bypasses tool
@@ -68,7 +68,7 @@ func TestStartTPMColdStartBlocksOnFailedClear(t *testing.T) {
 	if len(runner.calls) != 0 {
 		t.Fatalf("started an emulator after failed clear: %v", runner.calls)
 	}
-	if _, err := os.Stat(request.TPMStateDir + ".clear-pending"); err != nil {
+	if _, err := os.Stat(tpmclear.PendingPath(request.TPMStateDir)); err != nil {
 		t.Fatalf("failed clear lost its pending request: %v", err)
 	}
 }
@@ -101,12 +101,12 @@ func TestStartTPMColdStartClearsBeforeEmulatorLaunch(t *testing.T) {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("initialize TPM state: %v: %s", err, output)
 	}
-	if err := swtpm.StageClear(request.TPMStateDir); err != nil {
+	if err := tpmclear.StageClear(request.TPMStateDir); err != nil {
 		t.Fatal(err)
 	}
 	// A fresh boot may start paused, too; only saved execution defers a clear.
 	request.LeavePaused = true
-	runner := clearBeforeLaunchRunner{&swtpmDaemonRunner{t: t}, request.TPMStateDir + ".clear-pending"}
+	runner := clearBeforeLaunchRunner{&swtpmDaemonRunner{t: t}, tpmclear.PendingPath(request.TPMStateDir)}
 	live := &Live{Runner: runner, Stat: func(string) (os.FileInfo, error) { return os.Stat(config) }}
 	stop, err := live.startTPM(t.Context(), request, runtime, directory, config)
 	if err != nil {
@@ -148,7 +148,7 @@ func TestTPMStartWithCommaStatePath(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(state, tpmManufacturedFile), []byte(`{"version":1,"ek_certificate":true,"platform_certificate":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := swtpm.StageClear(state); err != nil {
+	if err := tpmclear.StageClear(state); err != nil {
 		t.Fatal(err)
 	}
 	directory, err := os.Open(config)
@@ -168,7 +168,7 @@ func TestTPMStartWithCommaStatePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	if _, err := os.Stat(state + ".clear-pending"); !os.IsNotExist(err) {
+	if _, err := os.Stat(tpmclear.PendingPath(state)); !os.IsNotExist(err) {
 		t.Fatalf("pending clear was not consumed: %v", err)
 	}
 	if _, err := os.Stat(runtime.TPMSocketPath); err != nil {
