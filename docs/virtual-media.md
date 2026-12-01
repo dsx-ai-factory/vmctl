@@ -17,7 +17,7 @@ not partition, format, mount, label, or interpret a filesystem. A BMC adapter
 that accepts individual files is responsible for constructing the complete
 filesystem image before calling this API.
 
-Each upload is limited to 4 GiB. Retained media is limited to eight objects and
+Each BMC upload defaults to a 4 GiB limit. Retained media is limited to eight objects and
 8 GiB per BMC, and 64 objects and 32 GiB across each state directory. The daemon
 reserves the declared size before reading the upload body; concurrent uploads
 and media awaiting deletion count toward these limits. Capacity becomes
@@ -26,6 +26,53 @@ media above a limit remains readable and removable, but new uploads are rejected
 until enough capacity is released. Delete unused media before retrying a rejected
 upload. These limits bound guest consumption; they do not reserve host free space
 or combine usage across separate state directories.
+
+## Import policy
+
+Set `VM_VIRTUAL_MEDIA_POLICY` to a regular JSON file in the daemon's startup
+service environment and in each BMC guest's `/etc/vm/environment`. Deploy identical
+contents to host and guests, then restart the daemon and BMC services. The library
+BMC launcher mounts its guest file read-only into the mock container; the adapter
+inherits that same path. The launcher starts the container only for an absolute
+path without `:` or a newline that names a readable regular file; bmc-mock
+checks the contents at startup, and its service restarts until they are valid.
+
+The daemon and bmc-mock read the file once at startup, but `vm-bmc-virsh`
+reads it on every command. Replace a file atomically (write a new file, then
+rename it over the old one) and restart the services. The container keeps the
+old file until the mock service restarts. An in-place edit reaches the
+adapter's next command but not the running mock, and a partly written file
+fails every adapter command.
+
+```json
+{"schema":"vmctl-virtual-media/v1","max_upload_bytes":8589934592,"import_timeout_seconds":180}
+```
+
+Without a file, the BMC importer defaults to 4 GiB / 30 seconds, and the daemon
+retains its existing 30-minute wire-v1 upload allowance. An explicit policy file
+sets the daemon's `create` upload deadline to `import_timeout_seconds` as well;
+BMC firmware staging keeps the 30-minute allowance. Supported values are
+1–8589934592 bytes and 1–1800 seconds. Invalid files fail startup; unknown,
+duplicate, missing or null fields are rejected. The daemon logs its policy and
+file SHA-256; `vm-bmc-virsh --media-policy` reports the adapter's policy.
+
+For `attach-device`, the insert form of the pinned library bmc-mock, the
+adapter uses one import budget across HTTP download, upload and insertion.
+Failed insertion has a separate five-second cleanup grace. The mock's import
+watchdog allows that grace plus its existing bounded child reaping. An
+`update-device` insert applies the byte cap and keeps its per-request
+deadlines. Non-import commands keep their existing deadlines, but the mock
+runs virsh commands one at a time, so a power command or power poll can wait
+behind an import for up to `import_timeout_seconds` plus ten seconds. Use the
+smallest timeout that fits the image. The daemon independently enforces the
+byte cap and upload deadline.
+
+Aggregate quotas above and native-device upload limits do not change. The
+per-BMC quota counts both drives, so one drive can take at most 8 GiB minus the
+BMC's other retained media, normally the other drive's medium. A state
+directory's 32 GiB holds seven retained images of 4.25 GiB, not eight. The
+adapter downloads the image and removes the drive's previous medium before it
+uploads, so a quota refusal, like any failed upload, leaves that drive empty.
 
 ## Protocol
 
@@ -58,7 +105,7 @@ The response deliberately omits the generated volume name, host storage path,
 and owner UUIDs. Errors contain a safe summary in `error`; detailed structured
 diagnostics remain in the daemon log.
 
-Version 1 accepts images up to 4 GiB and gives an upload at most 30 minutes.
+Version 1 applies the configured BMC upload limit and import timeout.
 There is no streaming or partial-file operation. An incomplete body, checksum
 mismatch, unknown operation, or malformed field fails the request and removes
 the incomplete creation intent.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/mediapolicy"
 )
 
 const (
@@ -32,12 +33,15 @@ type Dialer interface {
 }
 
 type Client struct {
-	Dialer     Dialer
-	HTTPClient HTTPDoer
-	HostCID    uint32
-	Port       uint32
-	MediaPort  uint32
-	Deadline   time.Duration
+	// MediaPolicy bounds virtual media imports. The zero value selects
+	// mediapolicy.Default().
+	MediaPolicy mediapolicy.Policy
+	Dialer      Dialer
+	HTTPClient  HTTPDoer
+	HostCID     uint32
+	Port        uint32
+	MediaPort   uint32
+	Deadline    time.Duration
 	// MediaSlotsPath records which medium backs each BMC virtual media target.
 	// Empty selects a file in the system temporary directory.
 	MediaSlotsPath string

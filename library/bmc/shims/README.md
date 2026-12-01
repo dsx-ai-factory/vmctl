@@ -106,3 +106,10 @@ attachment.
 Reinserting identical content (digest and size) retains the inserted volume and
 its identity. Downloads finish before existing media is removed, so a failed
 download cannot discard the attached provisioning medium.
+
+The optional `VM_VIRTUAL_MEDIA_POLICY` file sets the download size limit
+(4 GiB by default) and the `attach-device` import budget (30 seconds by
+default); an invalid file fails every shim command. `vm-bmc-virsh
+--media-policy` prints the loaded policy and its SHA-256.
+`library/bmc/run-bmc-mock.sh` mounts the file read-only into the bmc-mock
+container. See [import policy](../../../docs/virtual-media.md#import-policy).

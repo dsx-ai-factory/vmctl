@@ -18,9 +18,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/mediapolicy"
 )
 
 const (
@@ -30,7 +32,6 @@ const (
 	mediaProtocolVersion             = 1
 	maximumMediaResponseBytes        = 16 << 10
 	maximumMediaXMLBytes             = 64 << 10
-	maximumMediaUploadBytes   int64  = 4 << 30
 )
 
 type HTTPDoer interface {
@@ -137,6 +138,13 @@ func (c Client) runMediaCommand(ctx context.Context, command mediaCommand) (stri
 		}
 		return renderBlockList(*response.Media, slots), nil
 	case mediaAttach:
+		policy := c.mediaPolicy()
+		if err := policy.Validate(); err != nil {
+			return "", err
+		}
+		c.Deadline = policy.Timeout()
+		ctx, cancel := context.WithTimeout(ctx, c.Deadline)
+		defer cancel()
 		source, target, err := mediaSourceFromXML(command.deviceXML)
 		if err != nil {
 			return "", err
@@ -354,7 +362,11 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media create response is invalid"}
 	}
 	if _, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "insert", MediaID: created.Device.ID}, nil); err != nil {
-		_, cleanupErr := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "destroy", MediaID: created.Device.ID}, nil)
+		cleanupClient := c
+		cleanupClient.Deadline = 5 * time.Second
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupClient.Deadline)
+		defer cancel()
+		_, cleanupErr := cleanupClient.sendMediaRequest(cleanupCtx, mediaRequest{Version: mediaProtocolVersion, Operation: "destroy", MediaID: created.Device.ID}, nil)
 		return errors.Join(err, cleanupErr)
 	}
 	slots[target] = created.Device.ID
@@ -403,6 +415,7 @@ func (c Client) removeListedVirtualMedia(ctx context.Context, media []mediaDevic
 }
 
 func (c Client) downloadVirtualMedia(ctx context.Context, source *url.URL) (path string, size int64, digest string, returnErr error) {
+	maximum := c.mediaPolicy().MaxUploadBytes
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.String(), nil)
 	if err != nil {
 		return "", 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media download request is invalid", Cause: err}
@@ -428,7 +441,7 @@ func (c Client) downloadVirtualMedia(ctx context.Context, source *url.URL) (path
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return "", 0, "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media download was rejected", Fields: []diagnostic.Field{{Label: "HTTP status", Value: response.Status}}}
 	}
-	if response.ContentLength > maximumMediaUploadBytes {
+	if response.ContentLength > maximum {
 		return "", 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media is too large"}
 	}
 	file, err := os.CreateTemp("", "vm-bmc-media-*.img")
@@ -451,11 +464,11 @@ func (c Client) downloadVirtualMedia(ctx context.Context, source *url.URL) (path
 		}
 	}()
 	hash := sha256.New()
-	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, maximumMediaUploadBytes+1))
+	written, err := io.Copy(io.MultiWriter(file, hash), io.LimitReader(response.Body, maximum+1))
 	if err != nil {
 		return "", 0, "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media cannot be downloaded", Cause: err}
 	}
-	if written > maximumMediaUploadBytes {
+	if written > maximum {
 		return "", 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media is too large"}
 	}
 	if response.ContentLength >= 0 && written != response.ContentLength {
@@ -495,12 +508,19 @@ func (c Client) sendMediaRequest(ctx context.Context, request mediaRequest, body
 	if err != nil {
 		return mediaResponse{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media socket cannot be connected", Fields: []diagnostic.Field{{Label: "host vsock endpoint", Value: fmt.Sprintf("%d:%d", hostCID, port)}}, Cause: err}
 	}
+	var closeOnce sync.Once
+	var closeErr error
+	closeConnection := func() { closeOnce.Do(func() { closeErr = connection.Close() }) }
+	stop := context.AfterFunc(requestCtx, closeConnection)
 	defer func() {
-		if closeErr := connection.Close(); closeErr != nil {
+		stop()
+		closeConnection() // sync.Once also waits for an in-flight cancellation close.
+		if closeErr != nil {
 			returnErr = errors.Join(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media socket cannot be closed", Cause: closeErr})
 		}
 	}()
-	if err := connection.SetDeadline(time.Now().Add(deadline)); err != nil {
+	socketDeadline, _ := requestCtx.Deadline()
+	if err := connection.SetDeadline(socketDeadline); err != nil {
 		return mediaResponse{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media socket deadline cannot be set", Cause: err}
 	}
 	if err := json.NewEncoder(connection).Encode(request); err != nil {
@@ -533,4 +553,11 @@ func (c Client) requestDeadline() time.Duration {
 		return c.Deadline
 	}
 	return powerRequestTimeout
+}
+
+func (c Client) mediaPolicy() mediapolicy.Policy {
+	if c.MediaPolicy == (mediapolicy.Policy{}) {
+		return mediapolicy.Default()
+	}
+	return c.MediaPolicy
 }

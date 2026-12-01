@@ -12,7 +12,7 @@ This pin is independent of any controller revision a consumer deploys.
 
 Upstream now supplies all five DPU firmware CLI options and account persistence.
 The former `configurable-dpu-firmware.patch` and `persistent-accounts.patch` have
-been removed. Five downstream patches remain:
+been removed. Six downstream patches remain:
 
 | Patch | Behavior retained | Regression |
 |---|---|---|
@@ -21,6 +21,7 @@ been removed. Five downstream patches remain:
 | [`dpu-config-media.patch`](dpu-config-media.patch) | Expose the DPU's read-only `ConfigCd` with the libvirt backend | Generated DPU media selection |
 | [`boot-once-virtual-media.patch`](boot-once-virtual-media.patch) | Boot an exact inserted medium through the VM adapter | Identity checks, retry states, cancellation and boot failures, and Redfish-to-actor completion |
 | [`hpe-warm-reset.patch`](hpe-warm-reset.patch) | Translate HPE `GracefulRestart` to backend `ForceRestart` | HPE host, Dell host, and BlueField-in-HPE reset/shutdown semantics |
+| [`virtual-media-policy.patch`](virtual-media-policy.patch) | Apply `VM_VIRTUAL_MEDIA_POLICY` to the import watchdog only; retain bounded child cleanup | Strict policy parsing, import timeout, and unchanged non-import deadline |
 
 The boot-order adaptations are scoped to `vm:///system`. Native libvirt retains
 upstream's reset/reboot behavior. The mock's asynchronous actor owns backend
@@ -82,7 +83,7 @@ password changed.
 
 ## Build and test
 
-[`build.sh`](build.sh) verifies the archive digest, applies the five patches with
+[`build.sh`](build.sh) verifies the archive digest, applies the six patches with
 fuzz disabled, and builds the OCI image. [`image-reference.sh`](image-reference.sh)
 derives the default tag from the commit with a fixed `-vm` suffix:
 
@@ -102,6 +103,11 @@ and run the regressions. The library build derives its local container reference
 parent image that packages the BMC, then its children; building a child does not
 rebuild changed parent source. Patch-only changes retain the same tag, so
 existing guests may still hold an older locally cached image.
+
+The import policy covers only the `attach-device` insert that this pin sends.
+Newer revisions insert with `update-device`; when the pin moves to one, give
+the adapter's `update-device` insert the same import budget
+(`../shims/virsh/internal/media.go`), which today applies only the byte cap.
 
 
 The BMC VM build uses `build.sh IMAGE_REFERENCE --archive OUTPUT.tar`. This
