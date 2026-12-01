@@ -48,6 +48,9 @@ func Parse(value string) (Address, error) {
 }
 
 type Device struct {
+	// Group packs automatically placed members into shared multifunction slots.
+	// Explicit and saved positions always take precedence.
+	Group         string
 	ID, Requested string
 	VFs           int
 }
@@ -334,10 +337,55 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 		busKinds[b.Number] = b.Expander || b.Multislot
 		expanderRoots[b.Number] = b.Expander
 	}
+	groupSlots := make(map[string][]Address)
+	rememberGroup := func(group string, address Address) {
+		if group == "" {
+			return
+		}
+		address.Function = 0
+		if !slices.Contains(groupSlots[group], address) {
+			groupSlots[group] = append(groupSlots[group], address)
+		}
+	}
+	for _, d := range devices {
+		if assignment, ok := requested[d.ID]; ok {
+			rememberGroup(d.Group, assignment.Address)
+		} else if assignment, ok := retained[d.ID]; ok {
+			rememberGroup(d.Group, assignment.Address)
+		}
+	}
 	for _, d := range devices {
 		assignment, found := requested[d.ID]
 		if !found {
 			assignment, found = retained[d.ID]
+		}
+		if !found && d.Group != "" {
+			// Fill missing function-zero positions before packing other holes.
+			// A bundle may explicitly span several multifunction slots.
+			for _, zeroOnly := range []bool{true, false} {
+				for _, slot := range groupSlots[d.Group] {
+					limit := 8
+					if zeroOnly {
+						limit = 1
+					}
+					for function := 0; function < limit; function++ {
+						address := slot
+						address.Function = function
+						if _, occupied := used[address]; occupied {
+							continue
+						}
+						used[address] = d.ID
+						assignment, found = Assignment{ID: d.ID, Address: address}, true
+						break
+					}
+					if found {
+						break
+					}
+				}
+				if found {
+					break
+				}
+			}
 		}
 		if !found {
 			for bus := 1; bus <= 255 && !found; bus++ {
@@ -369,6 +417,7 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 		if expanderRoots[assignment.Address.Bus] || !exists || !expander && assignment.Address.Slot != 0 {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "PCI request is incompatible with the saved bus topology", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "device", Value: d.ID}, {Label: "PCI address", Value: assignment.Address.String()}}, Hint: "recreate the machine to change its bus topology"}
 		}
+		rememberGroup(d.Group, assignment.Address)
 		result.Devices = append(result.Devices, assignment)
 	}
 	for i, d := range devices {

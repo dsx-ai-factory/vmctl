@@ -6,7 +6,6 @@ package stack
 import (
 	"context"
 	"fmt"
-	"github.com/NVIDIA/vmctl/internal/physicalpci"
 	"maps"
 	"os"
 	"reflect"
@@ -21,19 +20,35 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+type PhysicalFunctionConfig struct {
+	HostPCIAddress string `yaml:"host_pci_address"`
+}
+type VMFunctionConfig struct {
+	PCIAddress string `yaml:"pci_address,omitempty"`
+}
+
 type DeviceConfig struct {
-	Type           string            `yaml:"type,omitempty"`
-	HostPCIAddress string            `yaml:"host_pci_address,omitempty"`
-	Parameters     map[string]string `yaml:"parameters,omitempty"`
-	Build          string            `yaml:"build,omitempty"`
-	Image          string            `yaml:"image,omitempty"`
+	Functions      map[string]PhysicalFunctionConfig `yaml:"functions,omitempty"`
+	Type           string                            `yaml:"type,omitempty"`
+	HostPCIAddress string                            `yaml:"host_pci_address,omitempty"`
+	Parameters     map[string]string                 `yaml:"parameters,omitempty"`
+	Build          string                            `yaml:"build,omitempty"`
+	Image          string                            `yaml:"image,omitempty"`
 }
 type VMDeviceConfig struct {
-	Network    string   `yaml:"network,omitempty"`
-	PCIAddress string   `yaml:"pci_address,omitempty"`
-	Lifecycle  []string `yaml:"lifecycle,omitempty"`
-	Source     string   `yaml:"source"`
-	Port       string   `yaml:"port,omitempty"`
+	Functions  map[string]VMFunctionConfig `yaml:"functions,omitempty"`
+	Network    string                      `yaml:"network,omitempty"`
+	PCIAddress string                      `yaml:"pci_address,omitempty"`
+	Lifecycle  []string                    `yaml:"lifecycle,omitempty"`
+	Source     string                      `yaml:"source"`
+	Port       string                      `yaml:"port,omitempty"`
+}
+
+func validateDeviceType(name, kind string) error {
+	if kind != "" && kind != "emulated" && kind != "passthrough" {
+		return deviceConfigError(name, "device type must be passthrough or emulated")
+	}
+	return nil
 }
 
 func (c Config) validateDevices() error {
@@ -46,21 +61,32 @@ func (c Config) validateDevices() error {
 		if !device.ValidName(name) {
 			return fmt.Errorf("device %q requires a valid local name", name)
 		}
-		if configured.Type != "" && configured.Type != "emulated" && configured.Type != "physical" {
-			return deviceConfigError(name, "device type must be physical or emulated")
+		if err := validateDeviceType(name, configured.Type); err != nil {
+			return err
 		}
-		if configured.Type == "physical" {
-			if err := physicalpci.ValidateAddress(configured.HostPCIAddress); err != nil {
+		if configured.Type == "passthrough" {
+			if configured.Build != "" || configured.Image != "" || len(configured.Parameters) != 0 {
+				return deviceConfigError(name, "passthrough devices cannot declare build, image, or parameters")
+			}
+			functions, err := configured.physicalFunctions(name)
+			if err != nil {
 				return err
 			}
-			if configured.Build != "" || configured.Image != "" || len(configured.Parameters) != 0 {
-				return deviceConfigError(name, "physical devices cannot declare build, image, or parameters")
+			for _, function := range SortedKeys(functions) {
+				address := functions[function].HostPCIAddress
+				ownerName := name
+				if function != "" {
+					ownerName += "/" + function
+				}
+				if owner, exists := hostOwners[address]; exists {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host PCI address is declared more than once", Fields: []diagnostic.Field{{Label: "device", Value: ownerName}, {Label: "existing device", Value: owner}, {Label: "host PCI address", Value: address}}}
+				}
+				hostOwners[address] = ownerName
 			}
-			if owner, exists := hostOwners[configured.HostPCIAddress]; exists {
-				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host PCI address is declared more than once", Fields: []diagnostic.Field{{Label: "device", Value: name}, {Label: "existing device", Value: owner}, {Label: "host PCI address", Value: configured.HostPCIAddress}}}
-			}
-			hostOwners[configured.HostPCIAddress] = name
 			continue
+		}
+		if configured.Functions != nil {
+			return deviceConfigError(name, "emulated devices cannot declare functions")
 		}
 		if configured.HostPCIAddress != "" {
 			return deviceConfigError(name, "emulated devices cannot declare host_pci_address")
@@ -90,16 +116,35 @@ func (c Config) validateDevices() error {
 		addresses := map[pciplan.Address]string{}
 		byBinding := map[string]pciplan.Address{}
 		for _, binding := range SortedKeys(vm.Devices) {
-			if address := vm.Devices[binding].PCIAddress; address != "" {
+			attachment := vm.Devices[binding]
+			placements := map[string]string{binding: attachment.PCIAddress}
+			declaration := c.Devices[attachment.Source]
+			if declaration.Type == "passthrough" {
+				functions, err := c.PhysicalAttachments(name, binding)
+				if err != nil {
+					return err
+				}
+				placements = make(map[string]string)
+				for _, function := range functions {
+					placements[function.Name] = function.PCIAddress
+				}
+			} else if attachment.Functions != nil {
+				return deviceConfigError(attachment.Source, "emulated attachments cannot declare functions")
+			}
+			for _, member := range SortedKeys(placements) {
+				address := placements[member]
+				if address == "" {
+					continue
+				}
 				parsed, err := pciplan.Parse(address)
 				if err != nil {
-					return fmt.Errorf("VM %q attachment %q: %w", name, binding, err)
+					return fmt.Errorf("VM %q attachment %q: %w", name, member, err)
 				}
 				if owner, ok := addresses[parsed]; ok {
-					return pciplan.Collision(name, parsed, binding, owner)
+					return pciplan.Collision(name, parsed, member, owner)
 				}
-				addresses[parsed] = binding
-				byBinding[binding] = parsed
+				addresses[parsed] = member
+				byBinding[member] = parsed
 			}
 		}
 		for _, binding := range SortedKeys(byBinding) {
@@ -107,7 +152,7 @@ func (c Config) validateDevices() error {
 			if address.Function != 0 {
 				zero := address
 				zero.Function = 0
-				if _, ok := addresses[zero]; !ok {
+				if _, ok := addresses[zero]; !ok && !hasAutomaticPhysicalFunction(c, vm, binding) {
 					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "PCI function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: name}, {Label: "device", Value: binding}, {Label: "expected PCI address", Value: zero.String()}}, Hint: "assign function zero before using other functions of the same slot"}
 				}
 			}
@@ -132,13 +177,13 @@ func (c Config) validateDevices() error {
 			if _, ok := c.Devices[attachment.Source]; !ok {
 				return fmt.Errorf("VM %q references unknown device %q", name, attachment.Source)
 			}
-			if c.Devices[attachment.Source].Type == "physical" {
+			if c.Devices[attachment.Source].Type == "passthrough" {
 				if attachment.Port != "" || attachment.Network != "" || len(attachment.Lifecycle) != 0 {
-					return deviceConfigError(attachment.Source, "physical attachments cannot declare port, network, or lifecycle")
+					return deviceConfigError(attachment.Source, "passthrough attachments cannot declare port, network, or lifecycle")
 				}
 				key := attachment.Source
 				if owner, exists := owners[key]; exists {
-					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "physical device is attached more than once", Fields: []diagnostic.Field{{Label: "device", Value: key}, {Label: "VM", Value: name}, {Label: "existing VM", Value: owner}}}
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "passthrough device is attached more than once", Fields: []diagnostic.Field{{Label: "device", Value: key}, {Label: "VM", Value: name}, {Label: "existing VM", Value: owner}}}
 				}
 				owners[key] = name
 				continue
@@ -301,17 +346,25 @@ func samePhysicalAttachments(a, b []domain.PhysicalDeviceAttachment) bool {
 }
 
 // Inspect key presence as well as values: empty package or port fields are
-// still invalid on a physical declaration or attachment.
+// still invalid on a passthrough declaration or attachment.
 func validatePhysicalFieldPresence(document *yaml.Node, config Config) error {
 	if len(document.Content) == 0 {
 		return nil
 	}
 	root := document.Content[0]
+	for _, name := range SortedKeys(config.Devices) {
+		if err := validateDeviceType(name, config.Devices[name].Type); err != nil {
+			return err
+		}
+	}
+	if err := validateFunctionFieldPresence(root, config); err != nil {
+		return err
+	}
 	declarations := stackMappingValue(root, "devices")
 	if declarations != nil {
 		for i := 0; i+1 < len(declarations.Content); i += 2 {
 			name, declaration := declarations.Content[i].Value, declarations.Content[i+1]
-			if config.Devices[name].Type != "physical" {
+			if config.Devices[name].Type != "passthrough" {
 				if stackMappingValue(declaration, "host_pci_address") != nil {
 					return deviceConfigError(name, "emulated devices cannot declare host_pci_address")
 				}
@@ -319,7 +372,7 @@ func validatePhysicalFieldPresence(document *yaml.Node, config Config) error {
 			}
 			for _, field := range []string{"build", "image", "parameters"} {
 				if stackMappingValue(declaration, field) != nil {
-					return deviceConfigError(name, "physical devices cannot declare build, image, or parameters")
+					return deviceConfigError(name, "passthrough devices cannot declare build, image, or parameters")
 				}
 			}
 		}
@@ -337,12 +390,12 @@ func validatePhysicalFieldPresence(document *yaml.Node, config Config) error {
 		for j := 0; j+1 < len(bindings.Content); j += 2 {
 			binding, attachment := bindings.Content[j].Value, bindings.Content[j+1]
 			source := config.VMs[name].Devices[binding].Source
-			if config.Devices[source].Type != "physical" {
+			if config.Devices[source].Type != "passthrough" {
 				continue
 			}
 			for _, field := range []string{"port", "network", "lifecycle"} {
 				if stackMappingValue(attachment, field) != nil {
-					return deviceConfigError(source, "physical attachments cannot declare port, network, or lifecycle")
+					return deviceConfigError(source, "passthrough attachments cannot declare port, network, or lifecycle")
 				}
 			}
 		}

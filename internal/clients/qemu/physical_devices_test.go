@@ -79,3 +79,21 @@ func TestPhysicalLayoutRetainsAssignmentsAcrossReorder(t *testing.T) {
 		}
 	}
 }
+
+func TestPhysicalFunctionBundleAutomaticCommand(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			r := StartRequest{Architecture: arch, PhysicalDevices: []PhysicalDevice{{HostPCIAddress: "0000:41:00.0", Group: "physical:gpu"}, {HostPCIAddress: "0000:41:00.1", Group: "physical:gpu"}}}
+			_, args, err := commandForHostKVM(r, Runtime{}, arch, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			for _, want := range []string{"host=0000:41:00.0,bus=vm-pci-bus-1,addr=0x0.0,multifunction=on", "host=0000:41:00.1,bus=vm-pci-bus-1,addr=0x0.1,multifunction=on"} {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("missing %s: %s", want, joined)
+				}
+			}
+		})
+	}
+}

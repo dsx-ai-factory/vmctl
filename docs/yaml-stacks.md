@@ -21,9 +21,10 @@ placement or pairing metadata, and Vmctl does not synchronize the files. See the
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
 Device stacks declare version 0.5, 0.6, or 0.7 at the document root.
-Physical PCI passthrough uses `type: physical` and `host_pci_address` on a
+Physical PCI passthrough uses `type: passthrough` with either `host_pci_address`
+or a named `functions` mapping (for example, GPU graphics and audio) on a
 top-level device declaration; existing device packages default to
-`type: emulated`. See the [physical PCI device specification](stack-file-specification.md#physical-pci-devices-0507)
+`type: emulated`. See the [PCI passthrough specification](stack-file-specification.md#pci-passthrough-devices-0507)
 for a two-VM GPU stack, host preparation, and exclusive reservations.
 Format 0.6 supports an explicit empty NIC list; format 0.7 adds VM image
 publishing and deployment without VM build sources. Existing formats 0.1–0.6

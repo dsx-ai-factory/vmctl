@@ -10,6 +10,7 @@ import (
 )
 
 type PhysicalDevice struct {
+	Group          string
 	HostPCIAddress string
 	PCIAddress     string
 }

@@ -5,6 +5,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
 	"github.com/NVIDIA/vmctl/pkg/device"
@@ -98,4 +99,14 @@ type PhysicalDeviceAttachment struct {
 	PCIAddress     string `json:"pci_address,omitempty"`
 	RestoreUnbound bool   `json:"-"`
 	DriverOverride string `json:"-"`
+}
+
+// PCIGroup identifies the logical bundle encoded in a grouped attachment name.
+// Scalar attachments retain their existing independent placement behavior.
+func (d PhysicalDeviceAttachment) PCIGroup() string {
+	binding, _, grouped := strings.Cut(d.Name, "/")
+	if !grouped {
+		return ""
+	}
+	return "physical:" + binding
 }
