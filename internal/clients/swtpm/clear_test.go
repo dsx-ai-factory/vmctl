@@ -14,6 +14,15 @@ import (
 )
 
 func TestClearPreservesEndorsementIdentity(t *testing.T) {
+	for _, name := range []string{"tpm", "tpm,with-comma"} {
+		t.Run(name, func(t *testing.T) {
+			testClearPreservesEndorsementIdentity(t, name)
+		})
+	}
+}
+
+func testClearPreservesEndorsementIdentity(t *testing.T, stateName string) {
+	t.Helper()
 	for _, name := range []string{"swtpm", "tpm2_createprimary", "tpm2_nvdefine", "tpm2_getcap"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Skip(name + " unavailable")
@@ -25,14 +34,15 @@ func TestClearPreservesEndorsementIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(root)
-	dir := filepath.Join(root, "tpm")
+	dir := filepath.Join(root, stateName)
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(root, "sock")
 	snapshot := func(before bool) []byte {
 		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-		cmd := exec.CommandContext(ctx, "swtpm", "socket", "--tpm2", "--tpmstate", "dir="+dir, "--server", "type=unixio,path="+socket, "--ctrl", "type=unixio,path="+socket+".ctrl", "--flags", "not-need-init,startup-clear")
+		cmd := exec.CommandContext(ctx, "swtpm", "socket", "--tpm2", "--tpmstate", "dir=.", "--server", "type=unixio,path="+socket, "--ctrl", "type=unixio,path="+socket+".ctrl", "--flags", "not-need-init,startup-clear")
+		cmd.Dir = dir
 		if err := cmd.Start(); err != nil {
 			cancel()
 			t.Fatal(err)

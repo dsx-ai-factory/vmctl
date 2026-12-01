@@ -18,19 +18,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func syncParent(path string) error {
+func syncParent(path string) (result error) {
 	d, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	defer d.Close()
+	defer func() { result = errors.Join(result, d.Close()) }()
 	return d.Sync()
 }
 
 // StageClear records a request under the machine lifecycle claim.
-func StageClear(dir string) error {
+func StageClear(dir string) (result error) {
 	path := dir + ".clear-pending"
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, root.Close()) }()
+	f, err := root.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -68,26 +73,44 @@ func clearOffline(ctx context.Context, dir string) (result error) {
 	}
 	parent := os.NewFile(uintptr(pair[0]), "TPM client")
 	child := os.NewFile(uintptr(pair[1]), "TPM emulator")
-	defer child.Close()
+	defer func() {
+		if child != nil {
+			result = errors.Join(result, child.Close())
+		}
+	}()
 	conn, err := net.FileConn(parent)
-	parent.Close()
+	// FileConn duplicates the descriptor; release the original even on error.
+	err = errors.Join(err, parent.Close())
+	var cmd *exec.Cmd
+	if conn != nil {
+		defer func() {
+			// Close the data socket before waiting, so chardev exits normally
+			// even when AppArmor restricts signals to the emulator.
+			result = errors.Join(result, conn.Close())
+			if cmd != nil && cmd.Process != nil {
+				result = errors.Join(result, cmd.Wait())
+			}
+		}()
+	}
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "swtpm", "chardev", "--tpm2", "--fd", "3", "--tpmstate", "dir="+dir, "--flags", "not-need-init,startup-clear")
+	// Keep the state path out of swtpm's comma-separated option syntax.
+	cmd = exec.CommandContext(ctx, "swtpm", "chardev", "--tpm2", "--fd", "3", "--tpmstate", "dir=.", "--flags", "not-need-init,startup-clear")
+	cmd.Dir = dir
 	cmd.ExtraFiles = []*os.File{child}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	child.Close()
-	// Closing the data socket makes chardev exit normally, including on
-	// hosts whose AppArmor profile restricts signals to the emulator.
-	defer func() { result = errors.Join(result, conn.Close(), cmd.Wait()) }()
+	err = child.Close()
+	child = nil
+	if err != nil {
+		return err
+	}
 	// TPM2_Clear with TPM_RH_PLATFORM and an empty TPM_RS_PW authorization.
 	clear := []byte{0x80, 2, 0, 0, 0, 27, 0, 0, 1, 0x26, 0x40, 0, 0, 0x0c, 0, 0, 0, 9, 0x40, 0, 0, 9, 0, 0, 0, 0, 0}
 	if err := transaction(conn, clear); err != nil {
