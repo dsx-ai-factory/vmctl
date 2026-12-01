@@ -6,24 +6,36 @@ package swtpm
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func TestClearPreservesEndorsementIdentity(t *testing.T) {
-	for _, name := range []string{"tpm", "tpm,with-comma"} {
-		t.Run(name, func(t *testing.T) {
-			testClearPreservesEndorsementIdentity(t, name)
+	for _, tc := range []struct {
+		name          string
+		clearDisabled bool
+	}{{"tpm", false}, {"tpm,with-comma", false}, {"clear-disabled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			testClearPreservesEndorsementIdentity(t, tc.name, tc.clearDisabled)
 		})
 	}
 }
 
-func testClearPreservesEndorsementIdentity(t *testing.T, stateName string) {
+func testClearPreservesEndorsementIdentity(t *testing.T, stateName string, clearDisabled bool) {
 	t.Helper()
-	for _, name := range []string{"swtpm", "tpm2_createprimary", "tpm2_nvdefine", "tpm2_getcap"} {
+	tools := []string{"swtpm", "tpm2_createprimary", "tpm2_nvdefine", "tpm2_getcap"}
+	if clearDisabled {
+		tools = append(tools, "tpm2_clearcontrol")
+	}
+	for _, name := range tools {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Skip(name + " unavailable")
 		}
@@ -67,6 +79,21 @@ func testClearPreservesEndorsementIdentity(t *testing.T, stateName string) {
 		}
 		if before {
 			run("tpm2_nvdefine", "0x1500016", "-C", "o", "-s", "8")
+			if clearDisabled {
+				// The guest's lockout authority can disable clearing; the BMC's
+				// offline platform authority must re-enable it before clearing.
+				run("tpm2_clearcontrol", "-C", "l", "s")
+			}
+		}
+		if clearDisabled {
+			properties := run("tpm2_getcap", "properties-variable")
+			want := "disableClear: 0"
+			if before {
+				want = "disableClear: 1"
+			}
+			if !strings.Contains(strings.Join(strings.Fields(string(properties)), " "), want) {
+				t.Fatalf("expected %s in permanent properties: %s", want, properties)
+			}
 		}
 		handles := run("tpm2_getcap", "handles-nv-index")
 		if bytes.Contains(bytes.ToLower(handles), []byte("1500016")) != before {
@@ -98,6 +125,9 @@ func testClearPreservesEndorsementIdentity(t *testing.T, stateName string) {
 
 func TestFailedClearRetainsRequest(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tpm")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := ApplyPendingClear(t.Context(), dir); err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +135,43 @@ func TestFailedClearRetainsRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	if err := ApplyPendingClear(t.Context(), dir); err == nil {
-		t.Fatal("clear succeeded without emulator")
+	err := ApplyPendingClear(t.Context(), dir)
+	var diag *diagnostic.Error
+	if !errors.As(err, &diag) || diag.Code != diagnostic.CodeUnavailable || !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("missing-emulator failure lost its classification or cause: %v", err)
+	}
+	want := fmt.Sprintf("pending TPM clear could not be applied\n  TPM state directory: %s\n  pending request: retained for retry\n  reason: start TPM clear emulator: exec: \"swtpm\": executable file not found in $PATH\n  hint: install swtpm on the host and retry the machine's cold start", dir)
+	if err.Error() != want {
+		t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
 	}
 	if _, err := os.Stat(dir + ".clear-pending"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClearDiagnosticPreservesFailureDetails(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+		code  diagnostic.Code
+		hint  string
+	}{
+		{"deadline", context.DeadlineExceeded, diagnostic.CodeTimeout, "check host load and TPM emulator responsiveness, then retry the machine's cold start"},
+		{"socket deadline", os.ErrDeadlineExceeded, diagnostic.CodeTimeout, "check host load and TPM emulator responsiveness, then retry the machine's cold start"},
+		{"permission", os.ErrPermission, diagnostic.CodePermission, "check TPM state permissions and host security-policy denials, then retry the machine's cold start"},
+		{"TPM rejection", errors.New("TPM2_Clear: TPM returned 0x120"), diagnostic.CodeUnavailable, "resolve the reported problem and retry the machine's cold start"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := fmt.Errorf("offline clear: %w", tc.cause)
+			err := clearDiagnostic("pending TPM clear could not be applied", "/state/tpm", "retained for retry", cause)
+			var diag *diagnostic.Error
+			if !errors.As(err, &diag) || diag.Code != tc.code || !errors.Is(err, tc.cause) {
+				t.Fatalf("failure classification or cause was lost: %v", err)
+			}
+			want := "pending TPM clear could not be applied\n  TPM state directory: /state/tpm\n  pending request: retained for retry\n  reason: " + cause.Error() + "\n  hint: " + tc.hint
+			if err.Error() != want {
+				t.Fatalf("diagnostic = %q, want %q", err.Error(), want)
+			}
+		})
 	}
 }

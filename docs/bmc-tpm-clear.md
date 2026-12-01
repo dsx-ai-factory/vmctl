@@ -19,5 +19,18 @@ starting the guest, including when that start leaves the guest paused. A failure
 blocks startup and leaves the request pending for retry. Repeated pending
 requests coalesce.
 
+The offline helper uses platform authorization to send TPM2_ClearControl(NO),
+then TPM2_Clear and TPM2_Shutdown. This enables the requested clear even if the
+guest previously set the TPM's disableClear flag. A failure to re-enable clearing
+blocks startup and leaves the clear request pending for retry.
+
+If a clear fails, the startup error identifies the TPM state directory, the
+failed operation and its underlying cause, and whether the request remains
+pending. Missing executables, permission failures and timeouts include a
+specific recovery hint. Correct the reported host problem and retry the
+machine's cold start; it attempts the pending clear again before booting.
+If clearing succeeded but removing or synchronizing the pending request failed,
+the error identifies that later failure. A subsequent attempt may clear again.
+
 Clearing destroys owner-created TPM data and affects access to sealed secrets.
 The TPM retains its endorsement identity and manufacturer certificates.

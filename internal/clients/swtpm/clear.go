@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 func syncParent(path string) (result error) {
@@ -53,20 +55,52 @@ func ApplyPendingClear(ctx context.Context, dir string) error {
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return err
+		return clearDiagnostic("pending TPM clear could not be inspected", dir, "unchanged", err)
 	}
 	if err := clearOffline(ctx, dir); err != nil {
-		return fmt.Errorf("clear pending vTPM: %w", err)
+		return clearDiagnostic("pending TPM clear could not be applied", dir, "retained for retry", err)
 	}
 	if err := os.Remove(path); err != nil {
-		return err
+		return clearDiagnostic("TPM clear succeeded but its pending request could not be removed", dir, "retained for retry", err)
 	}
-	return syncParent(path)
+	if err := syncParent(path); err != nil {
+		return clearDiagnostic("TPM clear succeeded but request removal could not be synchronized", dir, "removed; persistence unconfirmed", err)
+	}
+	return nil
+}
+
+func clearDiagnostic(summary, dir, pending string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	hint := "resolve the reported problem and retry the machine's cold start"
+	switch {
+	case errors.Is(cause, context.DeadlineExceeded), errors.Is(cause, os.ErrDeadlineExceeded):
+		code = diagnostic.CodeTimeout
+		hint = "check host load and TPM emulator responsiveness, then retry the machine's cold start"
+	case errors.Is(cause, os.ErrPermission):
+		code = diagnostic.CodePermission
+		hint = "check TPM state permissions and host security-policy denials, then retry the machine's cold start"
+	case errors.Is(cause, exec.ErrNotFound):
+		hint = "install swtpm on the host and retry the machine's cold start"
+	}
+	return &diagnostic.Error{
+		Code: code, Summary: summary,
+		Fields: []diagnostic.Field{
+			{Label: "TPM state directory", Value: dir},
+			{Label: "pending request", Value: pending},
+			{Label: "reason", Value: cause.Error()},
+		},
+		Hint: hint, Cause: cause,
+	}
 }
 
 func clearOffline(ctx context.Context, dir string) (result error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	defer func() {
+		if result != nil && ctx.Err() != nil {
+			result = errors.Join(result, ctx.Err())
+		}
+	}()
 	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return err
@@ -88,7 +122,9 @@ func clearOffline(ctx context.Context, dir string) (result error) {
 			// even when AppArmor restricts signals to the emulator.
 			result = errors.Join(result, conn.Close())
 			if cmd != nil && cmd.Process != nil {
-				result = errors.Join(result, cmd.Wait())
+				if err := cmd.Wait(); err != nil {
+					result = errors.Join(result, fmt.Errorf("wait for TPM clear emulator: %w", err))
+				}
 			}
 		}()
 	}
@@ -104,20 +140,29 @@ func clearOffline(ctx context.Context, dir string) (result error) {
 	cmd.Dir = dir
 	cmd.ExtraFiles = []*os.File{child}
 	if err := cmd.Start(); err != nil {
-		return err
+		return fmt.Errorf("start TPM clear emulator: %w", err)
 	}
 	err = child.Close()
 	child = nil
 	if err != nil {
 		return err
 	}
+	// TPM2_ClearControl(NO) with TPM_RH_PLATFORM and empty TPM_RS_PW
+	// authorization re-enables clearing if the guest disabled it.
+	clearControl := []byte{0x80, 2, 0, 0, 0, 28, 0, 0, 1, 0x27, 0x40, 0, 0, 0x0c, 0, 0, 0, 9, 0x40, 0, 0, 9, 0, 0, 0, 0, 0, 0}
+	if err := transaction(conn, clearControl); err != nil {
+		return fmt.Errorf("TPM2_ClearControl(NO): %w", err)
+	}
 	// TPM2_Clear with TPM_RH_PLATFORM and an empty TPM_RS_PW authorization.
 	clear := []byte{0x80, 2, 0, 0, 0, 27, 0, 0, 1, 0x26, 0x40, 0, 0, 0x0c, 0, 0, 0, 9, 0x40, 0, 0, 9, 0, 0, 0, 0, 0}
 	if err := transaction(conn, clear); err != nil {
-		return err
+		return fmt.Errorf("TPM2_Clear: %w", err)
 	}
 	// TPM2_Shutdown(TPM_SU_CLEAR) completes before releasing the state lock.
-	return transaction(conn, []byte{0x80, 1, 0, 0, 0, 12, 0, 0, 1, 0x45, 0, 0})
+	if err := transaction(conn, []byte{0x80, 1, 0, 0, 0, 12, 0, 0, 1, 0x45, 0, 0}); err != nil {
+		return fmt.Errorf("TPM2_Shutdown: %w", err)
+	}
+	return nil
 }
 
 func transaction(conn net.Conn, command []byte) error {

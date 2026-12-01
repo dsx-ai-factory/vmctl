@@ -62,7 +62,7 @@ func TestStartTPMColdStartBlocksOnFailedClear(t *testing.T) {
 	runner := &recordingRunner{}
 	live := &Live{Runner: runner}
 	_, err := live.startTPM(t.Context(), request, runtime, directory, config)
-	if err == nil || !strings.Contains(err.Error(), "clear pending vTPM") {
+	if err == nil || !strings.Contains(err.Error(), "pending TPM clear could not be applied") {
 		t.Fatalf("cold start did not report its failed clear: %v", err)
 	}
 	if len(runner.calls) != 0 {
