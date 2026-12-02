@@ -356,10 +356,14 @@ SPDX-License-Identifier: MIT
   Interrupted launches, incomplete media preparation, and stack teardowns can
   also wait for that sweep when no focused recovery is triggered. Individual
   machine operations do not cancel saved stack teardown intent. Machine lookup
-  resolves names and prefixes from identity rows and hydrates only the selected VM. Targeted network work
-  validates anchor identity without reclaiming namespaces whose consumers may
-  still be uncertain. Command completion refreshes process watches. Mutations
-  retain focused validation and operation claims. In-process callers outside daemon mode
+  resolves names and prefixes from identity rows and hydrates only the selected
+  VM. Targeted network work
+  validates anchor identity for explicit network/link targets and each selected
+  VM's configured and saved runtime NIC networks after machine recovery. Shared
+  anchors are validated once, and validation failure stops the operation. This
+  preflight does not reclaim namespaces whose consumers may still be uncertain.
+  Command completion refreshes process watches. Mutations retain focused
+  validation and operation claims. In-process callers outside daemon mode
   retain request recovery, which tolerates unrelated failures but stops on
   target recovery failures. Machine and
   namespace PIDs are persisted with process start time and host boot ID as

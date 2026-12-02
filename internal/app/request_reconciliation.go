@@ -310,10 +310,34 @@ func (r requestRecovery) beforeTargets(ctx context.Context, targets recoveryTarg
 	for _, machine := range machines {
 		items = append(items, recoveryItem{true, func(ctx context.Context) error { return r.recoverMachine(ctx, machine.ID) }})
 	}
+	if err := runRequestRecovery(ctx, items, r.timeout); err != nil {
+		return err
+	}
+	items = nil
 	// Without a global runtime-discovery pass, other network consumers may
 	// still be uncertain. Validate selected anchors; never reclaim them here.
 	if r.validateAnchor != nil {
 		networks := append([]string(nil), targets.networks...)
+		// Recovery may adopt or remove a runtime. Read each selected machine
+		// again so validation follows its current configured and runtime NICs.
+		for _, machine := range machines {
+			recovered, err := r.store.MachineByID(ctx, machine.ID)
+			if err != nil {
+				return err
+			}
+			for _, nic := range recovered.NICs {
+				if nic.NetworkID != "" {
+					networks = append(networks, nic.NetworkID)
+				}
+			}
+			if recovered.Runtime != nil {
+				for _, nic := range recovered.Runtime.NICs {
+					if nic.NetworkID != "" {
+						networks = append(networks, nic.NetworkID)
+					}
+				}
+			}
+		}
 		if targets.link != "" {
 			network, err := r.linkNetwork(ctx, targets.link)
 			if err != nil {
