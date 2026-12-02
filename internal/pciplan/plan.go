@@ -345,6 +345,13 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 		address.Function = 0
 		if !slices.Contains(groupSlots[group], address) {
 			groupSlots[group] = append(groupSlots[group], address)
+			// Slot preference must not depend on host BDF or member order.
+			slices.SortFunc(groupSlots[group], func(a, b Address) int {
+				if a.Bus != b.Bus {
+					return a.Bus - b.Bus
+				}
+				return a.Slot - b.Slot
+			})
 		}
 	}
 	for _, d := range devices {

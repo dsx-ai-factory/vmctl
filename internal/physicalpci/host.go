@@ -125,6 +125,19 @@ func (h Host) Plan(devices []domain.PhysicalDeviceAttachment) ([]domain.Physical
 		if driver != "" && driver != "vfio-pci" {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host PCI device is held by a driver", Fields: []diagnostic.Field{{Label: "host PCI address", Value: address}, {Label: "host driver", Value: driver}}, Hint: "release the device from its host driver before assigning it to a VM"}
 		}
+		if d.RestoreUnbound && d.RestoreBootID != "" {
+			currentBoot, err := h.bootID()
+			if err != nil {
+				return nil, err
+			}
+			if currentBoot != d.RestoreBootID {
+				// Sysfs binding state belongs to this boot. Observe it afresh
+				// before persisting a new plan or making any binding changes.
+				d.RestoreUnbound = false
+				d.RestoreBootID = ""
+				d.DriverOverride = ""
+			}
+		}
 		if driver == "" && !d.RestoreUnbound {
 			override, err := os.ReadFile(filepath.Join(h.device(address), "driver_override"))
 			if err != nil {

@@ -370,6 +370,12 @@ func validateNetworkMappings(document *yaml.Node) error {
 }
 
 func rejectCoercedStrings(node *yaml.Node) error {
+	return rejectCoercedStringsAt(node, nil)
+}
+
+func rejectCoercedStringsAt(node *yaml.Node, path []string) error {
+	deviceFields := (len(path) == 2 && path[0] == "devices") ||
+		(len(path) == 4 && path[0] == "vms" && path[2] == "devices")
 	stringFields := map[string]bool{
 		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true, "host_pci_address": true, "type": true, "port": true,
 		"build": true, "image": true, "network": true, "interface": true,
@@ -380,9 +386,9 @@ func rejectCoercedStrings(node *yaml.Node) error {
 			key, value := node.Content[index], node.Content[index+1]
 			// Function names are user keys, even when they match schema words
 			// such as "source" or "type". Validate fields inside each member.
-			if key.Value == "functions" && value.Kind == yaml.MappingNode {
+			if deviceFields && key.Value == "functions" && value.Kind == yaml.MappingNode {
 				for i := 1; i < len(value.Content); i += 2 {
-					if err := rejectCoercedStrings(value.Content[i]); err != nil {
+					if err := rejectCoercedStringsAt(value.Content[i], append(path, "functions", value.Content[i-1].Value)); err != nil {
 						return err
 					}
 				}
@@ -458,11 +464,19 @@ func rejectCoercedStrings(node *yaml.Node) error {
 		}
 	}
 	for index, child := range node.Content {
-		// Function members were already checked above. Their names are not fields.
-		if node.Kind == yaml.MappingNode && index%2 == 1 && node.Content[index-1].Value == "functions" && child.Kind == yaml.MappingNode {
-			continue
+		childPath := path
+		if node.Kind == yaml.MappingNode {
+			if index%2 == 0 {
+				continue
+			}
+			key := node.Content[index-1].Value
+			// Only actual function maps were already checked above.
+			if deviceFields && key == "functions" && child.Kind == yaml.MappingNode {
+				continue
+			}
+			childPath = append(path, key)
 		}
-		if err := rejectCoercedStrings(child); err != nil {
+		if err := rejectCoercedStringsAt(child, childPath); err != nil {
 			return err
 		}
 	}

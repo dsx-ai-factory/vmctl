@@ -4,6 +4,8 @@
 package stack
 
 import (
+	"fmt"
+	"github.com/NVIDIA/vmctl/internal/pciplan"
 	"reflect"
 	"strings"
 	"testing"
@@ -176,5 +178,94 @@ func TestPhysicalFunctionsCountAutomaticZeros(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestResourcesNamedFunctionsStillValidateStringFields(t *testing.T) {
+	for _, resource := range []string{"vms", "devices"} {
+		data := "version: '0.7'\nname: lab\n" + resource + ":\n  functions:\n    image: 123\n"
+		_, err := decode("vm.yaml", []byte(data))
+		want := "line 5: field \"image\" must be a string"
+		if err == nil || err.Error() != want {
+			t.Fatalf("%s: got %v; want %s", resource, err, want)
+		}
+	}
+}
+
+func TestSharedFunctionZeroSlotsMatchPlanningOrder(t *testing.T) {
+	for _, version := range []string{"0.5", "0.6", "0.7", "1.0"} {
+		for _, reverseHost := range []bool{false, true} {
+			for _, reverseNames := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/host=%t/names=%t", version, reverseHost, reverseNames), func(t *testing.T) {
+					machineKey := "vms"
+					if version == "1.0" {
+						machineKey = "machines"
+					}
+					host1, host2 := "0000:41:00.0", "0000:41:00.1"
+					if reverseHost {
+						host1, host2 = host2, host1
+					}
+					guest1, guest2 := "0000:03:00.1", "0000:04:00.1"
+					if reverseNames {
+						guest1, guest2 = guest2, guest1
+					}
+					data := fmt.Sprintf(`version: "%s"
+name: lab
+devices:
+  a:
+    type: passthrough
+    functions:
+      a1: {host_pci_address: "%s"}
+      a2: {host_pci_address: "%s"}
+      a3: {host_pci_address: "0000:41:00.2"}
+  b:
+    type: passthrough
+    functions:
+      b1: {host_pci_address: "0000:61:00.0"}
+      b2: {host_pci_address: "0000:61:00.1"}
+%s:
+  node:
+    image: base
+    devices:
+      a:
+        source: a
+        functions:
+          a1: {pci_address: "%s"}
+          a2: {pci_address: "%s"}
+      b:
+        source: b
+        functions:
+          b1: {pci_address: "0000:04:00.2"}
+`, version, host1, host2, machineKey, guest1, guest2)
+					c, err := decode("vm.yaml", []byte(data))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var inventory []pciplan.Device
+					for _, binding := range SortedKeys(c.VMs["node"].Devices) {
+						attached, err := c.PhysicalAttachments("node", binding)
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, d := range attached {
+							inventory = append(inventory, pciplan.Device{ID: d.Name, Group: d.PCIGroup(), Requested: d.PCIAddress})
+						}
+					}
+					layout, err := pciplan.Plan("node", inventory, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for id, want := range map[string]string{"a/a3": "0000:03:00.0", "b/b2": "0000:04:00.0"} {
+						got, err := layout.Lookup(id)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if got.Address.String() != want {
+							t.Fatalf("%s: got %s; want %s", id, got.Address.String(), want)
+						}
+					}
+				})
+			}
+		}
 	}
 }
