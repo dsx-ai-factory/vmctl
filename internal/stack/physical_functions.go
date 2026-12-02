@@ -78,22 +78,6 @@ func (c Config) PhysicalAttachments(vm, binding string) ([]domain.PhysicalDevice
 	return result, nil
 }
 
-// An omitted member placement may supply function zero. The hardware planner
-// validates the complete layout after automatic placement, before any launch.
-func hasAutomaticPhysicalFunction(c Config, vm VMConfig, member string) bool {
-	binding, _, grouped := strings.Cut(member, "/")
-	if !grouped {
-		return false
-	}
-	attachment := vm.Devices[binding]
-	for name := range c.Devices[attachment.Source].Functions {
-		if attachment.Functions[name].PCIAddress == "" {
-			return true
-		}
-	}
-	return false
-}
-
 func validateFunctionFieldPresence(root *yaml.Node, config Config) error {
 	declarations := stackMappingValue(root, "devices")
 	if declarations != nil {

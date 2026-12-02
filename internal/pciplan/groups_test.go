@@ -93,3 +93,16 @@ func TestPhysicalFunctionGroupFillsEachRequiredFunctionZero(t *testing.T) {
 		}
 	}
 }
+
+func TestRemovedFunctionZeroExplainsSavedPlacement(t *testing.T) {
+	devices := []Device{{ID: "graphics", Group: "gpu"}, {ID: "audio", Group: "gpu"}}
+	previous, err := Plan("node", devices, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Plan("node", devices[1:], previous)
+	want := "PCI function zero is missing\n  machine: node\n  device: audio\n  expected PCI address: 0000:01:00.0\n  hint: restore the removed function-zero member or recreate the machine to rebuild its saved PCI layout"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v; want %s", err, want)
+	}
+}
