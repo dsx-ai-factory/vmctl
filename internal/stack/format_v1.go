@@ -480,7 +480,9 @@ func (c Config) validateV1PCI(machine string, addresses, pointers []string, grou
 	// siblings. Account for each available member only once.
 	for _, group := range groups {
 		remaining := group.automatic
-		for _, address := range group.addresses {
+		ordered := append([]string(nil), group.addresses...)
+		sort.Strings(ordered)
+		for _, address := range ordered {
 			value, err := pciplan.Parse(address)
 			if err != nil {
 				return c.v1SafeProblem(group.pointer, err)

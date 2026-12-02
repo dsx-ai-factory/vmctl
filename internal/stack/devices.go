@@ -153,7 +153,16 @@ func (c Config) validateDevices() error {
 		}
 		// As in format 1.0, each automatic member can supply only one
 		// missing function zero. Reserve these before checking any sibling.
-		for _, member := range SortedKeys(byBinding) {
+		members := SortedKeys(byBinding)
+		slices.SortStableFunc(members, func(a, b string) int {
+			groupA, _, _ := strings.Cut(a, "/")
+			groupB, _, _ := strings.Cut(b, "/")
+			if groupA != groupB {
+				return strings.Compare(groupA, groupB)
+			}
+			return strings.Compare(byBinding[a].String(), byBinding[b].String())
+		})
+		for _, member := range members {
 			binding, _, grouped := strings.Cut(member, "/")
 			if !grouped || automatic[binding] == 0 {
 				continue

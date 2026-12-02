@@ -354,3 +354,60 @@ func TestHostBootIdentityDiagnostics(t *testing.T) {
 		})
 	}
 }
+
+func TestPlanReplacesRestoreEvidenceFromPreviousBoot(t *testing.T) {
+	for _, prebound := range []bool{false, true} {
+		t.Run(map[bool]string{false: "unbound", true: "prebound"}[prebound], func(t *testing.T) {
+			h, devices := fakeHost(t)
+			old, err := h.Plan(devices)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.BootID = func() (string, error) { return "next-boot", nil }
+			for _, d := range devices {
+				writeTest(t, filepath.Join(h.device(d.HostPCIAddress), "driver_override"), "new-override\n")
+				if prebound {
+					linkTest(t, "/sys/bus/pci/drivers/vfio-pci", filepath.Join(h.device(d.HostPCIAddress), "driver"))
+				}
+			}
+			fresh, err := h.Plan(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range fresh {
+				if prebound {
+					if d.RestoreUnbound || d.RestoreBootID != "" || d.DriverOverride != "" {
+						t.Fatalf("retained stale evidence: %+v", d)
+					}
+				} else if !d.RestoreUnbound || d.RestoreBootID != "next-boot" || d.DriverOverride != "new-override" {
+					t.Fatalf("did not capture current evidence: %+v", d)
+				}
+			}
+			if old[0].RestoreBootID != "original-boot" {
+				t.Fatal("mutated caller's restore record")
+			}
+			if err := h.Bind(fresh); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Release(fresh); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range fresh {
+				driver, err := h.driver(d.HostPCIAddress)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (!prebound && driver != "") || (prebound && driver != "vfio-pci") {
+					t.Fatalf("wrong restored driver: %s", driver)
+				}
+				data, err := os.ReadFile(filepath.Join(h.device(d.HostPCIAddress), "driver_override"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(data) != "new-override\n" {
+					t.Fatalf("restored stale override: %q", data)
+				}
+			}
+		})
+	}
+}
