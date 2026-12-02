@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/bootselection"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/state"
@@ -303,5 +304,35 @@ func TestBMCOnAcceptanceFailureFinalizesRequest(t *testing.T) {
 	}
 	if operation.Status != domain.PowerOperationFailed {
 		t.Fatalf("rejected request remains active: %+v", operation)
+	}
+}
+
+func TestPersistentBootOrderSurvivesOneShot(t *testing.T) {
+	broker, store := newBootSelectionBroker(t)
+	ctx := t.Context()
+	if got, err := broker.PersistentBootDevice(ctx, 88, "network"); got != "network" || err != nil {
+		t.Fatalf("set = %q, %v", got, err)
+	}
+	if got, err := broker.PersistentBootDevice(ctx, 89, ""); got != "disk" || err != nil {
+		t.Fatalf("other = %q, %v", got, err)
+	}
+	if _, err := broker.SetOneTimeBootOption(ctx, 88, oneTimeBootOption{Source: "disk"}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := store.Resolve(ctx, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := bootselection.Reserve(m, "once")
+	m.BootIntent = &intent
+	if intent.Option.Source != "disk" || intent.Lifetime != "once" {
+		t.Fatal(intent)
+	}
+	if err := bootselection.Complete(&m, "once"); err != nil {
+		t.Fatal(err)
+	}
+	next := bootselection.Reserve(m, "next")
+	if next.Option.Source != "network" || next.Lifetime != "persistent" {
+		t.Fatal(next)
 	}
 }

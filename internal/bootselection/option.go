@@ -44,6 +44,9 @@ func ValidateSetting(setting domain.BootSetting) error {
 // firmware remains responsible for fallback when no primary disk is available.
 func Reserve(machine domain.Machine, intentID string) domain.BootIntent {
 	intent := domain.BootIntent{ID: intentID, Option: domain.BootOption{Source: domain.BootDisk}, Lifetime: domain.BootPersistent}
+	if machine.NetworkFirst {
+		intent.Option.Source = domain.BootNetwork
+	}
 	if machine.BootSetting != nil {
 		intent.SettingID = machine.BootSetting.ID
 		intent.Option = machine.BootSetting.Option
