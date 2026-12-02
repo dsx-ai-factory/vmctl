@@ -86,7 +86,7 @@ func (p hostPackageManager) runtimePackages() []string {
 	}
 	return []string{
 		"qemu-kvm-core", "qemu-img", "ipxe-roms-qemu", "iproute", "openssh-clients", "acl", "util-linux",
-		"wireguard-tools", "packer", "gcc", "gcc-c++", "make", "curl", "xz", "swtpm", "swtpm-tools",
+		"wireguard-tools", "packer", "gcc", "gcc-c++", "make", "curl", "xz", "swtpm", "swtpm-tools", "usbredir",
 	}
 }
 
