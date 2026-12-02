@@ -57,6 +57,19 @@ $defs:
         oneOf:
           - $ref: 'shared.yaml#/$defs/nonblankString'
           - $ref: '#/$defs/firmwareImage'
+      boot_order:
+        description: >-
+          Persistent default device order when no BMC boot selection applies.
+          Omission preserves existing behavior. BMC one-time and persistent
+          selections take precedence. Changing this field recreates the machine.
+        type: array
+        minItems: 2
+        maxItems: 2
+        uniqueItems: true
+        items:
+          description: Boot device class in priority order; protocol selection belongs to netboot.
+          type: string
+          enum: [network, disk]
       netboot:
         description: >-
           Select UEFI network-boot protocols. Omission or selecting both PXE and HTTP

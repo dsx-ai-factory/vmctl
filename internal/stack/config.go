@@ -132,6 +132,7 @@ type VMConfig struct {
 	Disk          DiskConfig                  `yaml:"-" stackdiff:"recreate"`
 	FirmwareImage *FirmwareImageConfig        `yaml:"-" stackdiff:"recreate"`
 	Firmware      string                      `yaml:"-" stackdiff:"recreate"`
+	BootOrder     []string                    `yaml:"boot_order,omitempty" stackdiff:"recreate"`
 	Netboot       *NetbootConfig              `yaml:"netboot,omitempty" stackdiff:"recreate"`
 	CPUs          int                         `yaml:"cpus,omitempty" stackdiff:"restart"`
 	HugetlbBacked bool                        `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`

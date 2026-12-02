@@ -609,6 +609,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "NIC model"
 	case machinespec.FieldFirmware:
 		return "firmware"
+	case machinespec.FieldBootOrder:
+		return "default boot order"
 	case machinespec.FieldNetbootProtocols:
 		return "netboot protocols"
 	case machinespec.FieldNICs:

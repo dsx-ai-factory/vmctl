@@ -45,6 +45,9 @@ func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 	if err := saveMachineNetbootProtocols(ctx, r, machine, false); err != nil {
 		return err
 	}
+	if err := saveMachineBootOrder(ctx, r, machine, false); err != nil {
+		return err
+	}
 	return saveMachineTPM(ctx, r, machine, false)
 }
 
@@ -80,6 +83,9 @@ WHERE id = ?`,
 		return err
 	}
 	if err := saveMachineNetbootProtocols(ctx, r, machine, true); err != nil {
+		return err
+	}
+	if err := saveMachineBootOrder(ctx, r, machine, true); err != nil {
 		return err
 	}
 	return saveMachineTPM(ctx, r, machine, true)

@@ -33,6 +33,7 @@ const (
 	FieldNICModel           Field = "nic-model"
 	FieldDiskController     Field = "disk-controller"
 	FieldFirmware           Field = "firmware"
+	FieldBootOrder          Field = "boot-order"
 	FieldNetbootProtocols   Field = "netboot-protocols"
 	FieldNICs               Field = "nics"
 	FieldAllowEgress        Field = "allow-egress"
@@ -54,6 +55,7 @@ type Overrides struct {
 	NICModel           string
 	Disk               domain.DiskAttachment
 	Firmware           string
+	BootOrder          []string
 	NetbootProtocols   []string
 	CPUs               int
 	HugetlbBacked      bool
@@ -117,6 +119,7 @@ type ResolvedMachineSpec struct {
 	Firmware           string
 	FirmwareImage      string
 	FirmwareDigest     string
+	BootOrder          []string
 	NetbootProtocols   []string
 
 	NICs         []domain.MachineNIC

@@ -21,6 +21,16 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch node.Content[i].Value {
+		case "boot_order":
+			value := node.Content[i+1]
+			if value.Kind != yaml.SequenceNode {
+				return fmt.Errorf("line %d: boot_order must be a list of strings", value.Line)
+			}
+			for _, source := range value.Content {
+				if source.Kind != yaml.ScalarNode || source.Tag != "!!str" {
+					return fmt.Errorf("line %d: boot_order entries must be strings", source.Line)
+				}
+			}
 		case "disk":
 			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
 				return fmt.Errorf("line %d: disk must be an attachment mapping", value.Line)

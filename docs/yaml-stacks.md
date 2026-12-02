@@ -242,6 +242,14 @@ vms:
     firmware: /usr/share/OVMF/OVMF.fd
 ```
 
+`boot_order: [network, disk]` sets a persistent network-first default, while
+`boot_order: [disk, network]` enables disk-first boot with network fallback.
+BMC boot selections override the default; a consumed one-time selection returns
+to the default on subsequent boots. Omission preserves the existing policy.
+Changing the order requires recreating the machine. See
+[default boot order](stack-file-specification.md#default-boot-order) for precedence
+and a complete example. The order does not itself retry failed network boots.
+
 `netboot.protocols` selects which network boot protocols an EDK2 (OVMF or
 AAVMF) guest's firmware enables. It is a set, not an order: EDK2 creates the PXE
 and HTTP boot options on the same NIC and orders them itself. `[http]` limits

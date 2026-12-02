@@ -557,6 +557,7 @@ Each `vms` key is the stack-local VM name.
 | `disk` | mapping | no | `{}` | Legacy primary attachment alias; use `volumes.default` in new files. Cannot be combined with `volumes.default`. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
+| `boot_order` | list of strings | no | existing disk policy | Default device order: `[network, disk]` or `[disk, network]`; BMC selections take precedence. |
 | `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
@@ -635,6 +636,43 @@ When `smbios` is present, at least one field must be non-empty.
 
 Commas and newlines are invalid because these values are encoded into QEMU
 SMBIOS arguments.
+
+## Default boot order
+
+`boot_order` is an optional per-machine list containing `network` and `disk`
+exactly once. `[network, disk]` persistently tries the provisioning NIC before
+local disk; `[disk, network]` explicitly enables network fallback after disk.
+Omission preserves existing behavior, including image first-boot preferences.
+Changing the field requires recreating the machine. Existing registrations
+migrate with no explicit default and retain their previous policy.
+
+BMC one-time and persistent boot selections override this default. After a
+one-time selection is consumed, later launches use the configured order again.
+The runtime also restores this order for subsequent guest resets. A persistent
+BMC selection continues to take precedence until cleared or replaced. Accepted
+boots snapshot the default alongside their override, so later BMC changes do
+not alter an in-progress boot or its recovery.
+
+This field selects device priority, not PXE versus HTTP, and does not cause a
+retry when a network boot fails. Firmware controls fallback to the next device;
+a provisioning controller must request another reset when appropriate. Network
+selects vmctl's existing provisioning NIC: the first attached managed NIC,
+then host egress, then a modeled network device with an option ROM.
+
+For a format 0.x deployment:
+
+```yaml
+vms:
+  host:
+    image: demo/host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    boot_order: [network, disk]
+    netboot:
+      protocols: [http]
+```
+
+Format 1.0 uses the same `boot_order` field under `machines.<name>`.
+HTTP-only protocol selection still requires compatible EDK2 firmware.
 
 ## Netboot
 
