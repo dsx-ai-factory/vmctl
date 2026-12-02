@@ -172,12 +172,13 @@ type ResolvedMachine struct {
 }
 
 type MachineResources struct {
-	QEMU          *domain.QEMURuntime
-	MachineType   string
-	CPUs          int
-	HugetlbBacked bool
-	TPM           bool
-	MemoryMiB     int
+	QEMU                *domain.QEMURuntime
+	MachineType         string
+	CPUs                int
+	MemoryMergeDisabled bool
+	HugetlbBacked       bool
+	TPM                 bool
+	MemoryMiB           int
 }
 
 type UpRequest struct {
@@ -589,6 +590,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "machine configuration"
 	case machinespec.FieldImage:
 		return "image"
+	case machinespec.FieldBoardType:
+		return "board type"
 	case machinespec.FieldArch:
 		return "architecture"
 	case machinespec.FieldMachineType:
@@ -599,6 +602,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "CPU count"
 	case machinespec.FieldHugetlbBacked:
 		return "HugeTLB memory backing"
+	case machinespec.FieldMemoryMerge:
+		return "memory merging"
 	case machinespec.FieldTPM:
 		return "TPM"
 	case machinespec.FieldMemory:

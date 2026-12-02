@@ -5,6 +5,7 @@ package qemu
 import (
 	"fmt"
 	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"runtime"
 	"strconv"
 
@@ -36,6 +37,11 @@ func PlanHardware(request StartRequest) (StartRequest, error) {
 	return planHardwareForHost(request, runtime.GOARCH)
 }
 func planHardwareForHost(request StartRequest, host string) (StartRequest, error) {
+	if request.BoardType == domain.BlueFieldBMCBoard {
+		request.Hardware = nil
+		request.GuestAgent = false
+		return request, nil
+	}
 	if host == "" {
 		host = runtime.GOARCH
 	}
@@ -44,7 +50,15 @@ func planHardwareForHost(request StartRequest, host string) (StartRequest, error
 		return StartRequest{}, &ArchitectureError{Architecture: request.Architecture, Cause: err}
 	}
 	var inventory []pciplan.Device
+	usbPorts := 0
 	for i, d := range request.Devices {
+		if d.Interface.UsesUSB(d.Parameters) {
+			if usbPorts%pciplan.USBPortsPerController == 0 {
+				inventory = append(inventory, pciplan.Device{ID: pciplan.NativeUSBController(usbPorts)})
+			}
+			usbPorts++
+			continue
+		}
 		vfs := 0
 		if d.Interface.SRIOV != nil {
 			vfs = int(d.Interface.SRIOV.TotalVFs)

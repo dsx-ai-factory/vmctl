@@ -39,7 +39,11 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.Arch != machine.Arch {
 		differences = append(differences, FieldArch)
 	}
-	if !domain.MachineTypeMatches(spec.MachineType, machine.MachineType, machine.Arch) {
+	machineTypeChanged := !domain.MachineTypeMatches(spec.MachineType, machine.MachineType, machine.Arch)
+	// Board options are encoded in the resolved QEMU machine type.
+	if spec.BoardType != machine.BoardType || (spec.BoardType != "" && machineTypeChanged) {
+		differences = append(differences, FieldBoardType)
+	} else if machineTypeChanged {
 		differences = append(differences, FieldMachineType)
 	}
 	if spec.CPUModel != machine.CPUModel {
@@ -59,6 +63,9 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	}
 	if spec.HugetlbBacked != machine.HugetlbBacked {
 		differences = append(differences, FieldHugetlbBacked)
+	}
+	if spec.MemoryMergeDisabled != machine.MemoryMergeDisabled {
+		differences = append(differences, FieldMemoryMerge)
 	}
 	if spec.TPM != machine.TPM {
 		differences = append(differences, FieldTPM)

@@ -21,6 +21,7 @@ const (
 var machineSpecStackFields = map[machinespec.Field]string{
 	machinespec.FieldImage:              "Image",
 	machinespec.FieldArch:               "Arch",
+	machinespec.FieldBoardType:          "Board",
 	machinespec.FieldMachineType:        "MachineType",
 	machinespec.FieldCPUModel:           "CPUModel",
 	machinespec.FieldSMBIOSManufacturer: "SMBIOS",
@@ -28,6 +29,7 @@ var machineSpecStackFields = map[machinespec.Field]string{
 	machinespec.FieldSMBIOSSerial:       "SMBIOS",
 	machinespec.FieldCPUs:               "CPUs",
 	machinespec.FieldHugetlbBacked:      "HugetlbBacked",
+	machinespec.FieldMemoryMerge:        "MemoryMerge",
 	machinespec.FieldTPM:                "TPM",
 	machinespec.FieldMemory:             "MemoryMiB",
 	machinespec.FieldNICModel:           "NICModel",

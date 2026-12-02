@@ -91,3 +91,37 @@ func TestBootOrderMigrationPreservesExistingPolicy(t *testing.T) {
 		t.Fatalf("legacy default=%+v", next)
 	}
 }
+
+func TestBootOrderUpgradePreservesBoardAndMemoryMerge(t *testing.T) {
+	dir := t.TempDir()
+	db := openStoreAtMigrationVersion(t, dir, 67)
+	insertPreBoardMachine(t, db, domain.Machine{ID: "host", Name: "host", State: domain.MachineStopped})
+	execMediaSQL(t, db, `UPDATE machines SET board_type = ? WHERE id = 'host'`, domain.BlueFieldBMCBoard)
+	execMediaSQL(t, db, `INSERT INTO machine_memory_merge_disabled (machine_id) VALUES ('host')`)
+	closeTestResource(t, db)
+	store := MustNew(dir)
+	machine, err := store.MachineByID(t.Context(), "host")
+	if err != nil {
+		closeTestResource(t, store)
+		t.Fatal(err)
+	}
+	if machine.BoardType != domain.BlueFieldBMCBoard || !machine.MemoryMergeDisabled || len(machine.BootOrder) != 0 {
+		closeTestResource(t, store)
+		t.Fatalf("upgraded machine lost existing settings: %+v", machine)
+	}
+	order := []string{domain.BootNetwork, domain.BootDisk}
+	_, err = store.Update(t.Context(), "host", func(m *domain.Machine) error { m.BootOrder = order; return nil })
+	closeTestResource(t, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store = MustNew(dir)
+	t.Cleanup(func() { closeTestResource(t, store) })
+	machine, err = store.MachineByID(t.Context(), "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.BoardType != domain.BlueFieldBMCBoard || !machine.MemoryMergeDisabled || !reflect.DeepEqual(machine.BootOrder, order) {
+		t.Fatalf("boot-order write lost merged settings: %+v", machine)
+	}
+}
