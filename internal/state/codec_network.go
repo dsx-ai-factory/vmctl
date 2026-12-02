@@ -10,9 +10,14 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
+const networkColumns = `id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack, forward_lldp`
+
 func listNetworks(ctx context.Context, r sqlRunner) ([]domain.Network, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack, forward_lldp
-FROM networks ORDER BY created_at, id`)
+	return queryNetworks(ctx, r, `SELECT `+networkColumns+` FROM networks ORDER BY created_at, id`)
+}
+
+func queryNetworks(ctx context.Context, r sqlRunner, query string, args ...any) ([]domain.Network, error) {
+	rows, err := r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query networks: %w", err)
 	}
