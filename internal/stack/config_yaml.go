@@ -24,11 +24,17 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 		case "boot_order":
 			value := node.Content[i+1]
 			if value.Kind != yaml.SequenceNode {
-				return fmt.Errorf("line %d: boot_order must be a list of strings", value.Line)
+				return fmt.Errorf("line %d: boot_order must be a list of source mappings", value.Line)
 			}
-			for _, source := range value.Content {
-				if source.Kind != yaml.ScalarNode || source.Tag != "!!str" {
-					return fmt.Errorf("line %d: boot_order entries must be strings", source.Line)
+			for _, entry := range value.Content {
+				if entry.Kind != yaml.MappingNode {
+					return fmt.Errorf("line %d: boot_order entries must be mappings with a source", entry.Line)
+				}
+				for j := 0; j+1 < len(entry.Content); j += 2 {
+					source := entry.Content[j+1]
+					if entry.Content[j].Value == "source" && (source.Kind != yaml.ScalarNode || source.Tag != "!!str") {
+						return fmt.Errorf("line %d: boot_order source must be a string", source.Line)
+					}
 				}
 			}
 		case "disk":

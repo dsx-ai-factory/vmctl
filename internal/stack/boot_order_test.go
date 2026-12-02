@@ -13,19 +13,23 @@ import (
 
 func TestBootOrderStackRoundTrip(t *testing.T) {
 	for _, prefix := range []string{"vms:\n  host:\n    image: base\n", "version: \"1.0\"\nname: boot-order\nmachines:\n  host:\n    image: base\n"} {
-		for _, order := range []string{"", "[network, disk]", "[disk, network]"} {
+		for _, order := range []string{"", "[{source: network}, {source: disk}]", "[{source: disk}, {source: network}]"} {
 			field := ""
 			var want []string
 			if order != "" {
 				field = "    boot_order: " + order + "\n"
-				want = strings.Split(strings.Trim(order, "[]"), ", ")
+				if strings.HasPrefix(order, "[{source: network}") {
+					want = []string{"network", "disk"}
+				} else {
+					want = []string{"disk", "network"}
+				}
 			}
 			config, err := decode("/tmp/boot-order/vm.yaml", []byte(prefix+field))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(config.VMs["host"].BootOrder, want) {
-				t.Fatalf("decoded=%v want=%v", config.VMs["host"].BootOrder, want)
+			if !reflect.DeepEqual(config.VMs["host"].BootOrderSources(), want) {
+				t.Fatalf("decoded=%v want=%v", config.VMs["host"].BootOrderSources(), want)
 			}
 			encoded, err := Marshal(config)
 			if err != nil {
@@ -35,11 +39,14 @@ func TestBootOrderStackRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(roundtrip.VMs["host"].BootOrder, want) {
-				t.Fatalf("roundtrip=%v want=%v", roundtrip.VMs["host"].BootOrder, want)
+			if !reflect.DeepEqual(roundtrip.VMs["host"].BootOrderSources(), want) {
+				t.Fatalf("roundtrip=%v want=%v", roundtrip.VMs["host"].BootOrderSources(), want)
 			}
 		}
-		for _, invalid := range []string{"[]", "[network]", "[network, network]", "[disk, media]", "[network, disk, network]", "[true, disk]", "network", "null"} {
+		for _, invalid := range []string{"[]", "[network, disk]", "[true, disk]", "network", "null",
+			"[{source: network}]", "[{source: network}, {source: network}]", "[{source: disk}, {source: media}]",
+			"[{source: network}, {source: disk}, {source: network}]", "[{source: true}, {source: disk}]",
+			"[{}, {source: disk}]", "[{source: network, nic: eth0}, {source: disk}]", "[{source: network}, null]"} {
 			_, err := decode("/tmp/boot-order/vm.yaml", []byte(prefix+"    boot_order: "+invalid+"\n"))
 			if err == nil {
 				t.Fatalf("accepted boot_order: %s", invalid)

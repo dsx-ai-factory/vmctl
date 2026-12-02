@@ -67,9 +67,15 @@ $defs:
         maxItems: 2
         uniqueItems: true
         items:
-          description: Boot device class in priority order; protocol selection belongs to netboot.
-          type: string
-          enum: [network, disk]
+          description: Boot device selection in priority order; protocol selection belongs to netboot.
+          type: object
+          additionalProperties: false
+          required: [source]
+          properties:
+            source:
+              description: Device class to boot; network selects the provisioning NIC and disk the primary disk.
+              type: string
+              enum: [network, disk]
       netboot:
         description: >-
           Select UEFI network-boot protocols. Omission or selecting both PXE and HTTP

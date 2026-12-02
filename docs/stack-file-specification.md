@@ -557,7 +557,7 @@ Each `vms` key is the stack-local VM name.
 | `disk` | mapping | no | `{}` | Legacy primary attachment alias; use `volumes.default` in new files. Cannot be combined with `volumes.default`. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
-| `boot_order` | list of strings | no | existing disk policy | Default device order: `[network, disk]` or `[disk, network]`; BMC selections take precedence. |
+| `boot_order` | list of objects | no | existing disk policy | Device order from each entry's required `source` (`network` or `disk`); BMC selections take precedence. |
 | `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
@@ -639,9 +639,11 @@ SMBIOS arguments.
 
 ## Default boot order
 
-`boot_order` is an optional per-machine list containing `network` and `disk`
-exactly once. `[network, disk]` persistently tries the provisioning NIC before
-local disk; `[disk, network]` explicitly enables network fallback after disk.
+`boot_order` is an optional per-machine list of objects. Each entry requires a
+`source` string, and `network` and `disk` must each appear exactly once. No other
+entry fields are currently supported. Put `{source: network}` first to persistently
+try the provisioning NIC before local disk; put `{source: disk}` first to enable
+network fallback after disk.
 Omission preserves existing behavior, including image first-boot preferences.
 Changing the field requires recreating the machine. Existing registrations
 migrate with no explicit default and retain their previous policy.
@@ -666,7 +668,9 @@ vms:
   host:
     image: demo/host
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
-    boot_order: [network, disk]
+    boot_order:
+      - source: network
+      - source: disk
     netboot:
       protocols: [http]
 ```

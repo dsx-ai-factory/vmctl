@@ -17,5 +17,5 @@ func ValidateBootOrder(machine string, order []string) error {
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "default boot order is invalid",
 		Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "boot order", Value: strings.Join(order, ", ")}},
-		Hint:   "set boot_order to [network, disk] or [disk, network], or omit it to preserve the existing boot policy"}
+		Hint:   "list network and disk exactly once using {source: ...} entries, or omit boot_order to preserve the existing boot policy"}
 }

@@ -12,7 +12,7 @@ import (
 
 func TestInvalidDefaultBootOrderDiagnostic(t *testing.T) {
 	err := ValidateBootOrder("tenant-host", []string{"network", "media"})
-	want := "default boot order is invalid\n  machine: tenant-host\n  boot order: network, media\n  hint: set boot_order to [network, disk] or [disk, network], or omit it to preserve the existing boot policy"
+	want := "default boot order is invalid\n  machine: tenant-host\n  boot order: network, media\n  hint: list network and disk exactly once using {source: ...} entries, or omit boot_order to preserve the existing boot policy"
 	var problem *diagnostic.Error
 	if !errors.As(err, &problem) || problem.Code != diagnostic.CodeInvalidInput || err.Error() != want {
 		t.Fatalf("error=%v; want %q", err, want)

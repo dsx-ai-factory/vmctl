@@ -242,8 +242,9 @@ vms:
     firmware: /usr/share/OVMF/OVMF.fd
 ```
 
-`boot_order: [network, disk]` sets a persistent network-first default, while
-`boot_order: [disk, network]` enables disk-first boot with network fallback.
+`boot_order: [{source: network}, {source: disk}]` sets a persistent network-first
+default. Reversing the entries enables disk-first boot with network fallback.
+Each object currently accepts only a required `source` field.
 BMC boot selections override the default; a consumed one-time selection returns
 to the default on subsequent boots. Omission preserves the existing policy.
 Changing the order requires recreating the machine. See
