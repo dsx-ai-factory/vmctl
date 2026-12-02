@@ -18,3 +18,17 @@ The USB attachment owns model startup and shutdown with the guest-facing VM. Eva
 - Stopping and restarting the VM releases the previous endpoint and permits fresh enumeration.
 
 Firmware enumeration with the managed DPU powered off belongs to the follow-up RShim package test.
+
+## Testing the implementation
+
+Run the firmware acceptance test on a Linux native-package build host with Go,
+a C compiler, vmctl-enabled QEMU and AAVMF. The test builds a generic USB-only
+package, generates its PCI controller and USB launch arguments using the core
+planner, and waits for the guest firmware to configure the peripheral. It
+stops QEMU and repeats the check in the same runtime directory.
+
+```sh
+VMCTL_TEST_USB_QEMU=/path/to/qemu-system-aarch64 \
+VMCTL_TEST_USB_FIRMWARE=/usr/share/AAVMF/AAVMF_CODE.fd \
+go test -count=1 -run '^TestNativeUSBFirmwareEnumeration$' -v ./internal/clients/qemu
+```
