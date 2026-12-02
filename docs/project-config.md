@@ -99,7 +99,13 @@ under the BSD 3-Clause license. Artifact callers use standard Go I/O interfaces.
 ## Machine list output
 
 `vm ps` lists running and frozen machines. Use `vm ps -a` or `vm ps --all`
-to include stopped machines in table, JSON, or quiet output.
+to include stopped machines in table, JSON, or quiet output. Status is read
+from saved state; listing does not synchronously check process liveness or run
+lifecycle recovery. A guest that has just exited may still appear as running.
+Daemon commands also queue asynchronous process-watch refreshes, which can
+detect a missed exit and request recovery before the next periodic sweep.
+The current list response does not wait for that recovery to finish. See
+[Daemon reconciliation interval](#daemon-reconciliation-interval).
 
 The same column configuration applies to `vm machine ls`. Across resource
 groups, use `--format json` for scripts and `--format text` for a human-readable
@@ -137,7 +143,8 @@ Selecting either disk column performs a fresh host-side disk inspection. Other
 text views retain the inexpensive list path. `vm ps --format json` always
 requests the fresh disk observation and emits an object with a `machines`
 array containing the complete machine snapshots; configured text columns do
-not filter JSON.
+not filter JSON. Fresh disk observations do not perform lifecycle recovery or
+make the saved machine status a live process check.
 
 `vm ps -q` remains the stable machine-readable stream of canonical machine IDs
 and ignores the configured text columns. `--quiet` cannot be combined with
@@ -242,8 +249,13 @@ Startup recovery and process-exit recovery do not wait for this interval.
 Lifecycle requests also recover their selected targets before the operation,
 without running a catalog-wide pass. List and diagnostic requests skip recovery
 and report saved state. If a process-exit watch cannot be registered, `vm ps`
-and `vm inspect` may still report a dead guest as running until periodic recovery
-updates its saved state. Repeating these reads does not force recovery.
+and `vm inspect` may temporarily report a dead guest as running. Daemon commands
+queue asynchronous watch refreshes before execution and after completion. A
+refresh checks saved process identities and can request machine recovery for
+a missed exit without waiting for the periodic sweep. A later read may therefore
+show the updated state, but reads do not wait for that recovery or guarantee
+that the next response is current. Periodic recovery remains the fallback when
+no command or process-exit notification triggers the relevant work.
 
 Interrupted launches, incomplete media preparation, and pending stack teardowns
 can wait for the next periodic sweep when no target operation or process-exit

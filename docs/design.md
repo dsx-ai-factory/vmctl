@@ -348,8 +348,11 @@ SPDX-License-Identifier: MIT
   notifications, and a per-state-directory periodic fallback own global
   convergence (`reconciliation.interval` in `.vm.cfg`, default `30s`). Lifecycle
   requests recover only their selected targets before the operation; list and
-  diagnostic reads skip recovery and report saved state. Failed process-watch
-  registration can leave a dead guest listed as running until periodic recovery.
+  diagnostic reads skip synchronous recovery and report saved state. Failed
+  process-watch registration can leave a dead guest listed as running. Commands
+  queue asynchronous watch refreshes, which check process identities and can
+  request recovery for missed exits before the periodic sweep. Reads do not wait
+  for those refreshes or their recovery requests to finish.
   Interrupted launches, incomplete media preparation, and stack teardowns can
   also wait for that sweep when no focused recovery is triggered. Individual
   machine operations do not cancel saved stack teardown intent. Machine lookup
