@@ -461,7 +461,11 @@ func PlanForPlatform(machine string, devices []Device, previous *Layout, platfor
 			zero := a.Address
 			zero.Function = 0
 			if _, ok := used[zero]; !ok {
-				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "PCI function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "device", Value: a.ID}, {Label: "expected PCI address", Value: zero.String()}}, Hint: "assign function zero before using other functions of the same slot"}
+				hint := "assign function zero before using other functions of the same slot"
+				if _, saved := retained[a.ID]; saved {
+					hint = "restore the removed function-zero member or recreate the machine to rebuild its saved PCI layout"
+				}
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "PCI function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "device", Value: a.ID}, {Label: "expected PCI address", Value: zero.String()}}, Hint: hint}
 			}
 		}
 	}

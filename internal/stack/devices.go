@@ -115,6 +115,7 @@ func (c Config) validateDevices() error {
 		}
 		addresses := map[pciplan.Address]string{}
 		byBinding := map[string]pciplan.Address{}
+		automatic := map[string]int{}
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
 			placements := map[string]string{binding: attachment.PCIAddress}
@@ -127,6 +128,9 @@ func (c Config) validateDevices() error {
 				placements = make(map[string]string)
 				for _, function := range functions {
 					placements[function.Name] = function.PCIAddress
+					if declaration.Functions != nil && function.PCIAddress == "" {
+						automatic[binding]++
+					}
 				}
 			} else if attachment.Functions != nil {
 				return deviceConfigError(attachment.Source, "emulated attachments cannot declare functions")
@@ -147,12 +151,26 @@ func (c Config) validateDevices() error {
 				byBinding[member] = parsed
 			}
 		}
+		// As in format 1.0, each automatic member can supply only one
+		// missing function zero. Reserve these before checking any sibling.
+		for _, member := range SortedKeys(byBinding) {
+			binding, _, grouped := strings.Cut(member, "/")
+			if !grouped || automatic[binding] == 0 {
+				continue
+			}
+			zero := byBinding[member]
+			zero.Function = 0
+			if _, exists := addresses[zero]; !exists {
+				addresses[zero] = binding + " automatic function"
+				automatic[binding]--
+			}
+		}
 		for _, binding := range SortedKeys(byBinding) {
 			address := byBinding[binding]
 			if address.Function != 0 {
 				zero := address
 				zero.Function = 0
-				if _, ok := addresses[zero]; !ok && !hasAutomaticPhysicalFunction(c, vm, binding) {
+				if _, ok := addresses[zero]; !ok {
 					return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "PCI function zero is missing", Fields: []diagnostic.Field{{Label: "machine", Value: name}, {Label: "device", Value: binding}, {Label: "expected PCI address", Value: zero.String()}}, Hint: "assign function zero before using other functions of the same slot"}
 				}
 			}

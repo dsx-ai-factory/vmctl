@@ -159,3 +159,22 @@ func TestPhysicalFunctionNamesAreNotSchemaFields(t *testing.T) {
 		})
 	}
 }
+
+func TestPhysicalFunctionsCountAutomaticZeros(t *testing.T) {
+	for _, version := range []string{"0.5", "0.6", "0.7"} {
+		t.Run(version, func(t *testing.T) {
+			data := strings.Replace(groupedPhysicalStack, `version: "0.7"`, `version: "`+version+`"`, 1)
+			data = strings.Replace(data, `graphics: {pci_address: "0000:03:00.0"}`, `graphics: {pci_address: "0000:03:00.1"}`, 1)
+			data = strings.Replace(data, `audio: {pci_address: "0000:03:00.1"}`, `audio: {pci_address: "0000:04:00.1"}`, 1)
+			data = strings.Replace(data, "vms:", "      extra: {host_pci_address: \"0000:41:00.2\"}\nvms:", 1)
+			_, err := decode("vm.yaml", []byte(data))
+			if err == nil || !strings.Contains(err.Error(), "PCI function zero is missing") {
+				t.Fatalf("got %v", err)
+			}
+			data = strings.Replace(data, "vms:", "      another: {host_pci_address: \"0000:41:00.3\"}\nvms:", 1)
+			if _, err := decode("vm.yaml", []byte(data)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
