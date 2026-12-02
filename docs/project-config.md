@@ -224,19 +224,31 @@ reconciliation:
   interval: 30s
 ```
 
-The default is `30s`. Values use Go duration syntax, such as `750ms`, `30s`, or
-`2m`, and must be greater than zero; zero does not disable reconciliation.
+The default is `30s`, including when the block is empty (`reconciliation: {}`).
+Values use Go duration syntax, such as `750ms`, `30s`, or `2m`, and must be greater than zero; zero does not disable reconciliation.
 Each state directory has its own interval. After editing `.vm.cfg`, run a
 daemon-served command such as `vm ps` to refresh that directory's configuration
 snapshot. The interval is measured from the previous periodic sweep, or from
 first registration when no sweep has run yet. Repeated commands and
 runtime-watch refreshes do not postpone it.
 Sweeps are scheduled on the monitor's polling cadence and can be delayed by
-foreground work; this is not a strict execution deadline.
+foreground work; this is not a strict execution deadline. Pending watch refreshes
+and directory sweeps are serviced in arrival order; a frequently due directory
+rejoins behind work already waiting. Individual VM recovery retains priority
+over directory sweeps. Very short intervals increase recovery work; they do not
+make recovery instantaneous.
 
 Startup recovery and process-exit recovery do not wait for this interval.
 Lifecycle requests also recover their selected targets before the operation,
-without running a catalog-wide pass. List and diagnostic requests skip recovery.
+without running a catalog-wide pass. List and diagnostic requests skip recovery
+and report saved state. If a process-exit watch cannot be registered, `vm ps`
+and `vm inspect` may still report a dead guest as running until periodic recovery
+updates its saved state. Repeating these reads does not force recovery.
+
+Interrupted launches, incomplete media preparation, and pending stack teardowns
+can wait for the next periodic sweep when no target operation or process-exit
+notification triggers the relevant recovery. A machine operation does not cancel
+a saved stack teardown; the background sweep can still remove that stack.
 Repair operations such as force-restart, kill, destroy, and stack down retain
 their own cleanup path so broken intent cannot prevent repair. In-process
 operations outside daemon mode retain synchronous recovery without a background

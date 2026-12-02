@@ -60,7 +60,7 @@ type fileSnapshotConfig struct {
 }
 
 type fileReconciliationConfig struct {
-	Interval string `yaml:"interval"`
+	Interval yaml.Node `yaml:"interval"`
 }
 
 type fileNativeQEMUConfig struct {
@@ -164,15 +164,19 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
-	if raw.Reconciliation != nil {
-		interval, err := time.ParseDuration(strings.TrimSpace(raw.Reconciliation.Interval))
+	if raw.Reconciliation != nil && raw.Reconciliation.Interval.Kind != 0 {
+		var value string
+		if err := raw.Reconciliation.Interval.Decode(&value); err != nil {
+			return Config{}, invalidConfig(path, normalizeYAMLProblem(err), err)
+		}
+		interval, err := time.ParseDuration(strings.TrimSpace(value))
 		if err != nil || interval <= 0 {
 			return Config{}, &diagnostic.Error{
 				Code: diagnostic.CodeInvalidInput, Summary: "project reconciliation interval is invalid",
 				Fields: []diagnostic.Field{
 					{Label: "source", Value: path},
 					{Label: "setting", Value: "reconciliation.interval"},
-					{Label: "received interval", Value: fmt.Sprintf("%q", raw.Reconciliation.Interval)},
+					{Label: "received interval", Value: fmt.Sprintf("%q", value)},
 					{Label: "expected", Value: "a duration greater than zero, such as 30s or 2m"},
 				},
 				Cause: err,

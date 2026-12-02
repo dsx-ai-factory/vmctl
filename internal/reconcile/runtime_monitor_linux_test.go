@@ -121,6 +121,50 @@ func TestRuntimeExitMonitorIntervalChangesAreScoped(t *testing.T) {
 	}
 }
 
+// A frequently due directory must wait behind work that is already pending.
+func TestRuntimeExitMonitorPendingDirectoriesAreFair(t *testing.T) {
+	for _, source := range []string{"sweep", "request", "refresh", "retry"} {
+		t.Run(source, func(t *testing.T) {
+			monitor := NewRuntimeExitMonitor(nil, nil, nil)
+			config := vmdconfig.Default()
+			config.ReconciliationInterval = time.Nanosecond
+			monitor.Request("/state/a", config)
+			monitor.Request("/state/b", vmdconfig.Default())
+			first, ok := monitor.take()
+			if !ok || first.directory != "/state/a" {
+				t.Fatalf("first request = %v, present = %t", first, ok)
+			}
+			switch source {
+			case "sweep":
+				if got := monitor.queueSweep(time.Now().Add(time.Second)); len(got) != 1 || got[0].directory != "/state/a" {
+					t.Fatalf("due sweeps = %v", got)
+				}
+			case "request":
+				monitor.Request("/state/a", config)
+			case "refresh":
+				monitor.Refresh("/state/a", config)
+			case "retry":
+				monitor.requeue(first)
+			}
+			// Coalescing an update must preserve b's position and use its newest config.
+			updated := vmdconfig.Default()
+			updated.ReconciliationInterval = time.Minute
+			monitor.Request("/state/b", updated)
+			second, ok := monitor.take()
+			if !ok || second.directory != "/state/b" || second.config != updated {
+				t.Fatalf("next request = %v, present = %t; want b with latest config", second, ok)
+			}
+			third, ok := monitor.take()
+			if !ok || third.directory != "/state/a" {
+				t.Fatalf("last request = %v, present = %t", third, ok)
+			}
+			if request, ok := monitor.take(); ok {
+				t.Fatalf("duplicate pending request: %v", request)
+			}
+		})
+	}
+}
+
 func TestRuntimeEpollFDRejectsDescriptorOutsideEventRange(t *testing.T) {
 	if _, err := runtimeEpollFD(-1); err == nil {
 		t.Fatal("runtimeEpollFD(-1) error = nil")

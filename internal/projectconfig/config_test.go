@@ -23,6 +23,7 @@ func TestLoadReconciliationInterval(t *testing.T) {
 		want     time.Duration
 	}{
 		"default":                       {"log-level: info\n", 30 * time.Second},
+		"empty block":                   {"reconciliation: {}\n", 30 * time.Second},
 		"configured":                    {"reconciliation:\n  interval: 2m\n", 2 * time.Minute},
 		"fractional":                    {"reconciliation:\n  interval: 750ms\n", 750 * time.Millisecond},
 		"independent of action timeout": {"reconciliation:\n  interval: 48h\n", 48 * time.Hour},

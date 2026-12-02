@@ -55,10 +55,11 @@ type RuntimeExitMonitor struct {
 	OpenPIDFD               func(int, int) (int, error)
 	watchRegistered         func(runtimeWatch)
 
-	mu          sync.Mutex
-	pending     map[string]vmdconfig.VMDConfig
-	directories map[string]vmdconfig.VMDConfig
-	lastSweep   map[string]time.Time
+	mu           sync.Mutex
+	pending      map[string]vmdconfig.VMDConfig
+	pendingOrder []string
+	directories  map[string]vmdconfig.VMDConfig
+	lastSweep    map[string]time.Time
 }
 
 func NewRuntimeExitMonitor(open state.StoreOpener, request func(string, vmdconfig.VMDConfig), priority *BackgroundPriority) *RuntimeExitMonitor {
@@ -97,7 +98,7 @@ func (m *RuntimeExitMonitor) request(directory string, config vmdconfig.VMDConfi
 	} else if !replaceConfig {
 		config = previous
 	}
-	m.pending[directory] = config
+	m.enqueueLocked(directory, config)
 	m.directories[directory] = config
 	m.mu.Unlock()
 }
@@ -348,12 +349,9 @@ func (m *RuntimeExitMonitor) take() (backgroundRequest, bool) {
 	if len(m.pending) == 0 {
 		return backgroundRequest{}, false
 	}
-	directories := make([]string, 0, len(m.pending))
-	for directory := range m.pending {
-		directories = append(directories, directory)
-	}
-	sort.Strings(directories)
-	directory := directories[0]
+	directory := m.pendingOrder[0]
+	m.pendingOrder[0] = ""
+	m.pendingOrder = m.pendingOrder[1:]
 	config := m.pending[directory]
 	delete(m.pending, directory)
 	return backgroundRequest{directory: directory, config: config}, true
@@ -364,7 +362,7 @@ func (m *RuntimeExitMonitor) requeue(request backgroundRequest) {
 	defer m.mu.Unlock()
 	m.initializeLocked()
 	if _, exists := m.pending[request.directory]; !exists {
-		m.pending[request.directory] = request.config
+		m.enqueueLocked(request.directory, request.config)
 	}
 }
 
@@ -383,8 +381,17 @@ func (m *RuntimeExitMonitor) queueSweep(now time.Time) []backgroundRequest {
 	for _, directory := range directories {
 		config := m.directories[directory]
 		m.lastSweep[directory] = now
-		m.pending[directory] = config
+		m.enqueueLocked(directory, config)
 		requests = append(requests, backgroundRequest{directory: directory, config: config})
 	}
 	return requests
+}
+
+// enqueueLocked coalesces configuration updates without moving waiting work.
+// A directory taken for a scan rejoins at the tail if it becomes due again.
+func (m *RuntimeExitMonitor) enqueueLocked(directory string, config vmdconfig.VMDConfig) {
+	if _, exists := m.pending[directory]; !exists {
+		m.pendingOrder = append(m.pendingOrder, directory)
+	}
+	m.pending[directory] = config
 }

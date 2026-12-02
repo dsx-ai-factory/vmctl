@@ -348,8 +348,12 @@ SPDX-License-Identifier: MIT
   notifications, and a per-state-directory periodic fallback own global
   convergence (`reconciliation.interval` in `.vm.cfg`, default `30s`). Lifecycle
   requests recover only their selected targets before the operation; list and
-  diagnostic reads skip recovery. Machine lookup resolves names and prefixes
-  from identity rows and hydrates only the selected VM. Targeted network work
+  diagnostic reads skip recovery and report saved state. Failed process-watch
+  registration can leave a dead guest listed as running until periodic recovery.
+  Interrupted launches, incomplete media preparation, and stack teardowns can
+  also wait for that sweep when no focused recovery is triggered. Individual
+  machine operations do not cancel saved stack teardown intent. Machine lookup
+  resolves names and prefixes from identity rows and hydrates only the selected VM. Targeted network work
   validates anchor identity without reclaiming namespaces whose consumers may
   still be uncertain. Command completion refreshes process watches. Mutations
   retain focused validation and operation claims. In-process callers outside daemon mode
