@@ -3,11 +3,13 @@
 package qemu
 
 import (
-	"github.com/NVIDIA/vmctl/internal/domain"
-	"github.com/NVIDIA/vmctl/pkg/device"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func TestBlueFieldBoardFlashAndManagementNIC(t *testing.T) {
@@ -81,5 +83,54 @@ func TestPackageDeclaredI2CTarget(t *testing.T) {
 	r.Devices = append(r.Devices, r.Devices[0])
 	if _, _, err := commandForHostKVM(r, Runtime{}, "arm64", false); err == nil {
 		t.Fatal("duplicate target accepted")
+	}
+}
+
+// Exercise both public planning and command emission: direct launches need the
+// same domain checks as stack planning, before QEMU receives any arguments.
+func TestI2CLaunchValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, board, machine, pci string
+		target                    device.I2CTarget
+		duplicate                 bool
+		summary                   string
+	}{
+		{name: "default board", target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
+		{name: "explicit generic machine", machine: "virt", target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
+		{name: "raw AST2600", machine: domain.BlueFieldBMCMachine, target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
+		{name: "unavailable bus", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 16, Address: 0x50}, summary: "I2C target bus is unavailable"},
+		{name: "PCI address", board: domain.BlueFieldBMCBoard, pci: "0000:03:00.0", target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "I2C attachment cannot have a PCI address"},
+		{name: "low address", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 2, Address: 7}, summary: "I2C target address is invalid"},
+		{name: "high address", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 2, Address: 0x78}, summary: "I2C target address is invalid"},
+		{name: "onboard EEPROM", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 7, Address: 0x50}, summary: "I2C target address is already in use"},
+		{name: "onboard sensor", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 8, Address: 0x4d}, summary: "I2C target address is already in use"},
+		{name: "duplicate", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 2, Address: 0x50}, duplicate: true, summary: "I2C target address is already in use"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := StartRequest{BoardType: tc.board, MachineType: tc.machine, Architecture: "aarch64", Firmware: "boot", DiskPath: "flash", Devices: []NativeDevice{{ID: "inventory", PCIAddress: tc.pci, Interface: device.PCIInterface{I2C: &tc.target}}}}
+			if tc.duplicate {
+				request.Devices = append(request.Devices, request.Devices[0])
+				request.Devices[1].ID = "second"
+			}
+			_, planErr := planHardwareForHost(request, "arm64")
+			executable, args, commandErr := commandForHostKVM(request, Runtime{}, "arm64", false)
+			if planErr == nil || commandErr == nil || planErr.Error() != commandErr.Error() || executable != "" || len(args) != 0 {
+				t.Fatalf("plan = %v; command = %s %v, %v", planErr, executable, args, commandErr)
+			}
+			d := diagnostic.Primary(planErr)
+			if d == nil || d.Summary != tc.summary {
+				t.Fatalf("diagnostic = %v", planErr)
+			}
+			if tc.board == "" {
+				board := tc.machine
+				if board == "" {
+					board = "default (no board profile)"
+				}
+				want := "board cannot attach the requested I2C target\n  binding: inventory\n  board: " + board + "\n  bus: 2\n  address: 0x50\n  required board: bluefield3-bmc"
+				if !diagnostic.IsCode(planErr, diagnostic.CodeInvalidInput) || planErr.Error() != want {
+					t.Fatalf("error = %v; want %s", planErr, want)
+				}
+			}
+		})
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
@@ -95,9 +96,12 @@ func (d Descriptor) ValidateParameters(parameters map[string]string) error {
 	return nil
 }
 
-// ValidatePort checks PCI, USB, and daemon-owned chip declarations.
+// ValidatePort checks PCI, USB, I2C, and daemon-owned chip declarations.
 func ValidatePort(p PCIInterface) error {
 	if target := p.I2C; target != nil {
+		if target.Bus > 15 {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "I2C target bus is invalid", Fields: []diagnostic.Field{{Label: "bus", Value: strconv.Itoa(int(target.Bus))}, {Label: "supported buses", Value: "0–15"}}}
+		}
 		if target.Address < 0x08 || target.Address > 0x77 {
 			return invalid("I2C target requires a 7-bit address between 0x08 and 0x77")
 		}

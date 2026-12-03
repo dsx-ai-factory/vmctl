@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
-	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
 // The vendor device tree maps the management interface to the third on-chip MAC.
@@ -38,12 +37,8 @@ func blueFieldBMCCommand(r StartRequest, rt Runtime) (string, []string, error) {
 	a := []string{"-name", r.Name, "-machine", r.MachineType, "-display", "none", "-daemonize", "-pidfile", rt.PIDFile, "-qmp", "unix:" + rt.QMPPath + ",server=on,wait=off", "-D", rt.LogPath,
 		"-drive", "if=mtd,format=raw,snapshot=on,file=" + escape(r.Firmware),
 		"-drive", "if=none,id=bmc-rw,format=qcow2,file=" + escape(r.DiskPath), "-device", "mx66l1g45g,bus=ssi.2,drive=bmc-rw"}
-	claims := domain.I2CBindings{}
 	for i, d := range r.Devices {
 		if target := d.Interface.I2C; target != nil {
-			if err := claims.Claim(r.BoardType, d.ID, d.PCIAddress, *target); err != nil {
-				return "", nil, err
-			}
 			config := filepath.Join(filepath.Dir(rt.PIDFile), nativeConfigName(i))
 			a = append(a, "-device", fmt.Sprintf("vmctl-i2c-target,bus=aspeed.i2c.bus.%d,address=%d,library=%s,config=%s", target.Bus, target.Address, escape(d.Library), escape(config)))
 			continue

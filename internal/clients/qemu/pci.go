@@ -4,11 +4,11 @@ package qemu
 
 import (
 	"fmt"
-	"github.com/NVIDIA/vmctl/internal/architecture"
-	"github.com/NVIDIA/vmctl/internal/domain"
 	"runtime"
 	"strconv"
 
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
@@ -37,6 +37,19 @@ func PlanHardware(request StartRequest) (StartRequest, error) {
 	return planHardwareForHost(request, runtime.GOARCH)
 }
 func planHardwareForHost(request StartRequest, host string) (StartRequest, error) {
+	board := request.BoardType
+	if board == "" {
+		board = request.MachineType
+	}
+	claims := domain.I2CBindings{}
+	for _, d := range request.Devices {
+		if target := d.Interface.I2C; target != nil {
+			if err := claims.Claim(board, d.ID, d.PCIAddress, *target); err != nil {
+				return StartRequest{}, err
+			}
+		}
+	}
+
 	if request.BoardType == domain.BlueFieldBMCBoard {
 		request.Hardware = nil
 		request.GuestAgent = false
@@ -52,9 +65,6 @@ func planHardwareForHost(request StartRequest, host string) (StartRequest, error
 	var inventory []pciplan.Device
 	usbPorts := 0
 	for i, d := range request.Devices {
-		if d.Interface.I2C != nil {
-			return StartRequest{}, fmt.Errorf("board %q does not support native I2C attachment %q", request.MachineType, d.ID)
-		}
 		if d.Interface.UsesUSB(d.Parameters) {
 			if usbPorts%pciplan.USBPortsPerController == 0 {
 				inventory = append(inventory, pciplan.Device{ID: pciplan.NativeUSBController(usbPorts)})

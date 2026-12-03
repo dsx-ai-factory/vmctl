@@ -45,7 +45,11 @@ func (nic NIC) linkID() string {
 
 func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitecture string, kvmAvailable bool) (string, []string, error) {
 	if request.BoardType == domain.BlueFieldBMCBoard {
-		return blueFieldBMCCommand(request, qemuRuntime)
+		planned, err := planHardwareForHost(request, hostArchitecture)
+		if err != nil {
+			return "", nil, err
+		}
+		return blueFieldBMCCommand(planned, qemuRuntime)
 	}
 	if err := domain.ValidateDiskController(request.Name, "primary disk", request.Disk.Controller); err != nil {
 		return "", nil, err

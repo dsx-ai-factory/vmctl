@@ -504,9 +504,15 @@ devices:
 The initial backend exposes the BlueField-3 BMC profile's AST2600 buses 0–15.
 Planning rejects unsupported boards, duplicate targets, addresses occupied by
 onboard peripherals, and PCI addresses on I²C bindings. Valid target addresses
-are 0x08–0x77.
+are 0x08–0x77. The onboard EEPROM at bus 7/address 0x50 and sensor at
+bus 8/address 0x4d are reserved and cannot be replaced by package targets.
+To use the same model at multiple addresses, declare a separate port for each
+placement or build separate packages. Targets cannot initiate bus transfers
+or signal an alert; this frontend does not provide IPMB or MCTP transport.
 
-Implement `device.I2CHandler` with synchronous, nonblocking callbacks:
+Implement `device.I2CHandler` with synchronous, nonblocking callbacks. They run
+on QEMU's guest thread, so a slow handler stalls BMC execution. Avoid blocking
+I/O or waiting for workers in these callbacks:
 
 | Callback | Meaning |
 | --- | --- |
@@ -519,4 +525,6 @@ Implement `device.I2CHandler` with synchronous, nonblocking callbacks:
 For a register read, a controller can start a write, send an offset, and
 issue a repeated START for reading. Preserve the device's register pointer
 across those two starts. Each attachment gets a separate model and a matching
-close callback when registered. I²C target checkpointing is unsupported.
+close callback when registered. Register an `OnReset` handler to restore the
+register pointer and other volatile model state when the guest resets.
+I²C target checkpointing is unsupported.

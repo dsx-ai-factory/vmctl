@@ -113,7 +113,7 @@ func (b Builder) Verify(ctx context.Context, prefix string) error {
 			return failure("native I2C frontend could not be inspected", executable, err)
 		}
 		if !strings.Contains(string(data), "vmctl-i2c-target options:") || !strings.Contains(string(data), "config") {
-			return failure("native I2C frontend is unavailable", executable, nil)
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native I2C frontend is unavailable", Fields: []diagnostic.Field{{Label: "executable", Value: executable}}, Hint: "rerun 'sudo vm host setup --apply --native-devices'"}
 		}
 	}
 	return nil
