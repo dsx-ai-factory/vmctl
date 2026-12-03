@@ -21,6 +21,7 @@ const (
 	FieldStack              Field = "stack"
 	FieldImage              Field = "image"
 	FieldArch               Field = "architecture"
+	FieldBoardType          Field = "board"
 	FieldMachineType        Field = "machine-type"
 	FieldCPUModel           Field = "cpu-model"
 	FieldSMBIOSManufacturer Field = "smbios-manufacturer"
@@ -28,6 +29,7 @@ const (
 	FieldSMBIOSSerial       Field = "smbios-serial"
 	FieldCPUs               Field = "cpus"
 	FieldMemory             Field = "memory"
+	FieldMemoryMerge        Field = "memory-merge"
 	FieldHugetlbBacked      Field = "hugetlb-backed"
 	FieldTPM                Field = "tpm"
 	FieldNICModel           Field = "nic-model"
@@ -45,24 +47,26 @@ const (
 )
 
 type Overrides struct {
-	MachineType        string
-	Arch               string
-	CPUModel           string
-	SMBIOSManufacturer string
-	SMBIOSProduct      string
-	SMBIOSSerial       string
-	NICModel           string
-	Disk               domain.DiskAttachment
-	Firmware           string
-	NetbootProtocols   []string
-	CPUs               int
-	HugetlbBacked      bool
-	TPM                bool
-	MemoryMiB          int
-	AllowEgress        bool
-	Environment        map[string]string
-	ProbeOverride      *domain.ProbeOverride
-	Source             Source
+	BoardType           string
+	MachineType         string
+	Arch                string
+	CPUModel            string
+	SMBIOSManufacturer  string
+	SMBIOSProduct       string
+	SMBIOSSerial        string
+	NICModel            string
+	Disk                domain.DiskAttachment
+	Firmware            string
+	NetbootProtocols    []string
+	CPUs                int
+	MemoryMergeDisabled bool
+	HugetlbBacked       bool
+	TPM                 bool
+	MemoryMiB           int
+	AllowEgress         bool
+	Environment         map[string]string
+	ProbeOverride       *domain.ProbeOverride
+	Source              Source
 }
 
 type Input struct {
@@ -102,22 +106,24 @@ type ResolvedMachineSpec struct {
 
 	Image ImageIdentity
 
-	Arch               string
-	MachineType        string
-	CPUModel           string
-	SMBIOSManufacturer string
-	SMBIOSProduct      string
-	SMBIOSSerial       string
-	CPUs               int
-	HugetlbBacked      bool
-	TPM                bool
-	MemoryMiB          int
-	NICModel           string
-	Disk               domain.DiskAttachment
-	Firmware           string
-	FirmwareImage      string
-	FirmwareDigest     string
-	NetbootProtocols   []string
+	BoardType           string
+	Arch                string
+	MachineType         string
+	CPUModel            string
+	SMBIOSManufacturer  string
+	SMBIOSProduct       string
+	SMBIOSSerial        string
+	CPUs                int
+	MemoryMergeDisabled bool
+	HugetlbBacked       bool
+	TPM                 bool
+	MemoryMiB           int
+	NICModel            string
+	Disk                domain.DiskAttachment
+	Firmware            string
+	FirmwareImage       string
+	FirmwareDigest      string
+	NetbootProtocols    []string
 
 	NICs         []domain.MachineNIC
 	AllowEgress  bool

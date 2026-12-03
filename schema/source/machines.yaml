@@ -40,8 +40,39 @@ $defs:
           KVM; tcg forces emulation. Changes may restart the VM while preserving identity.
         enum: [auto, kvm, tcg]
         default: auto
+      board:
+        description: >-
+          Select a vmctl hardware profile with board.type. Choose either board or
+          machine_type. Setting both is a validation error. Omit both to use the
+          default QEMU machine for the selected architecture.
+        type: object
+        required: [type]
+        additionalProperties: false
+        properties:
+          type:
+            description: >-
+              The bluefield3-bmc profile selects QEMU’s ast2600-evb machine with
+              TCG emulation. It uses firmware for raw boot flash and image for
+              128 MiB of writable SPI flash. When a management network is
+              configured, it connects to the third onboard Ethernet controller.
+            enum: [bluefield3-bmc]
+          options:
+            description: >-
+              Optional QEMU machine properties, such as fmc-model for the boot
+              flash chip. The profile sets the QEMU properties type and accel.
+              Both keys are reserved.
+            type: object
+            propertyNames:
+              pattern: "^[A-Za-z][A-Za-z0-9_.-]*$"
+              not: {enum: [type, accel]}
+            additionalProperties:
+              type: string
+              description: String value passed to QEMU for this board machine property.
       machine_type:
-        description: QEMU machine selection and properties; omission uses architecture defaults. Changes may restart the VM.
+        description: >-
+          Select a QEMU machine and its properties directly. Omit this field when
+          using board, which supplies the machine type. If both fields are omitted,
+          vmctl uses the architecture’s default machine. Changes may restart the VM.
         $ref: 'shared.yaml#/$defs/nonblankString'
       cpu_model:
         description: QEMU CPU expression overriding image/runtime defaults; a changed effective model may require recreation.
@@ -81,6 +112,14 @@ $defs:
         description: Preallocate guest memory from the host HugeTLB pool; host availability must be checked and changes require restart.
         type: boolean
         default: false
+      memory_merge:
+        description: >-
+          Allow the host to merge this guest's identical memory pages (KSM). Omission
+          or true keeps QEMU's default; false starts the guest with mem-merge=off.
+          It cannot be combined with a mem-merge property in machine_type, and
+          changes require restart.
+        type: boolean
+        default: true
       max_nic_slots:
         description: >-
           Ordinary NIC capacity, 1–33, default 8. It must also cover this VM's NIC

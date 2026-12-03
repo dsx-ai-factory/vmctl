@@ -312,10 +312,10 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	request := toolqemu.StartRequest{
 		QEMU:     machine.QEMU,
 		Hardware: machine.Hardware,
-		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
+		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, BoardType: machine.BoardType, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Disk: domain.DiskAttachment{Controller: machine.PrimaryDisk.Controller}, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
 		RestoreExecution: options.RestoreExecution, LeavePaused: options.LeavePaused,
-		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
+		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		// Lifecycle selects the request for this launch, including a reserved
 		// restart. The image default was already seeded at machine creation.
 		BootOnceNetwork: bootOption(machine).Source == domain.BootNetwork, BootPersistent: machine.BootIntent != nil && machine.BootIntent.Lifetime == domain.BootPersistent, VsockCID: machine.VsockCID,

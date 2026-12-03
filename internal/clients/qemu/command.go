@@ -36,7 +36,17 @@ func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture 
 	return commandForHostKVM(request, qemuRuntime, hostArchitecture, true)
 }
 
+func (nic NIC) linkID() string {
+	if nic.DeviceID != "" {
+		return nic.DeviceID
+	}
+	return "nic-device-" + strconv.Itoa(nic.Slot)
+}
+
 func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitecture string, kvmAvailable bool) (string, []string, error) {
+	if request.BoardType == domain.BlueFieldBMCBoard {
+		return blueFieldBMCCommand(request, qemuRuntime)
+	}
 	if err := domain.ValidateDiskController(request.Name, "primary disk", request.Disk.Controller); err != nil {
 		return "", nil, err
 	}
@@ -139,6 +149,20 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			}
 		}
 		machineType += ",memory-backend=vm-ram"
+	}
+	if request.MemoryMergeDisabled {
+		// QEMU marks guest RAM mergeable by default, which exposes it to host
+		// KSM. Opt this guest out; an explicit mem-merge property in the
+		// machine type would make the effective setting ambiguous.
+		for _, property := range strings.Split(machineType, ",")[1:] {
+			if strings.HasPrefix(property, "mem-merge=") {
+				return "", nil, &diagnostic.Error{
+					Code: diagnostic.CodeInvalidInput, Summary: "memory_merge conflicts with the machine type mem-merge property",
+					Hint: "remove mem-merge from machine_type when memory_merge is set",
+				}
+			}
+		}
+		machineType += ",mem-merge=off"
 	}
 	args := []string{
 		"-name", request.Name,
@@ -283,10 +307,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 				backendID += "-" + strconv.Itoa(index)
 			}
 		}
-		deviceID := nic.DeviceID
-		if deviceID == "" {
-			deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
-		}
+		deviceID := nic.linkID()
 		device := nicModel + ",id=" + deviceID + placements[nicIdentity(nic)] + ",netdev=" + backendID
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
@@ -430,7 +451,7 @@ func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (st
 		return oneShotNetworkBootDeviceID, true
 	}
 	for i, d := range request.Devices {
-		if d.Interface.PCI.ClassID == 0x0200 && d.Interface.PCIROMBytes != 0 {
+		if !d.Interface.UsesUSB(d.Parameters) && d.Interface.PCI.ClassID == 0x0200 && d.Interface.PCIROMBytes != 0 {
 			return nativeDeviceID(i), true
 		}
 	}
