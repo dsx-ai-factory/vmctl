@@ -92,7 +92,10 @@ $defs:
         description: >-
           Persistent default device order when no BMC boot selection applies.
           Omission preserves existing behavior. BMC one-time and persistent
-          selections take precedence. Changing this field recreates the machine.
+          selections take precedence. Changing or removing this field saves the
+          default for the next VM launch without recreating, stopping, or restarting
+          a running or frozen guest. The current QEMU process and its guest resets
+          keep their existing boot indexes until the VM is next launched.
         type: array
         minItems: 2
         maxItems: 2
