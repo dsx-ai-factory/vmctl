@@ -98,6 +98,7 @@ func TestI2CLaunchValidation(t *testing.T) {
 		{name: "default board", target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
 		{name: "explicit generic machine", machine: "virt", target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
 		{name: "raw AST2600", machine: domain.BlueFieldBMCMachine, target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
+		{name: "machine named after board profile", machine: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "board cannot attach the requested I2C target"},
 		{name: "unavailable bus", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 16, Address: 0x50}, summary: "I2C target bus is unavailable"},
 		{name: "PCI address", board: domain.BlueFieldBMCBoard, pci: "0000:03:00.0", target: device.I2CTarget{Bus: 2, Address: 0x50}, summary: "I2C attachment cannot have a PCI address"},
 		{name: "low address", board: domain.BlueFieldBMCBoard, target: device.I2CTarget{Bus: 2, Address: 7}, summary: "I2C target address is invalid"},
@@ -122,14 +123,54 @@ func TestI2CLaunchValidation(t *testing.T) {
 				t.Fatalf("diagnostic = %v", planErr)
 			}
 			if tc.board == "" {
-				board := tc.machine
-				if board == "" {
-					board = "default (no board profile)"
+				want := "board cannot attach the requested I2C target\n  binding: inventory\n  board: default (no board profile)\n  bus: 2\n  address: 0x50\n  required board: bluefield3-bmc"
+				if tc.machine != "" {
+					want += "\n  machine type: " + tc.machine
 				}
-				want := "board cannot attach the requested I2C target\n  binding: inventory\n  board: " + board + "\n  bus: 2\n  address: 0x50\n  required board: bluefield3-bmc"
 				if !diagnostic.IsCode(planErr, diagnostic.CodeInvalidInput) || planErr.Error() != want {
 					t.Fatalf("error = %v; want %s", planErr, want)
 				}
+			}
+		})
+	}
+}
+
+func TestI2CUnnamedDeviceIdentity(t *testing.T) {
+	newDevice := func(id string) NativeDevice {
+		return NativeDevice{ID: id, Interface: device.PCIInterface{I2C: &device.I2CTarget{Bus: 2, Address: 0x50}}}
+	}
+	t.Run("single unnamed target", func(t *testing.T) {
+		request := StartRequest{BoardType: domain.BlueFieldBMCBoard, Firmware: "boot", DiskPath: "flash", Devices: []NativeDevice{newDevice("")}}
+		if _, err := PlanHardware(request); err != nil {
+			t.Fatal(err)
+		}
+		_, args, err := commandForHostKVM(request, Runtime{}, "arm64", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(args, "vmctl-i2c-target,bus=aspeed.i2c.bus.2,address=80,library=,config=device-0.json") {
+			t.Fatalf("missing unnamed I2C target in %v", args)
+		}
+	})
+	for _, tc := range []struct {
+		name, firstID, secondID, owner, binding string
+	}{
+		{"both unnamed", "", "", "device-index:0", "device-index:1"},
+		{"unnamed owner", "", "inventory", "device-index:0", "inventory"},
+		{"unnamed claimant", "inventory", "", "inventory", "device-index:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := StartRequest{BoardType: domain.BlueFieldBMCBoard, Firmware: "boot", DiskPath: "flash", Devices: []NativeDevice{newDevice(tc.firstID), newDevice(tc.secondID)}}
+			_, planErr := PlanHardware(request)
+			executable, args, commandErr := commandForHostKVM(request, Runtime{}, "arm64", false)
+			want := "I2C target address is already in use\n  binding: " + tc.binding + "\n  board: bluefield3-bmc\n  bus: 2\n  address: 0x50\n  conflicting owner: " + tc.owner
+			for _, err := range []error{planErr, commandErr} {
+				if !diagnostic.IsCode(err, diagnostic.CodeConflict) || err.Error() != want {
+					t.Fatalf("error = %v; want %s", err, want)
+				}
+			}
+			if executable != "" || len(args) != 0 {
+				t.Fatal("invalid launch produced a QEMU command")
 			}
 		})
 	}
