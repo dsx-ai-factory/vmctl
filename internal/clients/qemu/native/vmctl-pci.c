@@ -1530,6 +1530,12 @@ struct VMCTLI2C {
     char *library, *config;
     uint64_t handle;
     uint32_t (*transfer)(uint64_t, uint32_t, uint8_t);
+    uint32_t (*reply)(uint64_t, uint8_t *, uint8_t *, uint32_t);
+    I2CBus *bus;
+    QEMUBH *reply_bh;
+    uint8_t dest, data[255];
+    unsigned len, pos;
+    bool started;
     void (*close)(uint64_t);
     void (*reset)(uint64_t);
 };
@@ -1538,6 +1544,50 @@ enum {
     VMCTL_I2C_START_WRITE, VMCTL_I2C_START_READ, VMCTL_I2C_WRITE,
     VMCTL_I2C_READ, VMCTL_I2C_NACK, VMCTL_I2C_STOP,
 };
+
+/* The ASPEED target ACKs the address and each byte asynchronously. */
+static void vmctl_i2c_send_reply(void *opaque)
+{
+    VMCTLI2C *s = opaque;
+    if (!s->started) {
+        if (!i2c_start_send_async(s->bus, s->dest)) {
+            s->started = true;
+            return;
+        }
+    } else {
+        if (s->pos < s->len && !i2c_send_async(s->bus, s->data[s->pos++])) {
+            return;
+        }
+        i2c_end_transfer(s->bus);
+    }
+    s->started = false;
+    s->len = 0;
+    i2c_bus_release(s->bus);
+}
+
+static void vmctl_i2c_cancel_reply(VMCTLI2C *s)
+{
+    I2CPendingMaster *node;
+    if (!s->len) {
+        return;
+    }
+    QSIMPLEQ_FOREACH(node, &s->bus->pending_masters, entry) {
+        if (node->bh == s->reply_bh) {
+            QSIMPLEQ_REMOVE(&s->bus->pending_masters, node, I2CPendingMaster, entry);
+            g_free(node);
+            break;
+        }
+    }
+    if (s->bus->bh == s->reply_bh) {
+        if (s->started) {
+            i2c_end_transfer(s->bus);
+        }
+        i2c_bus_release(s->bus);
+    }
+    qemu_bh_cancel(s->reply_bh);
+    s->started = false;
+    s->len = 0;
+}
 
 static int vmctl_i2c_event(I2CSlave *dev, enum i2c_event event)
 {
@@ -1550,7 +1600,17 @@ static int vmctl_i2c_event(I2CSlave *dev, enum i2c_event event)
     case I2C_NACK:
         return s->transfer(s->handle, VMCTL_I2C_NACK, 0);
     case I2C_FINISH:
-        return s->transfer(s->handle, VMCTL_I2C_STOP, 0);
+        s->transfer(s->handle, VMCTL_I2C_STOP, 0);
+        if (s->reply && !s->len) {
+            unsigned len = s->reply(s->handle, &s->dest, s->data, sizeof(s->data));
+            if (len && len <= sizeof(s->data) && s->dest < 128 &&
+                s->dest != dev->address && s->dest != 0) {
+                s->len = len;
+                s->pos = 0;
+                i2c_bus_master(s->bus, s->reply_bh);
+            }
+        }
+        return 0;
     default:
         return 1;
     }
@@ -1590,11 +1650,15 @@ static void vmctl_i2c_realize(DeviceState *dev, Error **errp)
         g_module_close(module);
         return;
     }
+    g_module_symbol(module, "VMDeviceI2CReply1", (gpointer *)&s->reply);
     g_module_make_resident(module);
     g_module_close(module);
     s->handle = open_device(s->config, message, sizeof(message));
     if (!s->handle) {
         error_setg(errp, "open I2C target: %.*s", (int)sizeof(message), message);
+    } else if (s->reply) {
+        s->bus = I2C_BUS(qdev_get_parent_bus(dev));
+        s->reply_bh = qemu_bh_new(vmctl_i2c_send_reply, s);
     }
 }
 
@@ -1602,6 +1666,10 @@ static void vmctl_i2c_unrealize(DeviceState *dev)
 {
     VMCTLI2C *s = VMCTL_I2C(dev);
     if (s->handle) {
+        vmctl_i2c_cancel_reply(s);
+        if (s->reply_bh) {
+            qemu_bh_delete(s->reply_bh);
+        }
         s->close(s->handle);
         s->handle = 0;
     }
@@ -1611,6 +1679,7 @@ static void vmctl_i2c_reset(DeviceState *dev)
 {
     VMCTLI2C *s = VMCTL_I2C(dev);
     if (s->handle) {
+        vmctl_i2c_cancel_reply(s);
         s->reset(s->handle);
     }
 }

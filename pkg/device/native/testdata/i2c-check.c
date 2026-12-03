@@ -25,6 +25,12 @@ int main(int argc, char **argv)
     assert(transfer(h, 4, 0) == 0);    /* controller NACK */
     assert(transfer(h, 5, 0) == 0);    /* STOP */
     assert(transfer(h, 1, 0) == 1);
+    uint32_t (*reply)(uint64_t, uint8_t *, uint8_t *, uint32_t) = dlsym(lib, "VMDeviceI2CReply1");
+    uint8_t dest = 0, bytes[2] = {0};
+    assert(reply);
+    assert(reply(h, &dest, bytes, 1) == 0);
+    assert(reply(h, &dest, bytes, sizeof(bytes)) == 2);
+    assert(dest == 0x10 && bytes[0] == 'A' && bytes[1] == 4);
     close_device(h);
     return 0;
 }

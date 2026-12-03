@@ -507,8 +507,9 @@ onboard peripherals, and PCI addresses on I²C bindings. Valid target addresses
 are 0x08–0x77. The onboard EEPROM at bus 7/address 0x50 and sensor at
 bus 8/address 0x4d are reserved and cannot be replaced by package targets.
 To use the same model at multiple addresses, declare a separate port for each
-placement or build separate packages. Targets cannot initiate bus transfers
-or signal an alert; this frontend does not provide IPMB or MCTP transport.
+placement or build separate packages. Targets can optionally return a controller
+write through `device.I2CResponder`, as described below. Alert signaling is
+unsupported.
 
 Implement `device.I2CHandler` with synchronous, nonblocking callbacks. They run
 on QEMU's guest thread, so a slow handler stalls BMC execution. Avoid blocking
@@ -528,3 +529,9 @@ across those two starts. Each attachment gets a separate model and a matching
 close callback when registered. Register an `OnReset` handler to restore the
 register pointer and other volatile model state when the guest resets.
 I²C target checkpointing is unsupported.
+
+An IPMB-style target can also implement `device.I2CResponder`. After
+`Stop`, the runtime calls `I2CReply`. Return the requester's seven-bit
+address and up to 255 payload bytes to initiate a separate write on the
+same bus. An empty payload completes the request without a return write.
+The receiving controller must support asynchronous target writes.
