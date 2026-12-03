@@ -52,6 +52,9 @@ func planHardwareForHost(request StartRequest, host string) (StartRequest, error
 	var inventory []pciplan.Device
 	usbPorts := 0
 	for i, d := range request.Devices {
+		if d.Interface.I2C != nil {
+			return StartRequest{}, fmt.Errorf("board %q does not support native I2C attachment %q", request.MachineType, d.ID)
+		}
 		if d.Interface.UsesUSB(d.Parameters) {
 			if usbPorts%pciplan.USBPortsPerController == 0 {
 				inventory = append(inventory, pciplan.Device{ID: pciplan.NativeUSBController(usbPorts)})

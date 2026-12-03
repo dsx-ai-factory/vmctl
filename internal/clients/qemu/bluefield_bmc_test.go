@@ -68,3 +68,18 @@ func TestBlueFieldBoardUsesOnboardUSBController(t *testing.T) {
 		t.Fatal("board accepted a PCI function")
 	}
 }
+
+func TestPackageDeclaredI2CTarget(t *testing.T) {
+	r := StartRequest{BoardType: domain.BlueFieldBMCBoard, Firmware: "boot", DiskPath: "flash", Devices: []NativeDevice{{ID: "inventory", Library: "/lib/fru.so", Interface: device.PCIInterface{I2C: &device.I2CTarget{Bus: 2, Address: 80}}}}}
+	_, args, err := commandForHostKVM(r, Runtime{PIDFile: "/run/test/qemu.pid"}, "arm64", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "vmctl-i2c-target,bus=aspeed.i2c.bus.2,address=80,library=/lib/fru.so,config=/run/test/device-0.json") {
+		t.Fatal(args)
+	}
+	r.Devices = append(r.Devices, r.Devices[0])
+	if _, _, err := commandForHostKVM(r, Runtime{}, "arm64", false); err == nil {
+		t.Fatal("duplicate target accepted")
+	}
+}

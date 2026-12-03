@@ -483,3 +483,40 @@ On q35 and virt, vmctl provisions one xHCI controller per four peripherals.
 The controller occupies a PCI slot. Each peripheral attaches to its USB bus.
 The usbredir implementation must support xHCI negotiation, including 64-bit
 packet IDs, 32-bit bulk lengths and endpoint maximum packet sizes.
+
+## I²C targets
+
+A custom device declares its bus and 7-bit address in its registered port setup:
+`s.I2CTarget(2, 0x50, handler)`, followed by `s.Attach()`. The package descriptor
+records `"i2c": {"bus": 2, "address": 80}` on that port. Instance parameters
+may change the data served by the handler, but the declared placement must
+match the descriptor generated during the build.
+
+The machine selects this port using the ordinary binding:
+
+```yaml
+devices:
+  inventory:
+    source: board-fru
+    port: eeprom
+```
+
+The initial backend exposes the BlueField-3 BMC profile's AST2600 buses 0–15.
+Planning rejects unsupported boards, duplicate targets, addresses occupied by
+onboard peripherals, and PCI addresses on I²C bindings. Valid target addresses
+are 0x08–0x77.
+
+Implement `device.I2CHandler` with synchronous, nonblocking callbacks:
+
+| Callback | Meaning |
+| --- | --- |
+| `Start(read bool) bool` | START or repeated START. True acknowledges the address. |
+| `Write(value byte) bool` | Controller writes one byte. True acknowledges it. |
+| `Read() byte` | Return the next byte to the controller. |
+| `NACK()` | Controller NACKed a received byte. |
+| `Stop()` | Transfer finished. |
+
+For a register read, a controller can start a write, send an offset, and
+issue a repeated START for reading. Preserve the device's register pointer
+across those two starts. Each attachment gets a separate model and a matching
+close callback when registered. I²C target checkpointing is unsupported.
