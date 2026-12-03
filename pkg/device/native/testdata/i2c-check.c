@@ -28,7 +28,14 @@ int main(int argc, char **argv)
     uint32_t (*reply)(uint64_t, uint8_t *, uint8_t *, uint32_t) = dlsym(lib, "VMDeviceI2CReply1");
     uint8_t dest = 0, bytes[2] = {0};
     assert(reply);
+    /* Rejected replies must leave caller-owned output untouched. */
+    dest = 0xa5;
+    bytes[0] = bytes[1] = 0xa5;
+    assert(reply(h, NULL, bytes, sizeof(bytes)) == 0);
+    assert(reply(h, &dest, NULL, sizeof(bytes)) == 0);
+    assert(reply(h, &dest, bytes, 0) == 0);
     assert(reply(h, &dest, bytes, 1) == 0);
+    assert(dest == 0xa5 && bytes[0] == 0xa5 && bytes[1] == 0xa5);
     assert(reply(h, &dest, bytes, sizeof(bytes)) == 2);
     assert(dest == 0x10 && bytes[0] == 'A' && bytes[1] == 4);
     close_device(h);

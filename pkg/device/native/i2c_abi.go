@@ -57,10 +57,15 @@ func VMDeviceI2CReply1(handle C.uint64_t, address *C.uint8_t, buffer *C.uint8_t,
 		return 0
 	}
 	dest, data := responder.I2CReply()
-	if dest > 127 || len(data) > 255 || uint32(len(data)) > uint32(capacity) {
+	length := len(data)
+	if dest > 127 || length > 255 {
+		return 0
+	}
+	size := uint32(length)
+	if size > uint32(capacity) {
 		return 0
 	}
 	*address = C.uint8_t(dest)
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(buffer)), len(data)), data)
-	return C.uint32_t(len(data))
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(buffer)), length), data)
+	return C.uint32_t(size)
 }
