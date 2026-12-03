@@ -1,0 +1,304 @@
+--- a/crates/bmc-mock/src/libvirt/mod.rs
++++ b/crates/bmc-mock/src/libvirt/mod.rs
+@@ -38,6 +38,7 @@
+ use crate::redfish::computer_system::{SingleSystemState, SystemState};
+ use crate::{ActionError, BmcState, BootOptionKind, Callbacks, MockPowerState, ResourceResetType};
+ 
++mod media_policy;
+ mod persistence;
+ use persistence::StateFile;
+ 
+@@ -99,6 +100,7 @@
+             persistence,
+             persistence_retry: None,
+             config: self.config,
++            media_policy: media_policy::Policy::default(),
+             restore_boot_after_power_on: false,
+             system_state: None,
+             applied_state: AppliedState::default(),
+@@ -136,8 +138,9 @@
+ /// Commands use an unbounded mailbox. Refresh notifications coalesce into one pending signal.
+ /// Power reads return the last completed observation, initially Unknown, updated at actor startup,
+ /// after power commands and refresh notifications, and by polling with a five-second
+-/// delay after each attempt. Actor work can delay polling; each virsh attempt has a 30-second
+-/// deadline and up to five seconds of cleanup. Failed or unrecognized observations return Unknown.
++/// delay after each attempt. Actor work can delay polling; ordinary virsh attempts have a
++/// 30-second deadline, while media imports use their policy budget plus five seconds.
++/// Both have up to five seconds of cleanup. Failed or unrecognized observations return Unknown.
+ /// Power commands return once enqueued; execution failures are logged by the actor.
+ /// Dropping the handle cancels the actor. Cancelling `LibvirtActor::run` during
+ /// initialization interrupts it before the actor task is spawned.
+@@ -175,6 +178,7 @@
+     persistence: Option<StateFile>,
+     persistence_retry: Option<AlarmId>,
+     config: Config,
++    media_policy: media_policy::Policy,
+     restore_boot_after_power_on: bool,
+     system_state: Option<Weak<SystemState<LibvirtCallbacks>>>,
+     applied_state: AppliedState,
+@@ -215,6 +219,7 @@
+     }
+ 
+     async fn init(&mut self, state: Arc<SystemState<LibvirtCallbacks>>) -> eyre::Result<()> {
++        self.media_policy = media_policy::Policy::load()?;
+         let controlled_system = state.controlled_system().ok_or(eyre::eyre!(
+             "libvirt backend has no controlled ComputerSystem"
+         ))?;
+@@ -228,6 +233,15 @@
+     }
+ 
+     async fn virsh_output(&self, arguments: &[&str]) -> eyre::Result<Output> {
++        self.virsh_output_with_timeout(arguments, VIRSH_COMMAND_TIMEOUT)
++            .await
++    }
++
++    async fn virsh_output_with_timeout(
++        &self,
++        arguments: &[&str],
++        timeout: Duration,
++    ) -> eyre::Result<Output> {
+         let command = self.config.virsh_path.display().to_string();
+         let mut child = Command::new(&self.config.virsh_path)
+             .env("LC_ALL", "C")
+@@ -246,7 +260,7 @@
+         let mut stderr_bytes = Vec::new();
+         // Drain both pipes while waiting: a full pipe must not deadlock the child.
+         // The deadline includes output collection as well as process execution.
+-        let completion = tokio::time::timeout(VIRSH_COMMAND_TIMEOUT, async {
++        let completion = tokio::time::timeout(timeout, async {
+             tokio::try_join!(
+                 child.wait(),
+                 stdout.read_to_end(&mut stdout_bytes),
+@@ -273,7 +287,7 @@
+                     })?
+                     .with_context(|| format!("could not reap {command}"))?;
+                 Err(match failed {
+-                    Err(_) => eyre::eyre!("{command} timed out after {VIRSH_COMMAND_TIMEOUT:?}"),
++                    Err(_) => eyre::eyre!("{command} timed out after {timeout:?}"),
+                     Ok(Err(error)) => {
+                         eyre::eyre!("could not collect {command} output: {error}")
+                     }
+@@ -285,12 +299,16 @@
+ 
+     async fn virsh(&self, arguments: &[&str]) -> eyre::Result<Output> {
+         let output = self.virsh_output(arguments).await?;
++        Self::check_output(output, &self.config.virsh_path)
++    }
++
++    fn check_output(output: Output, path: &std::path::Path) -> eyre::Result<Output> {
+         if output.status.success() {
+             Ok(output)
+         } else {
+             Err(eyre::eyre!(
+                 "{} exited with {}: {}",
+-                self.config.virsh_path.display(),
++                path.display(),
+                 output.status,
+                 String::from_utf8_lossy(&output.stderr).trim()
+             ))
+@@ -624,14 +642,20 @@
+         tokio::fs::write(file.path(), xml.as_bytes())
+             .await
+             .context("could not write temporary device XML")?;
+-        self.virsh(&[
+-            "attach-device",
+-            &self.config.domain,
+-            file.path().to_string_lossy().as_ref(),
+-            "--persistent",
+-        ])
+-        .await
+-        .map(drop)
++        // Only media imports need the configurable budget plus response grace.
++        // Power, eject, and polling retain the ordinary command deadline.
++        let output = self
++            .virsh_output_with_timeout(
++                &[
++                    "attach-device",
++                    &self.config.domain,
++                    file.path().to_string_lossy().as_ref(),
++                    "--persistent",
++                ],
++                self.media_policy.watchdog(),
++            )
++            .await?;
++        Self::check_output(output, &self.config.virsh_path).map(drop)
+     }
+ 
+     async fn eject_virtual_media(&self, device_id: &str) -> eyre::Result<()> {
+--- /dev/null
++++ b/crates/bmc-mock/src/libvirt/media_policy.rs
+@@ -0,0 +1,174 @@
++// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
++// SPDX-License-Identifier: MIT
++
++use eyre::WrapErr;
++use serde::Deserialize;
++use std::{io::Read, path::Path, time::Duration};
++
++const SCHEMA: &str = "vmctl-virtual-media/v1";
++const MAX_POLICY_BYTES: u64 = 4096;
++
++#[derive(Debug, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub(super) struct Policy {
++    schema: String,
++    max_upload_bytes: u64,
++    import_timeout_seconds: u64,
++}
++
++impl Default for Policy {
++    fn default() -> Self {
++        Self {
++            schema: SCHEMA.into(),
++            max_upload_bytes: 4 << 30,
++            import_timeout_seconds: 30,
++        }
++    }
++}
++
++impl Policy {
++    fn decode(bytes: &[u8]) -> eyre::Result<Self> {
++        eyre::ensure!(
++            bytes.len() as u64 <= MAX_POLICY_BYTES,
++            "BMC virtual media policy exceeds {MAX_POLICY_BYTES} bytes"
++        );
++        // serde would also fill the struct from a positional array; accept only an object.
++        eyre::ensure!(
++            bytes.trim_ascii_start().first() == Some(&b'{'),
++            "BMC virtual media policy document must be an object"
++        );
++        // Derived struct deserialization also rejects duplicate and missing fields.
++        let policy: Self =
++            serde_json::from_slice(bytes).context("invalid BMC virtual media policy document")?;
++        eyre::ensure!(
++            policy.schema == SCHEMA,
++            "unsupported BMC virtual media policy schema; expected {SCHEMA}"
++        );
++        eyre::ensure!(
++            (1..=8_u64 << 30).contains(&policy.max_upload_bytes),
++            "BMC virtual media max_upload_bytes must be in 1..=8589934592; got {}",
++            policy.max_upload_bytes
++        );
++        eyre::ensure!(
++            (1..=1800).contains(&policy.import_timeout_seconds),
++            "BMC virtual media import_timeout_seconds must be in 1..=1800; got {}",
++            policy.import_timeout_seconds
++        );
++        Ok(policy)
++    }
++
++    fn read(path: &Path) -> eyre::Result<Self> {
++        // Inspect before open so a misconfigured FIFO cannot block startup.
++        let metadata =
++            std::fs::metadata(path).context("cannot inspect BMC virtual media policy")?;
++        eyre::ensure!(
++            metadata.is_file(),
++            "BMC virtual media policy must be a regular file"
++        );
++        let file = std::fs::File::open(path).context("cannot open BMC virtual media policy")?;
++        eyre::ensure!(
++            file.metadata()
++                .context("cannot inspect open BMC virtual media policy")?
++                .is_file(),
++            "BMC virtual media policy must be a regular file"
++        );
++        let mut bytes = Vec::new();
++        file.take(MAX_POLICY_BYTES + 1)
++            .read_to_end(&mut bytes)
++            .context("cannot read BMC virtual media policy")?;
++        Self::decode(&bytes)
++    }
++
++    pub(super) fn load() -> eyre::Result<Self> {
++        let Some(path) = std::env::var_os("VM_VIRTUAL_MEDIA_POLICY") else {
++            return Ok(Self::default());
++        };
++        let policy = Self::read(Path::new(&path))?;
++        tracing::info!(schema = %policy.schema, max_upload_bytes = policy.max_upload_bytes,
++            import_timeout_seconds = policy.import_timeout_seconds, "BMC virtual media policy");
++        Ok(policy)
++    }
++
++    pub(super) fn watchdog(&self) -> Duration {
++        Duration::from_secs(self.import_timeout_seconds + 5)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const VALID: &str = r#"{"schema":"vmctl-virtual-media/v1","max_upload_bytes":8589934592,"import_timeout_seconds":180}"#;
++
++    #[test]
++    fn defaults_and_bounds() {
++        let default = Policy::default();
++        assert_eq!(default.max_upload_bytes, 4 << 30);
++        assert_eq!(default.watchdog(), Duration::from_secs(35));
++        for (bytes, seconds) in [(1, 1), (8_u64 << 30, 180), (8_u64 << 30, 1800)] {
++            let json = format!(
++                r#"{{"schema":"vmctl-virtual-media/v1","max_upload_bytes":{bytes},"import_timeout_seconds":{seconds}}}"#
++            );
++            assert_eq!(
++                Policy::decode(json.as_bytes()).unwrap().watchdog(),
++                Duration::from_secs(seconds + 5)
++            );
++        }
++        assert!(Policy::decode(format!(" \n{VALID}").as_bytes()).is_ok());
++    }
++
++    #[test]
++    fn rejects_invalid_documents() {
++        for bad in [
++            "null".into(),
++            "{}".into(),
++            format!("{VALID}{{}}"),
++            VALID.replace("8589934592", "8589934593"),
++            VALID.replace("8589934592", "0"),
++            VALID.replace("8589934592", "-1"),
++            VALID.replace("8589934592", "1.5"),
++            VALID.replace("8589934592", "1e3"),
++            VALID.replace("8589934592", "\"1\""),
++            VALID.replace("8589934592", "true"),
++            VALID.replace("8589934592", "null"),
++            VALID.replace("8589934592", "18446744073709551616"),
++            VALID.replace("180}", "1801}"),
++            VALID.replace("180}", "0}"),
++            VALID.replace("180}", "-1}"),
++            VALID.replace("180}", "1.5}"),
++            VALID.replace("180}", "\"1\"}"),
++            VALID.replace("/v1", "/v2"),
++            VALID.replace("vmctl-", "dsx-"),
++            VALID.replace("180}", "180,\"import_timeout_seconds\":1}"),
++            VALID.replace("180}", "180,\"max_upload_bytes\":1}"),
++            VALID.replace("180}", "180,\"schema\":\"vmctl-virtual-media/v1\"}"),
++            VALID.replace("180}", "180,\"extra\":1}"),
++            r#"["vmctl-virtual-media/v1",8589934592,180]"#.into(),
++            " ".repeat(4097),
++        ] {
++            assert!(Policy::decode(bad.as_bytes()).is_err(), "accepted {bad}");
++        }
++    }
++
++    #[test]
++    fn loads_regular_files_and_enforces_document_size() {
++        let directory = tempfile::tempdir().unwrap();
++        let path = directory.path().join("policy.json");
++        assert!(Policy::read(&path).is_err());
++        assert!(Policy::read(directory.path()).is_err());
++        std::fs::write(&path, format!("{VALID}{}", " ".repeat(4096 - VALID.len()))).unwrap();
++        assert_eq!(
++            Policy::read(&path).unwrap().watchdog(),
++            Duration::from_secs(185)
++        );
++        std::fs::write(&path, format!("{VALID}{}", " ".repeat(4097 - VALID.len()))).unwrap();
++        assert!(
++            Policy::read(&path)
++                .unwrap_err()
++                .to_string()
++                .contains("exceeds 4096 bytes")
++        );
++        std::fs::write(&path, "{}").unwrap();
++        assert!(Policy::read(&path).is_err());
++    }
++}
