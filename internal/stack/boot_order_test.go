@@ -4,11 +4,16 @@
 package stack
 
 import (
+	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/NVIDIA/vmctl/internal/bootselection"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/state"
 )
 
 func TestBootOrderStackRoundTrip(t *testing.T) {
@@ -53,7 +58,7 @@ func TestBootOrderStackRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	if got := stackDiffEffectForMachineField(machinespec.FieldBootOrder); got != stackDiffRecreate {
+	if got := stackDiffEffectForMachineField(machinespec.FieldBootOrder); got != stackDiffReconcile {
 		t.Fatalf("effect=%s", got)
 	}
 	if got := machineDriftLabel(machinespec.FieldBootOrder); got != "default boot order" {
@@ -65,5 +70,121 @@ func TestBootOrderValidationDoesNotInspectEnvironmentNames(t *testing.T) {
 	_, err := decode("/tmp/vm.yaml", []byte("vms:\n  boot_order:\n    image: base\n    env:\n      boot_order:\n        value: literal\n"))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStackUpBootOrderChangeDoesNotInterruptGuest(t *testing.T) {
+	for _, machineState := range []domain.MachineState{domain.MachineRunning, domain.MachineFrozen} {
+		for _, change := range []struct {
+			name          string
+			before, after []string
+		}{
+			{"add", nil, []string{domain.BootNetwork, domain.BootDisk}},
+			{"reorder", []string{domain.BootNetwork, domain.BootDisk}, []string{domain.BootDisk, domain.BootNetwork}},
+			{"remove", []string{domain.BootNetwork, domain.BootDisk}, nil},
+		} {
+			t.Run(string(machineState)+"/"+change.name, func(t *testing.T) {
+				store := state.MustNew(t.TempDir())
+				machine := matchingStackMachine(machineState, nil)
+				machine.CPUs, machine.MemoryMiB = 2, 2048
+				machine.BootOrder = slices.Clone(change.before)
+				machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "same-boot"}
+				machine.BootSetting = &domain.BootSetting{ID: "bmc-selection", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}}
+				intent := bootselection.Reserve(machine, "accepted")
+				machine.BootIntent = &intent
+				if err := store.Add(t.Context(), machine); err != nil {
+					t.Fatal(err)
+				}
+				machine, err := store.Resolve(t.Context(), machine.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				runtime := &recordingRuntime{store: store}
+				service := NewStackService(store, runtime)
+				vm := VMConfig{CPUs: 2, MemoryMiB: 2048}
+				for _, source := range change.after {
+					vm.BootOrder = append(vm.BootOrder, BootOrderEntry{Source: source})
+				}
+				config := Config{Name: "demo", VMs: map[string]VMConfig{"node": vm}}
+				for iteration := 0; iteration < 2; iteration++ {
+					targets, err := service.ResolveUp(t.Context(), config)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resolved := matchingResolvedStackMachine(machine, nil)
+					resolved.Spec.BootOrder = slices.Clone(change.after)
+					if _, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				wantEvents := []string{"update-boot-order:machine-id", "inspect-exports:demo", "inspect-exports:demo"}
+				if !reflect.DeepEqual(runtime.events, wantEvents) {
+					t.Fatalf("events=%v, want %v", runtime.events, wantEvents)
+				}
+				saved, err := store.Resolve(t.Context(), machine.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				machine.BootOrder = slices.Clone(change.after)
+				if !reflect.DeepEqual(saved, machine) {
+					t.Fatalf("saved machine changed beyond boot order:\ngot: %+v\nwant: %+v", saved, machine)
+				}
+				if err := bootselection.Complete(&saved, intent.ID); err != nil {
+					t.Fatal(err)
+				}
+				next := bootselection.Reserve(saved, "next")
+				if !slices.Equal(next.DefaultBootOrder, change.after) {
+					t.Fatalf("next boot default=%v, want %v", next.DefaultBootOrder, change.after)
+				}
+			})
+		}
+	}
+}
+
+func TestStackUpBootOrderChangeDoesNotBypassOtherDrift(t *testing.T) {
+	for _, recreate := range []bool{false, true} {
+		t.Run(map[bool]string{false: "restart", true: "recreate"}[recreate], func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			machine := matchingStackMachine(domain.MachineRunning, nil)
+			machine.CPUs, machine.MemoryMiB = 2, 2048
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &recordingRuntime{store: store}
+			service := NewStackService(store, runtime)
+			config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {CPUs: 2, MemoryMiB: 2048}}}
+			targets, err := service.ResolveUp(t.Context(), config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolved := matchingResolvedStackMachine(machine, nil)
+			resolved.Spec.BootOrder = []string{domain.BootNetwork, domain.BootDisk}
+			if recreate {
+				resolved.Spec.CPUModel = "changed"
+			} else {
+				resolved.Spec.CPUs = 4
+			}
+			_, err = service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}})
+			if recreate {
+				if want := "stack machine configuration changed\n  machine: node\n  changed field: CPU model\n  hint: run 'vm stack down' before recreating it"; err == nil || err.Error() != want {
+					t.Fatalf("error=%v, want recreation", err)
+				}
+			} else {
+				var restart *GuestRestartRequiredError
+				if !errors.As(err, &restart) {
+					t.Fatalf("error=%v, want restart authorization", err)
+				}
+			}
+			if len(runtime.events) != 0 {
+				t.Fatalf("preflight failure caused effects: %v", runtime.events)
+			}
+			saved, err := store.Resolve(t.Context(), machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if saved.BootOrder != nil {
+				t.Fatalf("preflight failure changed policy: %v", saved.BootOrder)
+			}
+		})
 	}
 }

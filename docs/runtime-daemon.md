@@ -352,6 +352,9 @@ BMC setting. Completion consumes only a matching one-time BMC selection, never
 the declarative default. For one-time boots, QEMU's initial firmware snapshot
 uses the selection, and boot indexes are restored before execution so subsequent
 guest resets use the default. Omitted defaults preserve existing boot behavior.
+Changing the stack default saves it for the next VM launch without restarting or
+recreating the guest. Current runtime boot indexes and accepted boot snapshots
+remain unchanged.
 
 ## Recovery
 

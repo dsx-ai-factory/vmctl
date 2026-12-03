@@ -63,6 +63,7 @@ type Runtime interface {
 	ConfigurePowerBinding(context.Context, string, string) error
 	AttachMachineNetwork(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
 	UpdateMachineResources(context.Context, string, string, MachineResources, MachineResources) (domain.Machine, error)
+	UpdateMachineBootOrder(context.Context, string, string, []string, []string) (domain.Machine, error)
 	UpdateMachineNetworks(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
 	StartMachine(context.Context, string, bool, acceleration.Policy) (domain.Machine, error)
 	WaitMachineReady(context.Context, string, string) error

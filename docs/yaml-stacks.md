@@ -247,7 +247,8 @@ default. Reversing the entries enables disk-first boot with network fallback.
 Each object currently accepts only a required `source` field.
 BMC boot selections override the default; a consumed one-time selection returns
 to the default on subsequent boots. Omission preserves the existing policy.
-Changing the order requires recreating the machine. See
+Changing or removing the order saves the default for the next VM launch without
+recreating or restarting the guest. The current process keeps its boot indexes. See
 [default boot order](stack-file-specification.md#default-boot-order) for precedence
 and a complete example. The order does not itself retry failed network boots.
 

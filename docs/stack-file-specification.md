@@ -646,8 +646,12 @@ entry fields are currently supported. Put `{source: network}` first to persisten
 try the provisioning NIC before local disk; put `{source: disk}` first to enable
 network fallback after disk.
 Omission preserves existing behavior, including image first-boot preferences.
-Changing the field requires recreating the machine. Existing registrations
-migrate with no explicit default and retain their previous policy.
+Changing or removing the field with `vm stack up` saves the default for the next
+VM launch without recreating, stopping, or restarting a running or frozen guest.
+The current QEMU process retains its existing boot indexes, including on guest
+resets; the new default takes effect when the VM is next launched. An already
+accepted boot keeps its captured default. Existing registrations migrate with
+no explicit default and retain their previous policy.
 
 BMC one-time and persistent boot selections override this default. After a
 one-time selection is consumed, later launches use the configured order again.
