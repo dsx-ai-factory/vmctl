@@ -520,3 +520,9 @@ For a register read, a controller can start a write, send an offset, and
 issue a repeated START for reading. Preserve the device's register pointer
 across those two starts. Each attachment gets a separate model and a matching
 close callback when registered. I²C target checkpointing is unsupported.
+
+An IPMB-style target can also implement `device.I2CResponder`. After
+`Stop`, the runtime calls `I2CReply`. Return the requester's seven-bit
+address and up to 255 payload bytes to initiate a separate write on the
+same bus. An empty payload completes the request without a return write.
+The receiving controller must support asynchronous target writes.

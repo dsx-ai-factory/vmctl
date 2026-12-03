@@ -18,3 +18,10 @@ type I2CHandler interface {
 	NACK()
 	Stop()
 }
+
+// I2CResponder optionally supplies one controller write after a target STOP.
+// Return an empty payload when the completed transaction needs no reply.
+// The address is seven-bit and payloads are limited to 255 bytes.
+type I2CResponder interface {
+	I2CReply() (address uint8, payload []byte)
+}

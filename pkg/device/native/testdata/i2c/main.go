@@ -31,6 +31,12 @@ func (r *register) Write(offset byte) bool {
 func (r *register) Read() byte { v := r.base + r.offset; r.offset++; return v }
 func (r *register) NACK()      { r.ended = true }
 func (r *register) Stop()      { r.ended = true }
+func (r *register) I2CReply() (byte, []byte) {
+	if !r.ended {
+		return 0, nil
+	}
+	return 0x10, []byte{r.base, r.offset}
+}
 func setup(s *native.Setup) error {
 	value, _ := s.Parameter("value")
 	r := &register{}

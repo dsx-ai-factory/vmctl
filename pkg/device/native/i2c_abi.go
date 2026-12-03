@@ -5,6 +5,11 @@ package native
 // #include <stdint.h>
 import "C"
 
+import (
+	"github.com/NVIDIA/vmctl/pkg/device"
+	"unsafe"
+)
+
 // VMDeviceI2CTransfer1 uses stable opcodes independent of the QEMU event enum.
 // Start/write return zero for ACK, one for NACK. Read returns an unsigned byte.
 //
@@ -36,4 +41,26 @@ func VMDeviceI2CTransfer1(handle C.uint64_t, operation C.uint32_t, value C.uint8
 		return 1
 	}
 	return 0
+}
+
+//export VMDeviceI2CReply1
+func VMDeviceI2CReply1(handle C.uint64_t, address *C.uint8_t, buffer *C.uint8_t, capacity C.uint32_t) C.uint32_t {
+	i := instance(handle)
+	i.callbackMu.Lock()
+	defer i.callbackMu.Unlock()
+	model, ok := i.Model.(*attachedModel)
+	if !ok || address == nil || buffer == nil {
+		return 0
+	}
+	responder, ok := model.i2c.(device.I2CResponder)
+	if !ok {
+		return 0
+	}
+	dest, data := responder.I2CReply()
+	if dest > 127 || len(data) > 255 || uint32(len(data)) > uint32(capacity) {
+		return 0
+	}
+	*address = C.uint8_t(dest)
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(buffer)), len(data)), data)
+	return C.uint32_t(len(data))
 }
