@@ -268,6 +268,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			CreateMachine:          resourceService.Create,
 			ConfigurePowerBinding:  mediaResourceService.ConfigurePowerBinding,
 			AttachMachineNetwork:   resourceService.AttachStackNetwork,
+			UpdateMachineBootOrder: resourceService.UpdateStackBootOrder,
 			UpdateMachineResources: resourceService.UpdateStackResources,
 			UpdateMachineNetworks:  resourceService.UpdateStackNetworks,
 			UpdateMachineHardware:  resourceService.UpdateStackHardware,
@@ -324,7 +325,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stacks.PushBundle = stackRegistry.Push
 		stacks.PullBundle = stackRegistry.Pull
 		if checkpointRuntime, ok := dependencies.Backend.(stackbundle.Runtime); ok {
-			bundles := stackbundle.Service{ResolveDevicePackage: devicePackages.Resolve, MigrationBandwidthMiB: config.SnapshotMigrationBandwidthMiB, CaptureWorkers: config.SnapshotCaptureWorkers, Compression: config.Compression, Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
+			bundles := stackbundle.Service{ResolveFirmwarePackage: firmwarePackages.Prepare, ResolveDevicePackage: devicePackages.Resolve, MigrationBandwidthMiB: config.SnapshotMigrationBandwidthMiB, CaptureWorkers: config.SnapshotCaptureWorkers, Compression: config.Compression, Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
 			stacks.RepairCheckpoint = bundles.RepairCheckpoint
 			stacks.Relayer = bundles.Relayer
 			stacks.FreezeProtected = bundles.FreezeProtected

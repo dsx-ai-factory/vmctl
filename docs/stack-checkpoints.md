@@ -65,6 +65,12 @@ from the destination package cache. Older snapshots containing embedded device
 libraries must be recaptured; restore and conversion reject them rather than
 loading or republishing embedded code.
 
+Boot firmware packages retain their captured OCI reference and immutable digest.
+Restore resolves that digest through the destination firmware package cache and
+uses its local firmware path before registering machines or loading execution
+state. A moved tag never selects replacement firmware, and the capture host's
+cache path is not used to locate a package on the destination.
+
 Snapshot preflight verifies each distinct immutable base layer once, including
 ancestors shared by different images. Each machine still receives its own
 compatibility checks. Verification is repeated for every new snapshot; results
@@ -247,9 +253,17 @@ tag requires `--replace`. Pull requires a new destination and never overwrites
 an existing directory. Neither transfer command starts or stops machines;
 the restore prerequisites above still apply.
 
-The OCI artifact stores the bundle manifest as its config and each machine or
-shared-device file as a separate zstd-compressed blob, ordered by bundle path.
-Identical file contents share registry blobs. Transfers stream payloads;
+The OCI artifact stores the bundle manifest as its config. Unprotected machine
+and shared-device files are zstd-compressed in bundle-path order; protected
+snapshots retain their existing encrypted payload. Both paths reuse the image
+registry chunk planner to split encoded data into ordered blobs of at most
+4 GiB. Pull joins these slices before decompression or decryption and verifies
+the complete bundle files. Identical blob contents share registry storage.
+Artifacts requiring multiple slices use the checkpoint-v2 transport format;
+reading them requires an updated client. Existing checkpoint-v1 artifacts,
+including unsliced protected snapshots and legacy gzip files, remain readable.
+
+Transfers stream payloads;
 push temporarily stages compressed chunks on disk (under `TMPDIR`, or the
 system temporary directory), and pull verifies sizes and checksums in a private
 staging directory before publishing the completed bundle. Allow space for
