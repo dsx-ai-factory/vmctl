@@ -341,6 +341,9 @@ func (s Service) freeze(ctx context.Context, stack, output string) (resultErr er
 }
 
 func validateMachine(m domain.Machine) error {
+	if len(m.PhysicalDevices) != 0 {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "passthrough devices cannot be checkpointed", Fields: []diagnostic.Field{{Label: "machine", Value: m.Name}}, Hint: "recreate the machine without passthrough attachments before taking a checkpoint"}
+	}
 	if !validName(m.Name) || !validName(m.ID) || m.Name == ".devices" || m.Name == ".media" || m.DiskPath == "" {
 		return failure("machine configuration cannot be checkpointed", fmt.Errorf("machine %s: requires valid non-reserved identifiers and a root disk", m.Name))
 	}

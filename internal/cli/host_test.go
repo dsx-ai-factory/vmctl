@@ -94,10 +94,10 @@ func TestHostDepsAndSetupDispatch(t *testing.T) {
 	if backend.depsCalls != 1 || !backend.installed || !backend.buildTools || !backend.nativeDevices || !backend.acceptAll {
 		t.Fatalf("dependency calls = %d, installed = %t, build tools = %t, native devices = %t", backend.depsCalls, backend.installed, backend.buildTools, backend.nativeDevices)
 	}
-	if code := c.Run(t.Context(), []string{"host", "setup", "--apply", "--development", "--skip-deps", "--native-devices", "--accept-all", "--user-id", "1234"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"host", "setup", "--apply", "--development", "--skip-deps", "--native-devices", "--accept-all", "--user-id", "1234", "--memlock", "32G"}); code != 0 {
 		t.Fatalf("host setup code = %d, stderr = %q", code, stderr.String())
 	}
-	if backend.setups != 1 || !backend.setup.Apply || !backend.setup.Development || !backend.setup.SkipDeps || !backend.setup.NativeDevices || !backend.setup.AcceptAll || backend.setup.UserID != 1234 {
+	if backend.setups != 1 || !backend.setup.Apply || !backend.setup.Development || !backend.setup.SkipDeps || !backend.setup.NativeDevices || !backend.setup.AcceptAll || backend.setup.UserID != 1234 || backend.setup.Memlock != "32G" {
 		t.Fatalf("setup options = %#v", backend.setup)
 	}
 }

@@ -144,6 +144,13 @@ func (s destructionService) execute(ctx context.Context, change destructionChang
 			return domain.Machine{}, err
 		}
 	}
+	machine, err = s.Store.Resolve(ctx, machine.ID)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if err := releasePhysicalDevices(ctx, s.Transitions.Store, machine, s.Transitions.PCI); err != nil {
+		return domain.Machine{}, err
+	}
 	removeStorage := s.removeStorage
 	if removeStorage == nil {
 		removeStorage = os.RemoveAll

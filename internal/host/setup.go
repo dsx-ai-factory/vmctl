@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -28,6 +29,7 @@ import (
 	tooludev "github.com/NVIDIA/vmctl/internal/clients/udev"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/gotoolchain"
+	"github.com/NVIDIA/vmctl/internal/memlock"
 	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 )
 
@@ -56,6 +58,7 @@ const (
 )
 
 type SetupOptions struct {
+	Memlock       string
 	Apply         bool
 	Development   bool
 	SkipDeps      bool
@@ -69,6 +72,7 @@ type SetupOptions struct {
 }
 
 type SetupManager struct {
+	LookupUserID                        func(string) (*user.User, error)
 	QEMURuntimePath, QEMURuntimeBuildID string
 	QEMUPrebuiltURL, QEMUPrebuiltSHA256 string
 	NativeQEMUSourceSHA256              string
@@ -398,6 +402,9 @@ func (m *SetupManager) handleAptDependencyError(err error, operation aptDependen
 }
 
 func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
+	if _, _, err := memlock.Parse(options.Memlock); err != nil {
+		return err
+	}
 	validate := m.validatePlatform
 	if options.SkipDeps {
 		validate = m.validateHostPlatform
@@ -424,6 +431,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	uid, err := m.invokingUID(options.UserID)
 	if err != nil {
 		return err
+	}
+	if !options.Apply {
+		if err := m.setupMemlock(ctx, uid, options.Memlock, false); err != nil {
+			return err
+		}
 	}
 	mode := "production"
 	attachment := "/usr/local/bin/vm"
@@ -488,6 +500,9 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			return err
 		}
 		command := "sudo vm host setup --apply"
+		if options.Memlock != "" {
+			command += " --memlock " + options.Memlock
+		}
 		if options.NativeDevices {
 			command += " --native-devices"
 		}
@@ -501,6 +516,9 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	}
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host setup requires root", Hint: "retry with 'sudo vm host setup --apply'"}
+	}
+	if err := m.setupMemlock(ctx, uid, options.Memlock, true); err != nil {
+		return err
 	}
 	if !options.SkipDeps {
 		if err := m.dependencies(ctx, true, options.BuildTools, false, options.AcceptAll); err != nil {

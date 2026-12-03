@@ -132,6 +132,9 @@ func validateMachineVolumeReferencesFromList(machine domain.Machine, volumes []d
 // Clone's write transaction. Keeping the diagnostic here lets every command
 // adapter use the same catalog contract.
 func (*Store) ValidateMachineClone(machine domain.Machine) error {
+	if len(machine.PhysicalDevices) != 0 {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machines with physical PCI devices cannot be cloned", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "create a separate machine with different physical PCI devices"}
+	}
 	if len(machine.Devices) != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine with native device bindings cannot be cloned", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "declare a new device and machine in a stack instead"}
 	}
@@ -370,6 +373,11 @@ func (s *Store) Remove(ctx context.Context, target string) (domain.Machine, erro
 			}
 			if err := s.ValidateMachineRemoval(machine); err != nil {
 				return err
+			}
+			for _, d := range machine.PhysicalDevices {
+				if d.RestoreUnbound {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "physical PCI cleanup is still required", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host PCI address", Value: d.HostPCIAddress}}, Hint: "retry machine cleanup before removing the reservation"}
+				}
 			}
 			if err := rejectOwnedDeviceMedia(ctx, conn, machine.ID, ""); err != nil {
 				return err

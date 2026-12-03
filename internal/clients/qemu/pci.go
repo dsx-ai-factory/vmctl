@@ -65,6 +65,9 @@ func planHardwareForHost(request StartRequest, host string) (StartRequest, error
 		}
 		inventory = append(inventory, pciplan.Device{ID: nativeIdentity(d, i), Requested: d.PCIAddress, VFs: vfs})
 	}
+	for _, d := range request.PhysicalDevices {
+		inventory = append(inventory, pciplan.Device{ID: physicalIdentity(d), Requested: d.PCIAddress, Group: d.Group})
+	}
 	if request.DiskPath != "" {
 		inventory = append(inventory, pciplan.Device{ID: "root-disk"})
 	}

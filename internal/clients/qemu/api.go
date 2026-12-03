@@ -101,6 +101,7 @@ type NICBackendCleaner interface {
 }
 
 type StartRequest struct {
+	PhysicalDevices     []PhysicalDevice
 	BoardType           string
 	QEMU                *domain.QEMURuntime
 	Hardware            *pciplan.Layout

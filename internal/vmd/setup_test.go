@@ -236,3 +236,80 @@ func TestServiceUnitEscapesSystemdPercentSpecifier(t *testing.T) {
 		t.Fatalf("unit = %q", unit)
 	}
 }
+
+func TestServiceUnitOptionalMemlock(t *testing.T) {
+	plain, err := serviceUnitWithMemlock("/usr/local/bin/vm", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := managedUnitMarker + serviceUnitPrefix + `"/usr/local/bin/vm"` + serviceUnitSuffix; plain != want {
+		t.Fatalf("default changed: %q", plain)
+	}
+	limited, err := serviceUnitWithMemlock("/usr/local/bin/vm", "32G")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(plain, "KillMode=process", "LimitMEMLOCK=32G\nKillMode=process", 1); limited != want {
+		t.Fatalf("limited unit: %q", limited)
+	}
+	if !isManagedUnit([]byte(limited)) {
+		t.Fatal("configured unit cannot be uninstalled")
+	}
+	if isManagedUnit([]byte(strings.Replace(limited, "LimitMEMLOCK=32G", "LimitMEMLOCK=32G\nExecStart=/bin/false", 1))) {
+		t.Fatal("accepted modified unit")
+	}
+	if isManagedUnit([]byte(strings.Replace(plain, "[Install]", "[Install]\nLimitMEMLOCK=32G", 1))) {
+		t.Fatal("accepted limit in the wrong section")
+	}
+	if _, err := serviceUnitWithMemlock("/usr/local/bin/vm", "32G\nExecStart=/bin/false"); err == nil {
+		t.Fatal("accepted injection")
+	}
+}
+
+func TestSetupReadsHostMemlockConfiguration(t *testing.T) {
+	for _, limit := range []string{"32G", "infinity", "", "missing"} {
+		t.Run(limit, func(t *testing.T) {
+			root := t.TempDir()
+			executable := filepath.Join(root, "vm")
+			if err := os.WriteFile(executable, []byte("binary"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			runtimeDir := filepath.Join(root, "run")
+			if err := os.Mkdir(runtimeDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+			config := filepath.Join(root, "etc/vm/memlock/1000")
+			if err := os.MkdirAll(filepath.Dir(config), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if limit != "missing" {
+				if err := os.WriteFile(config, []byte(limit+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				limit = ""
+			}
+			systemd := &fakeSystemd{}
+			manager := &SetupManager{SystemConfigRoot: root, Systemd: systemd, Executable: func() (string, error) { return executable, nil }, UserConfigDir: func() (string, error) { return filepath.Join(root, "config"), nil }, EffectiveUID: func() int { return 1000 }}
+			result, err := manager.Install(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			content, err := os.ReadFile(result.UnitPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := serviceUnitWithMemlock(executable, limit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(content) != want {
+				t.Fatalf("unit = %q", content)
+			}
+			if _, err := manager.Uninstall(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

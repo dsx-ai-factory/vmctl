@@ -9,8 +9,9 @@ Specification version: 0.7 (native devices are a prototype)
 
 Status: accepted description of the current implementation
 
-This document is the normative field reference for files consumed by
-`vm stack`. The [YAML stacks guide](yaml-stacks.md) explains lifecycle and
+This document is the normative field reference for legacy stack formats
+0.1 through 0.7 consumed by `vm stack`. For format 1.0, see the
+[generated schema reference](schema/index.md). The [YAML stacks guide](yaml-stacks.md) explains lifecycle and
 operator workflows; this specification defines the accepted document shape,
 defaults, normalization, and reference rules.
 
@@ -406,9 +407,196 @@ that raw file with host block tooling only while the volume is detached; Vmctl
 does not perform or coordinate host mounts. `vm volume rm` refuses an attached
 volume.
 
+## PCI passthrough devices (0.5–0.7)
+
+Device-capable formats accept `devices.<name>.type` as `emulated` or `passthrough`.
+Omission defaults to `emulated`, preserving existing stack files; normalized
+output emits the effective type. No format-version change is required. Formats
+0.1–0.4 continue to reject device declarations.
+
+A passthrough declaration requires either a scalar `host_pci_address` or a nonempty
+`functions` mapping. Each named function contains one `host_pci_address`, a
+lowercase full host PCI function address. The two declaration forms cannot be
+combined, even with empty values. Passthrough declarations forbid `image`, `build`,
+and `parameters`; emulated declarations forbid `host_pci_address` and `functions`.
+
+A passthrough VM attachment requires `source` and attaches every declared function
+of that source to one VM. Scalar devices retain their optional `pci_address`.
+Grouped devices instead accept `functions.<name>.pci_address` for guest placement;
+names must match the declaration. Omitted entries or addresses use automatic
+placement; they do not exclude functions. Grouped attachments cannot set a
+binding-level `pci_address`. All passthrough attachments forbid `port`, `network`,
+and `lifecycle`. The host and guest addresses identify different PCI topologies.
+
+Explicit and saved guest positions take precedence. Automatic placement assigns
+emulated attachments first, then passthrough bindings in name order. Within a
+passthrough bundle, members are ordered by host address and packed into free
+functions of shared guest slots (eight functions per slot, then another slot).
+Explicitly placed members may use different slots; automatic members prefer
+slots already used by their bundle. Every occupied multifunction slot still
+requires function zero. Existing address-range and collision checks apply;
+capacity is bounded by available PCI positions, not a fixed attachment count.
+
+The only supported type values are `emulated` and `passthrough`. `physical` is
+not an alias: stacks from earlier PR revisions must replace `type: physical`
+with `type: passthrough`. Normalized output emits `passthrough`.
+
+Both scalar and grouped passthrough declarations are supported; the existing
+single-function `host_pci_address` and optional guest `pci_address` shape is
+unchanged apart from the type value.
+Normalized grouped output preserves named mappings. Runtime reservations retain
+one record per host address, with stable `binding/function` names and independent
+binding-restore metadata. No additional database migration is required.
+
+This example assigns two separate GPUs, including their companion audio
+functions, to two VMs. Replace the host addresses with the functions present on
+the deployment host. Each bundle can be attached only once.
+
+```yaml
+version: "0.7"
+name: dual-gpu
+
+devices:
+  gpu-a:
+    type: passthrough
+    functions:
+      graphics: {host_pci_address: "0000:01:00.0"}
+      audio: {host_pci_address: "0000:01:00.1"}
+  gpu-b:
+    type: passthrough
+    functions:
+      graphics: {host_pci_address: "0000:e1:00.0"}
+      audio: {host_pci_address: "0000:e1:00.1"}
+
+networks:
+  default: {}
+
+vms:
+  node-a:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpus: 4
+    memory_mib: 8192
+    devices:
+      gpu:
+        source: gpu-a
+        functions:
+          graphics: {pci_address: "0000:01:00.0"}
+          audio: {pci_address: "0000:01:00.1"}
+  node-b:
+    image: library/ubuntu-26.04-amd64:latest
+    accelerator: kvm
+    cpus: 4
+    memory_mib: 8192
+    devices:
+      gpu: {source: gpu-b} # Attach both functions with automatic placement.
+```
+
+`stack validate` and `stack config` check declaration syntax and duplicate
+ownership without inspecting host hardware. `stack up` additionally checks host
+PCI existence, driver ownership, and IOMMU-group membership before VM creation;
+launch repeats eligibility checks. Every function in an IOMMU group must be
+explicitly assigned to the same VM. Vmctl never attaches sibling functions
+implicitly. This initial implementation conservatively requires every group
+member, including any bridge functions, to be declared; choose an isolated group
+when that is not possible.
+
+Physical attachments require host-native KVM with q35 on x86_64 or virt on
+aarch64. Vmctl accepts unbound functions and functions already bound to
+`vfio-pci`. It refuses functions held by any other host driver. The host must
+have IOMMU support enabled and `vfio-pci` loaded. The daemon needs read/write
+access to VFIO control/group nodes and, for initially unbound functions, write
+access to PCI driver-override and binding files. Ordinary guest GPU drivers
+remain part of the guest image or guest provisioning.
+
+The user daemon does not elevate privileges or install PCI binding permissions.
+For a normal user service, have the administrator prebind the selected functions
+to `vfio-pci` at boot, then grant access only to their VFIO group nodes. This avoids
+giving the daemon write access to the driver's global `bind` and `unbind` files.
+See the [kernel VFIO setup guide](https://docs.kernel.org/driver-api/vfio.html).
+
+For example, after confirming the selected functions belong to IOMMU group 29,
+an administrator can create a dedicated `vm-vfio` Unix group, add the daemon user
+to it, and install `/etc/udev/rules.d/70-vm-vfio.rules` with:
+
+```udev
+SUBSYSTEM=="vfio", KERNEL=="29", GROUP="vm-vfio", MODE="0660"
+```
+
+Reload udev rules and reapply the rule to that group device, then restart the
+user manager/session so it receives the new supplementary group. Check the
+selected group's ownership and the daemon user's read/write access to both
+`/dev/vfio/29` and `/dev/vfio/vfio`. The control node normally already allows
+access. Group numbers can change after hardware changes; recheck the mapping
+before retaining a numeric rule. Prebound devices remain bound to VFIO after
+VM cleanup. Administrator-managed binding is separate from `vm host setup`.
+For automatic binding of initially unbound functions, the administrator must
+also delegate the selected functions' `driver_override` files and the global
+VFIO `bind`/`unbind` files; vmctl does not install that broader permission policy.
+
+VFIO pins guest system RAM. The daemon's locked-memory allowance must cover the
+RAM of the passthrough guest plus mapping overhead; GPU VRAM is separate.
+Live launch preflight rejects an allowance below guest RAM before binding or
+creating runtime files. Passing preflight does not guarantee enough mapping
+overhead or available locked memory.
+For a 24 GiB guest, preview an optional 32 GiB allowance with:
+
+```sh
+vm host setup --skip-deps --memlock 32G
+sudo vm host setup --apply --skip-deps --memlock 32G
+```
+
+`--memlock` accepts positive whole values with binary `K`, `M`, `G`, or `T`
+suffixes, or `infinity`. Its default is empty: existing limit configuration is
+left unchanged. The invoking user is selected through `SUDO_UID`, or explicitly
+with `--user-id UID` when applying as root.
+
+Host setup installs a `user@UID.service` drop-in, a matching per-user PAM limits
+entry (needed on hosts where PAM resets inherited resource limits), and
+`/etc/vm/memlock/UID`. This raises that user's service-manager/session allowance;
+it is not a machine-wide limit and does not reserve RAM. It does not restart
+sessions or running VMs. Reboot during a suitable maintenance window to activate
+the new user-manager ceiling, then run `vm setup` without sudo. The daemon unit
+is rendered from a template and includes `LimitMEMLOCK` only when the per-user
+configuration is present and nonempty. Without configuration its content is
+unchanged. Re-running host setup without the flag preserves an earlier opt-in.
+
+Verify the live daemon, rather than assuming that writing a unit changed its
+running process:
+
+```sh
+systemctl --user show vm-daemon.service -p MainPID -p LimitMEMLOCK
+```
+
+Inspect `/proc/<MainPID>/limits` before retrying the GPU stack. To undo the opt-in,
+remove the three files reported by host setup, reboot, and run `vm setup` again.
+Removing the files alone does not change already-running processes.
+
+Before binding an unbound function, vmctl durably records its original driver
+override. After a confirmed guest process exit, stop, forced stop, failed-launch
+recovery, and teardown restore that function to unbound and restore its original
+override. Functions already bound to VFIO remain bound to VFIO. Cleanup failures
+retain the restore record for retry. New restore records include the host boot
+identity: after a reboot, cleanup discards the stale record without touching the
+device. A removed device has no sysfs state to restore. Records from before
+migration 69 have no boot identity and keep the conservative driver checks.
+Host drivers are never automatically
+unbound or reprobed.
+
+Each host PCI address is reserved transactionally within the daemon's selected
+state directory when its machine is registered. Reservations survive daemon
+restarts and remain held while machines are stopped; machine removal releases
+them. Duplicate declarations and attachments within a stack fail validation;
+another stack or machine in that daemon cannot reserve the same address.
+Reservations do not coordinate separate daemons or state directories. Changing
+passthrough sources, addresses, or bindings requires machine recreation. Machines
+with passthrough attachments cannot be cloned or checkpointed. Checkpoint
+preflight rejects them before pausing any member of the stack. Existing state migrates with no
+passthrough attachments, leaving emulated devices unchanged.
+
 ## Native devices (0.5–0.7 prototype)
 
-A top-level `devices.<name>` mapping requires exactly one of these string fields:
+An emulated top-level `devices.<name>` mapping requires exactly one of these string fields:
 
 - `image`: an OCI device reference with an explicit registry host, such as
   `nvcr.io/<org>/<team>/device-simple:1.0.0`. Tags and digests are accepted;
@@ -449,7 +637,7 @@ devices:
       mac: "02:00:00:01:00:02"
 ```
 
-`vms.<machine>.devices.<binding>` contains required string fields `source` and
+For emulated devices, `vms.<machine>.devices.<binding>` contains required string fields `source` and
 `port`, and optional strings `pci_address` and `network`. `source` must name a top-level
 declaration; `port` must name an interface in that ABI 2 device manifest.
 A descriptor requires at least one named port. For native PCI devices, the selected port

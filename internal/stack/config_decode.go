@@ -107,6 +107,9 @@ func decode(abs string, data []byte) (Config, error) {
 		}
 		return Config{}, err
 	}
+	if err := validatePhysicalFieldPresence(&document, config); err != nil {
+		return Config{}, err
+	}
 	config.Source = abs
 	config.SourceDigest = ManifestDigest(data)
 	base := filepath.Dir(abs)
@@ -114,6 +117,9 @@ func decode(abs string, data []byte) (Config, error) {
 		config.Name = filepath.Base(base)
 	}
 	for name, device := range config.Devices {
+		if device.Type == "" {
+			device.Type = "emulated"
+		}
 		if device.Build != "" {
 			device.Build = resolvePath(base, device.Build)
 		}
@@ -364,14 +370,30 @@ func validateNetworkMappings(document *yaml.Node) error {
 }
 
 func rejectCoercedStrings(node *yaml.Node) error {
+	return rejectCoercedStringsAt(node, nil)
+}
+
+func rejectCoercedStringsAt(node *yaml.Node, path []string) error {
+	deviceFields := (len(path) == 2 && path[0] == "devices") ||
+		(len(path) == 4 && path[0] == "vms" && path[2] == "devices")
 	stringFields := map[string]bool{
-		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true,
+		"name": true, "tag": true, "path": true, "size": true, "source": true, "pci_address": true, "host_pci_address": true, "type": true, "port": true,
 		"build": true, "image": true, "network": true, "interface": true,
 		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "machine_type": true, "nic_model": true, "controller": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
 			key, value := node.Content[index], node.Content[index+1]
+			// Function names are user keys, even when they match schema words
+			// such as "source" or "type". Validate fields inside each member.
+			if deviceFields && key.Value == "functions" && value.Kind == yaml.MappingNode {
+				for i := 1; i < len(value.Content); i += 2 {
+					if err := rejectCoercedStringsAt(value.Content[i], append(path, "functions", value.Content[i-1].Value)); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			if stringFields[key.Value] && value.Kind == yaml.ScalarNode && value.Tag != "!!str" {
 				return fmt.Errorf("line %d: field %q must be a string", value.Line, key.Value)
 			}
@@ -441,8 +463,20 @@ func rejectCoercedStrings(node *yaml.Node) error {
 			}
 		}
 	}
-	for _, child := range node.Content {
-		if err := rejectCoercedStrings(child); err != nil {
+	for index, child := range node.Content {
+		childPath := path
+		if node.Kind == yaml.MappingNode {
+			if index%2 == 0 {
+				continue
+			}
+			key := node.Content[index-1].Value
+			// Only actual function maps were already checked above.
+			if deviceFields && key == "functions" && child.Kind == yaml.MappingNode {
+				continue
+			}
+			childPath = append(path, key)
+		}
+		if err := rejectCoercedStringsAt(child, childPath); err != nil {
 			return err
 		}
 	}

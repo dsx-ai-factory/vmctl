@@ -345,6 +345,11 @@ func (c Config) decodeV1Machine(name string, original map[string]any, base strin
 
 func decodeV1Device(value map[string]any, base string) (DeviceDefinition, error) {
 	wire := v1Object(value)
+	if _, exists := value["type"]; !exists {
+		value["type"] = "emulated"
+		wire["type"] = "emulated"
+	}
+
 	delete(wire, "ports")
 	var config DeviceConfig
 	if err := v1Decode(wire, &config); err != nil {
@@ -453,7 +458,7 @@ func (c Config) v1SafeProblem(pointer string, cause error) error {
 	return c.v1Problem(pointer, problem, cause)
 }
 
-func (c Config) validateV1PCI(machine string, addresses, pointers []string) error {
+func (c Config) validateV1PCI(machine string, addresses, pointers []string, groups []v1FunctionGroup) error {
 	// Keep the approved format 1.0 semantic rules separate from runtime
 	// allocation. The common planner permits newer layouts that this schema
 	// does not yet expose, and package-dependent allocation remains deferred.
@@ -470,6 +475,24 @@ func (c Config) validateV1PCI(machine string, addresses, pointers []string) erro
 			return c.v1Problem(pointers[index], fmt.Sprintf("PCI address %s is already assigned at %s", address, pointers[previous]), cause)
 		}
 		seen[address] = index
+	}
+	// Named automatic members may supply function zero for explicitly placed
+	// siblings. Account for each available member only once.
+	for _, group := range groups {
+		remaining := group.automatic
+		ordered := append([]string(nil), group.addresses...)
+		sort.Strings(ordered)
+		for _, address := range ordered {
+			value, err := pciplan.Parse(address)
+			if err != nil {
+				return c.v1SafeProblem(group.pointer, err)
+			}
+			value.Function = 0
+			if _, exists := seen[value.String()]; !exists && remaining > 0 {
+				seen[value.String()] = -1
+				remaining--
+			}
+		}
 	}
 	for index, address := range parsed {
 		zero := address
@@ -500,6 +523,9 @@ func marshalV1(c Config) ([]byte, error) {
 func (c Config) validateV1() error {
 	if c.v1Document == nil {
 		return c.v1Problem("", "format 1.0 validation requires a schema-validated declaration", nil)
+	}
+	if err := c.validateV1Passthrough(); err != nil {
+		return err
 	}
 	links, volumes, ports, controllers, devicePorts := map[string]string{}, map[string]string{}, map[int]string{}, map[string]string{}, map[string]string{}
 	builds := map[string]ImageBuildDefinition{}
@@ -571,6 +597,7 @@ func (c Config) validateV1() error {
 			volumes[attachment.Source] = pointer
 		}
 		var addresses, addressPointers []string
+		var functionGroups []v1FunctionGroup
 		for _, binding := range SortedKeys(vm.Devices) {
 			attachment := vm.Devices[binding]
 			pointer := path + "/devices/" + binding
@@ -591,6 +618,26 @@ func (c Config) validateV1() error {
 				}
 				devicePorts[key] = pointer
 			}
+			if definition.Config.Type == "passthrough" {
+				if definition.Config.Functions != nil {
+					group := v1FunctionGroup{pointer: pointer + "/functions"}
+					for _, function := range SortedKeys(definition.Config.Functions) {
+						address := attachment.Functions[function].PCIAddress
+						if address == "" {
+							group.automatic++
+							continue
+						}
+						addresses = append(addresses, address)
+						addressPointers = append(addressPointers, v1Path("machines", name, "devices", binding, "functions", function, "pci_address"))
+						group.addresses = append(group.addresses, address)
+					}
+					functionGroups = append(functionGroups, group)
+				} else if attachment.PCIAddress != "" {
+					addresses = append(addresses, attachment.PCIAddress)
+					addressPointers = append(addressPointers, pointer+"/pci_address")
+				}
+				continue
+			}
 			if attachment.Network != "" {
 				if _, exists := c.Networks[attachment.Network]; !exists {
 					return c.v1Problem(pointer+"/network", fmt.Sprintf("network %q is not declared", attachment.Network), nil)
@@ -606,7 +653,7 @@ func (c Config) validateV1() error {
 				addressPointers = append(addressPointers, pointer+"/pci_address")
 			}
 		}
-		if err := c.validateV1PCI(name, addresses, addressPointers); err != nil {
+		if err := c.validateV1PCI(name, addresses, addressPointers, functionGroups); err != nil {
 			return err
 		}
 		for i, publication := range vm.Publish {

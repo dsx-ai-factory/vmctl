@@ -76,6 +76,9 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	if err := hydratePhysicalDevices(ctx, r, machine); err != nil {
+		return err
+	}
 	var identity sql.NullString
 	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime FROM machines WHERE id = ?`, machine.ID).Scan(&identity); err != nil {
 		return err

@@ -12,9 +12,13 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/logging"
+	"github.com/NVIDIA/vmctl/internal/memlock"
 )
 
 func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, error) {
+	if err := checkPassthroughMemlock(request); err != nil {
+		return Runtime{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return Runtime{}, err
 	}
@@ -118,4 +122,15 @@ func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 		runtime.TPMPIDFile = filepath.Join(directoryPath, tpmPIDName)
 	}
 	return runtime
+}
+
+func checkPassthroughMemlock(request StartRequest) error {
+	if len(request.PhysicalDevices) == 0 {
+		return nil
+	}
+	limit, err := memlock.CurrentLimit()
+	if err != nil {
+		return err
+	}
+	return memlock.CheckGuestMemory(request.MemoryMiB, limit)
 }
