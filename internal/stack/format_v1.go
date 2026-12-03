@@ -285,6 +285,15 @@ func (c Config) decodeV1Machine(name string, original map[string]any, base strin
 		}
 		vm.Firmware = resolvePath(base, vm.Firmware)
 	}
+	if vm.Board != nil {
+		defaults := vm.WithBoardDefaults()
+		if vm.Arch == "" {
+			vm.Arch = defaults.Arch
+		}
+		if vm.Accelerator == "" {
+			vm.Accelerator = "tcg"
+		}
+	}
 	if vm.Arch == "" {
 		vm.Arch = "host"
 	}
@@ -511,6 +520,9 @@ func (c Config) validateV1() error {
 	for _, name := range SortedKeys(c.VMs) {
 		vm := c.VMs[name]
 		path := v1Path("machines", name)
+		if err := vm.validateBoard(); err != nil {
+			return c.v1Problem(path+"/board", err.Error(), nil)
+		}
 		if vm.HasExplicitImageReference() {
 			if _, _, err := RegistryImageReference(vm.Image, vm.ImageBuild != nil); err != nil {
 				return c.v1Problem(path+"/image", "machine image reference is invalid", err)
@@ -530,6 +542,9 @@ func (c Config) validateV1() error {
 		}
 		if vm.MaxNICSlots != nil && len(vm.NICs) > *vm.MaxNICSlots {
 			return c.v1Problem(path+"/max_nic_slots", fmt.Sprintf("NIC capacity %d is less than the %d declared NICs", *vm.MaxNICSlots, len(vm.NICs)), nil)
+		}
+		if err := validateMemoryMerge(vm); err != nil {
+			return c.v1Problem(path+"/memory_merge", "memory merging is configured twice", err)
 		}
 		macs := map[string]string{}
 		for _, nic := range vm.NICs {

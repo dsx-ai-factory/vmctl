@@ -42,6 +42,14 @@ type Platform struct {
 	Variant      string `json:"variant"`
 }
 
+// NativeFrontend describes the QEMU features required by a package release.
+func NativeFrontend(d device.Descriptor) string {
+	if d.HasUSBEndpoint() {
+		return "vmctl-pci-v2+usb-v1"
+	}
+	return "vmctl-pci-v2"
+}
+
 type Runtime struct {
 	NativeABI int      `json:"native_abi"`
 	Frontend  string   `json:"frontend"`
@@ -121,8 +129,9 @@ func (m Metadata) Validate() error {
 	if (m.Platform.Architecture == "amd64" && m.Platform.Variant != "v1") || (m.Platform.Architecture == "arm64" && m.Platform.Variant != "v8") {
 		return Invalid("device package requires the amd64 v1 or arm64 v8 CPU baseline", nil)
 	}
-	if m.Runtime.NativeABI != 2 || m.Runtime.Frontend != "vmctl-pci-v2" || len(m.Runtime.QEMU) == 0 {
-		return Invalid("device package requires native ABI 2 and the vmctl-pci-v2 frontend", nil)
+	requiredFrontend := NativeFrontend(m.Device)
+	if m.Runtime.NativeABI != 2 || m.Runtime.Frontend != requiredFrontend || len(m.Runtime.QEMU) == 0 {
+		return Invalid("device package requires native ABI 2 and the "+requiredFrontend+" frontend", nil)
 	}
 	for _, v := range m.Runtime.QEMU {
 		if !version.MatchString(v) {
@@ -132,7 +141,11 @@ func (m Metadata) Validate() error {
 	if m.Libc.Name != "glibc" || !libcVersion.MatchString(m.Libc.MinimumVersion) {
 		return Invalid("device package requires a minimum glibc version", nil)
 	}
-	if !validGuestPlatforms(m.GuestArchitectures, m.GuestMachines) {
+	machines := slices.Clone(m.GuestMachines)
+	if i := slices.Index(machines, "ast2600-evb"); i >= 0 && m.Device.HasUSBEndpoint() && slices.Contains(m.GuestArchitectures, "aarch64") {
+		machines = slices.Delete(machines, i, i+1)
+	}
+	if !validGuestPlatforms(m.GuestArchitectures, machines) {
 		return Invalid("device package requires x86_64 q35 or aarch64 virt guest platforms without duplicates", nil)
 	}
 	if err := ValidateDescriptor(m.Device); err != nil {
@@ -243,7 +256,7 @@ func CheckHost(m Metadata, os, architecture string) error {
 func CompatibleRelease(a, b Metadata) bool {
 	// Platform-specific libc and library digests may differ across variants.
 	return a.Name == b.Name && a.Version == b.Version && a.Runtime.Frontend == b.Runtime.Frontend && a.Runtime.NativeABI == b.Runtime.NativeABI && slices.Equal(a.Runtime.QEMU, b.Runtime.QEMU) && slices.Equal(a.GuestArchitectures, b.GuestArchitectures) && slices.Equal(a.GuestMachines, b.GuestMachines) && a.Device.ABI == b.Device.ABI && a.Device.Name == b.Device.Name && a.Device.Filesystem == b.Device.Filesystem && maps.EqualFunc(a.Device.Ports, b.Device.Ports, func(a, b device.PCIInterface) bool {
-		return a.Chip == b.Chip && a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA && a.Events == b.Events && a.NoINTx == b.NoINTx && a.MSIXVectors == b.MSIXVectors && a.DeferredReady == b.DeferredReady && sameSRIOV(a.SRIOV, b.SRIOV) && a.PCIVendorBytes == b.PCIVendorBytes && a.PCIVPDBytes == b.PCIVPDBytes && a.PCIROMBytes == b.PCIROMBytes
+		return a.USBEndpoint == b.USBEndpoint && a.USBParameter == b.USBParameter && a.Chip == b.Chip && a.PCI == b.PCI && slices.Equal(a.BARs, b.BARs) && a.DMA == b.DMA && a.Events == b.Events && a.NoINTx == b.NoINTx && a.MSIXVectors == b.MSIXVectors && a.DeferredReady == b.DeferredReady && sameSRIOV(a.SRIOV, b.SRIOV) && a.PCIVendorBytes == b.PCIVendorBytes && a.PCIVPDBytes == b.PCIVPDBytes && a.PCIROMBytes == b.PCIROMBytes
 	})
 }
 

@@ -61,6 +61,7 @@ type Machine struct {
 	Disk                 *MachineDisk       `json:"disk,omitempty"`
 	ConfigDrivePath      string             `json:"config_drive_path,omitempty"`
 	Arch                 string             `json:"arch"`
+	BoardType            string             `json:"board_type,omitempty"`
 	MachineType          string             `json:"machine_type,omitempty"`
 	CPUModel             string             `json:"cpu_model,omitempty"`
 	SMBIOSManufacturer   string             `json:"smbios_manufacturer,omitempty"`
@@ -71,9 +72,11 @@ type Machine struct {
 	Firmware             string             `json:"firmware,omitempty"`
 	FirmwareImage        string             `json:"firmware_image,omitempty"`
 	FirmwareDigest       string             `json:"firmware_digest,omitempty"`
+	BootOrder            []string           `json:"boot_order,omitempty"`
 	NetbootProtocols     []string           `json:"netboot_protocols,omitempty"`
 	CPUs                 int                `json:"cpus"`
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
+	MemoryMergeDisabled  bool               `json:"memory_merge_disabled,omitempty"`
 	TPM                  bool               `json:"tpm,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`
 	NICs                 []MachineNIC       `json:"nics"`

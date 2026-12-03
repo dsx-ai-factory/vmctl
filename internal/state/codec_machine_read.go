@@ -52,7 +52,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	var state, createdAt string
 	err := row.Scan(
 		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
-		&machine.DiskPath, &machine.Arch,
+		&machine.DiskPath, &machine.Arch, &machine.BoardType,
 		&machine.MachineType, &machine.CPUModel, &machine.SMBIOSManufacturer, &machine.SMBIOSProduct, &machine.SMBIOSSerial, &machine.NICModel,
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
 		&allowEgress, &bootOnce, &machine.VsockCID,
@@ -91,6 +91,12 @@ func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) e
 	}
 	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_hugetlb WHERE machine_id = ?)", machine.ID).Scan(&machine.HugetlbBacked); err != nil {
 		return fmt.Errorf("load machine HugeTLB setting: %w", err)
+	}
+	if err := loadMachineBootOrder(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_memory_merge_disabled WHERE machine_id = ?)", machine.ID).Scan(&machine.MemoryMergeDisabled); err != nil {
+		return fmt.Errorf("load machine memory merge setting: %w", err)
 	}
 	if err := loadMachineNetbootProtocols(ctx, r, machine); err != nil {
 		return err

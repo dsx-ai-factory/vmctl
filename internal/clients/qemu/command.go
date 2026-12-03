@@ -36,7 +36,23 @@ func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture 
 	return commandForHostKVM(request, qemuRuntime, hostArchitecture, true)
 }
 
+func (nic NIC) linkID() string {
+	if nic.DeviceID != "" {
+		return nic.DeviceID
+	}
+	return "nic-device-" + strconv.Itoa(nic.Slot)
+}
+
 func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitecture string, kvmAvailable bool) (string, []string, error) {
+	if err := domain.ValidateBootOrder(request.Name, request.BootOrder); err != nil {
+		return "", nil, err
+	}
+	if err := domain.ValidateBootOrder(request.Name, request.ResetBootOrder); err != nil {
+		return "", nil, err
+	}
+	if request.BoardType == domain.BlueFieldBMCBoard {
+		return blueFieldBMCCommand(request, qemuRuntime)
+	}
 	if err := domain.ValidateDiskController(request.Name, "primary disk", request.Disk.Controller); err != nil {
 		return "", nil, err
 	}
@@ -140,6 +156,20 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		}
 		machineType += ",memory-backend=vm-ram"
 	}
+	if request.MemoryMergeDisabled {
+		// QEMU marks guest RAM mergeable by default, which exposes it to host
+		// KSM. Opt this guest out; an explicit mem-merge property in the
+		// machine type would make the effective setting ambiguous.
+		for _, property := range strings.Split(machineType, ",")[1:] {
+			if strings.HasPrefix(property, "mem-merge=") {
+				return "", nil, &diagnostic.Error{
+					Code: diagnostic.CodeInvalidInput, Summary: "memory_merge conflicts with the machine type mem-merge property",
+					Hint: "remove mem-merge from machine_type when memory_merge is set",
+				}
+			}
+		}
+		machineType += ",mem-merge=off"
+	}
 	args := []string{
 		"-name", request.Name,
 		"-machine", machineType,
@@ -213,12 +243,12 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		}
 	}
 	networkBootDeviceID, networkBootAssigned := oneShotNetworkBootDevice(request, hostArchitecture)
-	indexedNetworkBoot := request.BootOnceNetwork && networkBootAssigned
+	indexedNetworkBoot := (request.BootOnceNetwork || len(request.BootOrder) != 0) && networkBootAssigned
 	indexedDiskBoot := request.DiskPath != "" && (guestISA == architecture.AArch64 || guestISA == architecture.X86_64)
 	if request.DiskPath != "" {
 		if indexedDiskBoot {
 			bootIndex := 1
-			if indexedNetworkBoot {
+			if indexedNetworkBoot && networkBootIndex(request) == 1 {
 				bootIndex = 2
 			}
 			rootDevice := "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=" + strconv.Itoa(bootIndex)
@@ -283,17 +313,14 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 				backendID += "-" + strconv.Itoa(index)
 			}
 		}
-		deviceID := nic.DeviceID
-		if deviceID == "" {
-			deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
-		}
+		deviceID := nic.linkID()
 		device := nicModel + ",id=" + deviceID + placements[nicIdentity(nic)] + ",netdev=" + backendID
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
 
-			device += ",bootindex=1"
+			device += ",bootindex=" + strconv.Itoa(networkBootIndex(request))
 			indexedNetworkBootAssigned = true
 		}
 		tapBackend := "tap,id=" + backendID + ",ifname=" + nic.Tap + ",script=no,downscript=no"
@@ -306,8 +333,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.AllowEgress {
 		usernet := "stream,id=egress,server=off,addr.type=unix,addr.path=" + strings.ReplaceAll(filepath.Join(filepath.Dir(qemuRuntime.QMPPath), "egress.sock"), ",", ",,") + ",reconnect-ms=1000"
 		device := nicModel + placements["egress"] + ",netdev=egress"
+		if !indexedNetworkBoot && len(request.ResetBootOrder) != 0 {
+			device += ",id=" + oneShotNetworkBootDeviceID
+		}
 		if indexedNetworkBoot && !indexedNetworkBootAssigned {
-			device += ",id=" + networkBootDeviceID + ",bootindex=1"
+			device += ",id=" + networkBootDeviceID + ",bootindex=" + strconv.Itoa(networkBootIndex(request))
 			indexedNetworkBootAssigned = true
 		}
 		args = append(args, "-netdev", usernet, "-device", device)
@@ -316,7 +346,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ObserveLifecycle {
 		args = append(args, "-qmp", "unix:"+LifecycleSocket(qemuRuntime.QMPPath)+",server=on,wait=off")
 	}
-	if hasDisconnectedNIC(request) || request.LeavePaused || request.RestoreExecution != "" || request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) || request.BootOnceVolumeID != "" || indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
+	if len(request.ResetBootOrder) != 0 || hasDisconnectedNIC(request) || request.LeavePaused || request.RestoreExecution != "" || request.BeforeGuestStart != nil || request.ObserveLifecycle || hasDeferredNativeDevices(request) || request.BootOnceVolumeID != "" || !request.BootPersistent && indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the selected
 		// device's runtime index; the snapshot selects it now, while the next
@@ -430,7 +460,7 @@ func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (st
 		return oneShotNetworkBootDeviceID, true
 	}
 	for i, d := range request.Devices {
-		if d.Interface.PCI.ClassID == 0x0200 && d.Interface.PCIROMBytes != 0 {
+		if !d.Interface.UsesUSB(d.Parameters) && d.Interface.PCI.ClassID == 0x0200 && d.Interface.PCIROMBytes != 0 {
 			return nativeDeviceID(i), true
 		}
 	}
@@ -481,4 +511,12 @@ func configuredAcceleration(machineType string) string {
 		}
 	}
 	return ""
+}
+
+// networkBootIndex keeps protocol choice independent of device priority.
+func networkBootIndex(request StartRequest) int {
+	if len(request.BootOrder) == 2 && request.BootOrder[0] == domain.BootDisk {
+		return 2
+	}
+	return 1
 }

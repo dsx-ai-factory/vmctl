@@ -101,43 +101,49 @@ type NICBackendCleaner interface {
 }
 
 type StartRequest struct {
-	QEMU               *domain.QEMURuntime
-	Hardware           *pciplan.Layout
-	RestoreExecution   string
-	LeavePaused        bool
-	ObserveLifecycle   bool
-	ID                 string
-	Generation         string
-	BootID             string
-	Name               string
-	Architecture       string
-	MachineType        string
-	CPUModel           string
-	SMBIOSManufacturer string
-	SMBIOSProduct      string
-	SMBIOSSerial       string
-	NICModel           string
-	Disk               domain.DiskAttachment
-	Firmware           string
-	NetbootProtocols   []string
-	CPUs               int
-	HugetlbBacked      bool
-	MemoryMiB          int
-	DiskPath           string
-	ConfigDrivePath    string
-	BootPersistent     bool
-	BootOnceNetwork    bool
-	BootOnceVolumeID   string
-	BeforeGuestStart   func(context.Context) error
-	VsockCID           uint32
-	GuestAgent         bool
-	WaitForCloudInit   bool
-	Accelerator        acceleration.Policy
-	NICs               []NIC
-	AllowEgress        bool
-	PortForwards       []PortForward
-	Devices            []NativeDevice
-	Volumes            []Volume
+	BoardType           string
+	QEMU                *domain.QEMURuntime
+	Hardware            *pciplan.Layout
+	RestoreExecution    string
+	LeavePaused         bool
+	ObserveLifecycle    bool
+	ID                  string
+	Generation          string
+	BootID              string
+	Name                string
+	Architecture        string
+	MachineType         string
+	CPUModel            string
+	SMBIOSManufacturer  string
+	SMBIOSProduct       string
+	SMBIOSSerial        string
+	NICModel            string
+	Disk                domain.DiskAttachment
+	Firmware            string
+	NetbootProtocols    []string
+	CPUs                int
+	MemoryMergeDisabled bool
+	HugetlbBacked       bool
+	MemoryMiB           int
+	DiskPath            string
+	ConfigDrivePath     string
+	// BootOrder is the reserved default order, absent for an explicit override.
+	BootOrder []string
+	// ResetBootOrder restores the default after firmware snapshots a one-time override.
+	ResetBootOrder   []string
+	BootPersistent   bool
+	BootOnceNetwork  bool
+	BootOnceVolumeID string
+	BeforeGuestStart func(context.Context) error
+	VsockCID         uint32
+	GuestAgent       bool
+	WaitForCloudInit bool
+	Accelerator      acceleration.Policy
+	NICs             []NIC
+	AllowEgress      bool
+	PortForwards     []PortForward
+	Devices          []NativeDevice
+	Volumes          []Volume
 	// TPMStateDir attaches a persistent swtpm TPM 2.0 whose state lives in
 	// this directory; empty means no TPM.
 	TPMStateDir string

@@ -59,8 +59,8 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
-				FieldHugetlbBacked: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform, FieldDiskController: SourcePlatform,
-				FieldFirmware: SourcePlatform, FieldNetbootProtocols: SourcePlatform, FieldNICs: intentSource,
+				FieldHugetlbBacked: SourcePlatform, FieldMemoryMerge: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform, FieldDiskController: SourcePlatform,
+				FieldFirmware: SourcePlatform, FieldNetbootProtocols: SourcePlatform, FieldBootOrder: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
 				FieldVsockCID: intentSource, FieldSSHUser: SourcePlatform,
@@ -113,6 +113,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.Firmware = input.Overrides.Firmware
 		resolved.Provenance.Fields[FieldFirmware] = overrideSource
 	}
+	resolved.BoardType = input.Overrides.BoardType
 	if input.Overrides.MachineType != "" {
 		resolved.MachineType = input.Overrides.MachineType
 		resolved.Provenance.Fields[FieldMachineType] = overrideSource
@@ -165,6 +166,13 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.NICModel = input.Overrides.NICModel
 		resolved.Provenance.Fields[FieldNICModel] = overrideSource
 	}
+	if err := domain.ValidateBootOrder(input.Name, input.Overrides.BootOrder); err != nil {
+		return ResolvedMachineSpec{}, err
+	}
+	resolved.BootOrder = append([]string(nil), input.Overrides.BootOrder...)
+	if input.Overrides.BootOrder != nil {
+		resolved.Provenance.Fields[FieldBootOrder] = overrideSource
+	}
 	// PXE and HTTP together are the firmware default, so they resolve (and are
 	// stored) as unset.
 	if protocols := domain.CanonicalNetbootProtocols(input.Overrides.NetbootProtocols); protocols != nil {
@@ -178,6 +186,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	resolved.HugetlbBacked = input.Overrides.HugetlbBacked
 	if input.Overrides.HugetlbBacked {
 		resolved.Provenance.Fields[FieldHugetlbBacked] = overrideSource
+	}
+	resolved.MemoryMergeDisabled = input.Overrides.MemoryMergeDisabled
+	if input.Overrides.MemoryMergeDisabled {
+		resolved.Provenance.Fields[FieldMemoryMerge] = overrideSource
 	}
 	resolved.TPM = input.Overrides.TPM
 	if input.Overrides.TPM {

@@ -246,3 +246,12 @@ boot intents. Existing intents retain normal boot behavior. The migration
 preserves default and stack SSH identities and tolerates checkpoint fields
 already present in the database. It does not renumber or reinterpret the
 released PCI and SSH migrations.
+
+Migration 66 adds `machine_memory_merge_disabled`, recording which machines opt
+out of QEMU memory merging. Existing machines keep QEMU's default, which allows
+merging.
+
+Migration 68 adds the per-machine default boot order and snapshots that default
+in accepted boot intents. Existing machines retain the implicit disk policy;
+board type and memory-merge settings introduced by earlier migrations are
+preserved.

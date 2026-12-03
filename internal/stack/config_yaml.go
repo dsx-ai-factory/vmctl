@@ -21,6 +21,40 @@ var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		switch node.Content[i].Value {
+		case "boot_order":
+			value := node.Content[i+1]
+			if value.Kind != yaml.SequenceNode {
+				return fmt.Errorf("line %d: boot_order must be a list of source mappings", value.Line)
+			}
+			for _, entry := range value.Content {
+				if entry.Kind != yaml.MappingNode {
+					return fmt.Errorf("line %d: boot_order entries must be mappings with a source", entry.Line)
+				}
+				for j := 0; j+1 < len(entry.Content); j += 2 {
+					source := entry.Content[j+1]
+					if entry.Content[j].Value == "source" && (source.Kind != yaml.ScalarNode || source.Tag != "!!str") {
+						return fmt.Errorf("line %d: boot_order source must be a string", source.Line)
+					}
+				}
+			}
+		case "board":
+			board := node.Content[i+1]
+			if board.Kind != yaml.MappingNode {
+				return fmt.Errorf("line %d: board must be a mapping", board.Line)
+			}
+			for j := 0; j < len(board.Content); j += 2 {
+				if board.Content[j].Value == "options" {
+					opts := board.Content[j+1]
+					if opts.Kind != yaml.MappingNode {
+						return fmt.Errorf("line %d: board.options must be a mapping", opts.Line)
+					}
+					for _, entry := range opts.Content {
+						if entry.Tag != "!!str" {
+							return fmt.Errorf("line %d: board.options keys and values must be strings", entry.Line)
+						}
+					}
+				}
+			}
 		case "disk":
 			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
 				return fmt.Errorf("line %d: disk must be an attachment mapping", value.Line)
@@ -29,6 +63,11 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 			value := node.Content[i+1]
 			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
 				return fmt.Errorf("line %d: hugetlb_backed must be a boolean", value.Line)
+			}
+		case "memory_merge":
+			value := node.Content[i+1]
+			if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
+				return fmt.Errorf("line %d: memory_merge must be a boolean", value.Line)
 			}
 		case "tpm":
 			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {

@@ -557,10 +557,12 @@ Each `vms` key is the stack-local VM name.
 | `disk` | mapping | no | `{}` | Legacy primary attachment alias; use `volumes.default` in new files. Cannot be combined with `volumes.default`. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path or mapping (0.5–0.7) | no | runtime platform default | QEMU boot firmware file or OCI package. |
+| `boot_order` | list of objects | no | existing disk policy | Device order from each entry's required `source` (`network` or `disk`); BMC selections take precedence. |
 | `netboot` | mapping | no | firmware default | Network boot protocols the EDK2 firmware enables; see below. |
 | `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `hugetlb_backed` | boolean | no | `false` | Preallocate guest RAM from the host default-size HugeTLB pool; changes restart the VM while preserving its identity and disk. |
+| `memory_merge` | boolean | no | `true` | Whether host KSM may merge this guest's memory pages. `false` starts QEMU with `mem-merge=off`; omitted and `true` keep QEMU's default. Cannot be combined with a `mem-merge` property in `machine_type`; changes restart the VM while preserving its identity and disk. |
 | `tpm` | mapping | no | no TPM | When present, attach a persistent TPM 2.0 emulated by swtpm, with endorsement-key and platform certificates signed by the state directory's TPM manufacturer CA; changes restart the VM while preserving its identity, disk, and TPM state. Requires `swtpm` and `swtpm-tools` on the host. The mapping has no keys yet, so write `tpm: {}`; booleans and unknown keys are rejected. |
 | `nics` | ordered list of NICs | no | one NIC on `default` when omitted or null | List order determines initial allocation; retained attachments keep their saved PCI positions after reordering. In 0.6 and 0.7, an explicit empty list disables ordinary managed NICs. |
 | `volumes` | mapping of binding names to attachments; legacy ordered list also accepted | no; named attachments require 0.4–0.7 | implicit primary attachment | `default` configures the primary disk controller. Other bindings attach persistent raw volumes declared at the top level. |
@@ -635,6 +637,51 @@ When `smbios` is present, at least one field must be non-empty.
 
 Commas and newlines are invalid because these values are encoded into QEMU
 SMBIOS arguments.
+
+## Default boot order
+
+`boot_order` is an optional per-machine list of objects. Each entry requires a
+`source` string, and `network` and `disk` must each appear exactly once. No other
+entry fields are currently supported. Put `{source: network}` first to persistently
+try the provisioning NIC before local disk; put `{source: disk}` first to enable
+network fallback after disk.
+Omission preserves existing behavior, including image first-boot preferences.
+Changing or removing the field with `vm stack up` saves the default for the next
+VM launch without recreating, stopping, or restarting a running or frozen guest.
+The current QEMU process retains its existing boot indexes, including on guest
+resets; the new default takes effect when the VM is next launched. An already
+accepted boot keeps its captured default. Existing registrations migrate with
+no explicit default and retain their previous policy.
+
+BMC one-time and persistent boot selections override this default. After a
+one-time selection is consumed, later launches use the configured order again.
+The runtime also restores this order for subsequent guest resets. A persistent
+BMC selection continues to take precedence until cleared or replaced. Accepted
+boots snapshot the default alongside their override, so later BMC changes do
+not alter an in-progress boot or its recovery.
+
+This field selects device priority, not PXE versus HTTP, and does not cause a
+retry when a network boot fails. Firmware controls fallback to the next device;
+a provisioning controller must request another reset when appropriate. Network
+selects vmctl's existing provisioning NIC: the first attached managed NIC,
+then host egress, then a modeled network device with an option ROM.
+
+For a format 0.x deployment:
+
+```yaml
+vms:
+  host:
+    image: demo/host
+    firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    boot_order:
+      - source: network
+      - source: disk
+    netboot:
+      protocols: [http]
+```
+
+Format 1.0 uses the same `boot_order` field under `machines.<name>`.
+HTTP-only protocol selection still requires compatible EDK2 firmware.
 
 ## Netboot
 
