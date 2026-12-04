@@ -179,9 +179,12 @@ reads does not guarantee that the next response is current.
 
 Targeted `stack stop` recovers the selected machines and their owned media.
 Focused preflight validates network anchor identity for explicitly selected
-networks and links; selecting a machine does not automatically select its NIC
-networks for that validation. It does not reclaim network namespaces, since
-unrelated consumers may still be uncertain. Background recovery performs global
+networks and links and for every selected machine's configured and saved runtime
+NIC networks. Machines are recovered first, then their NIC networks are read
+again to include any adopted runtime and exclude runtime attachments removed by
+recovery. Shared network anchors are validated once per request. Anchor validation
+failure stops the operation. Focused preflight does not reclaim network namespaces,
+since unrelated consumers may still be uncertain. Background recovery performs global
 machine discovery before anchor cleanup. Anchors referenced by configured or
 saved runtime NICs are retained while those machines exist, even if saved state
 says stopped. Each recovery attempt uses the configured reconciliation timeout;

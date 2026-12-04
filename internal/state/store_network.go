@@ -163,6 +163,25 @@ WHERE id = ? AND namespace_pid = ? AND namespace_process_start_time = ? AND name
 	return cleared, err
 }
 
+// NetworkByID reads one exact network without resolving names or ID prefixes.
+// Stored NIC references must not be shadowed by another network's name.
+func (s *Store) NetworkByID(ctx context.Context, id string) (domain.Network, error) {
+	network, err := readStore(ctx, s, func(r sqlRunner) (domain.Network, error) {
+		networks, err := queryNetworks(ctx, r, `SELECT `+networkColumns+` FROM networks WHERE id = ?`, id)
+		if err != nil {
+			return domain.Network{}, err
+		}
+		if len(networks) == 0 {
+			return domain.Network{}, identifier.ErrNotFound
+		}
+		return networks[0], nil
+	})
+	if err != nil {
+		return domain.Network{}, resourceLookupError("network", id, "ID", "network list", err)
+	}
+	return network, nil
+}
+
 // ResolveNetwork resolves a network by its identifier or name.
 func (s *Store) ResolveNetwork(ctx context.Context, target string) (domain.Network, error) {
 	networks, err := s.ListNetworks(ctx)

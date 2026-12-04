@@ -197,7 +197,7 @@ func (r AnchorReconciler) ReconcileNetwork(ctx context.Context, id string) error
 // ValidateNetwork checks saved anchor identity without changing state or stopping
 // processes. It remains safe when machine recovery leaves consumers uncertain.
 func (r AnchorReconciler) ValidateNetwork(ctx context.Context, id string) error {
-	network, err := r.Store.ResolveNetwork(ctx, id)
+	network, err := r.Store.NetworkByID(ctx, id)
 	if err != nil {
 		return err
 	}
