@@ -118,7 +118,8 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	monitor.RequestMachineReconcile = background.RequestMachine
 	var factory RuntimeFactory
 	factory = NewRuntimeFactory(RuntimeDependencies{
-		OpenStore: stores.Open,
+		ActiveMachineDone: background.ActiveMachineDone,
+		OpenStore:         stores.Open,
 		ValidateNetworkAnchor: func(store *state.Store) func(context.Context, string) error {
 			return (reconcile.AnchorReconciler{Store: store, IP: toolip.NewLive(config)}).ValidateNetwork
 		},
@@ -166,7 +167,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
-			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, monitor.Request, monitor.Refresh))
+			server.SetCommandRunner(daemonCommandWithRuntimeWatches(runner, monitor.Request, monitor.Refresh))
 			server.SetPowerExecutor(powerExecutor{factory: factory, stderr: os.Stderr, priority: priority, requestMonitor: monitor.Refresh})
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
@@ -259,8 +260,8 @@ func runDaemonBackgroundServices(ctx context.Context, services ...func(context.C
 	return errors.Join(failures...)
 }
 
-// Machine listings may arrive with the root --state-dir option still in argv.
-func isMachineList(arguments []string) bool {
+// Machine queries may arrive with the root --state-dir option still in argv.
+func isMachineQuery(arguments []string) bool {
 	for len(arguments) > 0 {
 		arg := arguments[0]
 		switch {
@@ -271,26 +272,24 @@ func isMachineList(arguments []string) bool {
 		case strings.HasPrefix(arguments[0], "--state-dir=") || strings.HasPrefix(arguments[0], "-state-dir="):
 			arguments = arguments[1:]
 		default:
-			return arg == "ps" || (arg == "machine" && len(arguments) > 1 && (arguments[1] == "list" || arguments[1] == "ls"))
+			return arg == "ps" || arg == "inspect" || (arg == "machine" && len(arguments) > 1 && (arguments[1] == "list" || arguments[1] == "ls" || arguments[1] == "inspect"))
 		}
 	}
 	return false
 }
 
-func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, configureRuntimeWatches, refreshRuntimeWatches func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
+func daemonCommandWithRuntimeWatches(runner vmd.CommandRunner, configureRuntimeWatches, refreshRuntimeWatches func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
 	if runner == nil {
 		return nil
 	}
 	return func(ctx context.Context, invocation vmd.CommandInvocation) (int, error) {
-		if isMachineList(invocation.Arguments) {
+		if isMachineQuery(invocation.Arguments) {
 			return runner(ctx, invocation)
 		}
-		priority.NotifyForeground(invocation.StateDir)
 		if configureRuntimeWatches != nil {
 			configureRuntimeWatches(invocation.StateDir, invocation.Configuration)
 		}
 		exitCode, err := runner(ctx, invocation)
-		priority.NotifyForeground(invocation.StateDir)
 		if refreshRuntimeWatches != nil {
 			refreshRuntimeWatches(invocation.StateDir, invocation.Configuration)
 		}

@@ -103,23 +103,31 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 		t.Fatalf("Apply(ForceRestart) = %q, %v", powerState, err)
 	}
 
-	machines := NewMachineService(MachineServiceConfig{ListResolved: store.List})
-	list := prioritizedDaemonCommandRunner(func(ctx context.Context, _ vmd.CommandInvocation) (int, error) {
+	machines := NewMachineService(MachineServiceConfig{ListResolved: store.List, ResolveMachine: store.Resolve})
+	unexpectedRefresh := func(string, vmdconfig.VMDConfig) { t.Fatal("observation scheduled runtime watch work") }
+	observe := daemonCommandWithRuntimeWatches(func(ctx context.Context, invocation vmd.CommandInvocation) (int, error) {
+		args := invocation.Arguments
+		if args[len(args)-1] == host.ID {
+			_, err := machines.Inspect(ctx, MachineTargetRequest{Target: host.ID})
+			return 0, err
+		}
 		_, err := machines.List(ctx, ListMachinesRequest{})
 		return 0, err
-	}, priority, nil, nil)
+	}, unexpectedRefresh, unexpectedRefresh)
 	var current attempt
 	select {
 	case current = <-attempts:
 	case <-time.After(10 * time.Second):
 		t.Fatal("accepted restart was never attempted")
 	}
-	for range 30 {
-		code, err := list(t.Context(), vmd.CommandInvocation{
-			StateDir: directory, Arguments: []string{"--state-dir", directory, "ps"}, Configuration: config,
+	queries := [][]string{{"ps"}, {"inspect", host.ID}, {"machine", "inspect", host.ID}}
+	for i := range 30 {
+		args := append([]string{"--state-dir", directory}, queries[i%len(queries)]...)
+		code, err := observe(t.Context(), vmd.CommandInvocation{
+			StateDir: directory, Arguments: args, Configuration: config,
 		})
 		if err != nil || code != 0 {
-			t.Fatalf("machine listing failed: exit %d, %v", code, err)
+			t.Fatalf("%v failed: exit %d, %v", args, code, err)
 		}
 		if current.ctx.Err() != nil {
 			t.Fatal("polling interrupted accepted restart")

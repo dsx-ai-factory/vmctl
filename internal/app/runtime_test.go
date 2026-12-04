@@ -123,7 +123,7 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	}
 }
 
-func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAfterCompletion(t *testing.T) {
+func TestDaemonCommandRefreshesWatchesWithoutInterruptingMaintenance(t *testing.T) {
 	priority := reconcile.NewBackgroundPriority(time.Second)
 	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), "/state/project")
 	if !ok {
@@ -134,18 +134,16 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAft
 	commandFinished := false
 	configured := false
 	requested := make(chan vmd.CommandInvocation, 1)
-	runner := prioritizedDaemonCommandRunner(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
+	runner := daemonCommandWithRuntimeWatches(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
 		if !configured {
 			t.Fatal("command started before runtime configuration was installed")
 		}
-		select {
-		case <-backgroundCtx.Done():
-		case <-time.After(5 * time.Second):
-			t.Fatal("foreground command did not preempt maintenance")
+		if err := backgroundCtx.Err(); err != nil {
+			t.Fatalf("CLI dispatch interrupted maintenance: %v", err)
 		}
 		commandFinished = true
 		return 23, cause
-	}, priority, func(directory string, config vmdconfig.VMDConfig) {
+	}, func(directory string, config vmdconfig.VMDConfig) {
 		if commandFinished {
 			t.Fatal("runtime configuration installed after command completion")
 		}
@@ -163,6 +161,9 @@ func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAft
 	exitCode, err := runner(t.Context(), vmd.CommandInvocation{StateDir: "/state/project", Configuration: config})
 	if exitCode != 23 || !errors.Is(err, cause) {
 		t.Fatalf("runner() = exit %d, %v", exitCode, err)
+	}
+	if err := backgroundCtx.Err(); err != nil {
+		t.Fatalf("CLI completion interrupted maintenance: %v", err)
 	}
 	select {
 	case invocation := <-requested:

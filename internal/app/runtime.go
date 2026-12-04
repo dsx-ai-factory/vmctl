@@ -147,10 +147,15 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Copy != nil {
 			copyFiles = dependencies.Copy(store, scope)
 		}
+		var activeMachineDone func(string) <-chan struct{}
+		if scope.DaemonRequest && dependencies.ActiveMachineDone != nil {
+			activeMachineDone = func(id string) <-chan struct{} { return dependencies.ActiveMachineDone(store.Dir(), id) }
+		}
 		machines := NewMachineService(MachineServiceConfig{
-			VMDConfig:      config,
-			ResolveImage:   store.ResolveImage,
-			ResolveMachine: store.Resolve,
+			ActiveMachineDone: activeMachineDone,
+			VMDConfig:         config,
+			ResolveImage:      store.ResolveImage,
+			ResolveMachine:    store.Resolve,
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},

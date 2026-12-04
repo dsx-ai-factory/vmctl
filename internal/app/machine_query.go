@@ -54,6 +54,16 @@ func (s machineApplication) inspect(ctx context.Context, request MachineTargetRe
 	if err != nil {
 		return MachineResponse{}, err
 	}
+	if s.config.ActiveMachineDone != nil {
+		if done := s.config.ActiveMachineDone(machine.ID); done != nil {
+			select {
+			case <-ctx.Done():
+				return MachineResponse{}, ctx.Err()
+			case <-done:
+				return s.inspectExact(ctx, MachineTargetRequest{Target: machine.ID})
+			}
+		}
+	}
 	return MachineResponse{Machine: machine}, nil
 }
 

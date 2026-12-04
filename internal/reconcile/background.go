@@ -37,7 +37,7 @@ type BackgroundService struct {
 	mu               sync.Mutex
 	pending          map[backgroundRequestKey]vmdconfig.VMDConfig
 	pendingOrder     []backgroundRequestKey
-	activeExact      map[backgroundRequestKey]struct{}
+	activeExact      map[backgroundRequestKey]chan struct{}
 	wake             chan struct{}
 	nextActiveID     uint64
 	activeFullID     uint64
@@ -56,6 +56,14 @@ func NewBackgroundService(open StartupRuntimeFactory, priorities ...*BackgroundP
 		service.Priority = priorities[0]
 	}
 	return service
+}
+
+// ActiveMachineDone returns a completion signal for the current machine job.
+// A nil signal means that no exact job is running for this machine.
+func (s *BackgroundService) ActiveMachineDone(directory, machineID string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeExact[backgroundRequestKey{directory: directory, machineID: machineID}]
 }
 
 // Request schedules one pass. Repeated requests for the same directory before
@@ -133,13 +141,14 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 			if request.machineID != "" {
 				key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
 				s.mu.Lock()
-				s.activeExact[key] = struct{}{}
+				s.activeExact[key] = make(chan struct{})
 				s.mu.Unlock()
 				workers.Add(1)
 				go func() {
 					defer workers.Done()
 					s.runRequest(ctx, workCtx, request, done)
 					s.mu.Lock()
+					close(s.activeExact[key])
 					delete(s.activeExact, key)
 					s.mu.Unlock()
 					select {
@@ -224,7 +233,7 @@ func (s *BackgroundService) initializeLocked() {
 		s.pending = make(map[backgroundRequestKey]vmdconfig.VMDConfig)
 	}
 	if s.activeExact == nil {
-		s.activeExact = make(map[backgroundRequestKey]struct{})
+		s.activeExact = make(map[backgroundRequestKey]chan struct{})
 	}
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)

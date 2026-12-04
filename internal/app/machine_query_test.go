@@ -8,6 +8,10 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/NVIDIA/vmctl/internal/reconcile"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
@@ -91,5 +95,89 @@ func TestInspectPreservesOperationError(t *testing.T) {
 	})
 	if _, err := service.Inspect(t.Context(), MachineTargetRequest{Target: "node"}); !errors.Is(err, operationFailure) {
 		t.Fatalf("inspect error = %v, want operation failure", err)
+	}
+}
+
+func TestInspectJoinsOnlyActiveMachineJob(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	finish := make(chan struct{})
+	saved := domain.Machine{ID: "id-a", Name: "node", State: domain.MachineStopped}
+	background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+		return reconcile.StartupRuntime{ReconcileMachine: func(ctx context.Context, _ string) error {
+			close(entered)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-finish:
+				saved.State = domain.MachineRunning
+				return nil
+			}
+		}}, nil
+	})
+	exited := make(chan error, 1)
+	go func() { exited <- background.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-exited; err != nil {
+			t.Error(err)
+		}
+	}()
+	background.RequestMachine("dir", vmdconfig.Default(), saved.ID)
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if background.ActiveMachineDone("other-dir", saved.ID) != nil || background.ActiveMachineDone("dir", "other-machine") != nil {
+		t.Fatal("unrelated inspect would wait for this job")
+	}
+	joined := make(chan struct{}, 2)
+	service := NewMachineService(MachineServiceConfig{
+		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
+			if target != "node" && target != "id-a" {
+				return domain.Machine{}, errors.New("unexpected target")
+			}
+			return saved, nil
+		},
+		ActiveMachineDone: func(id string) <-chan struct{} {
+			done := background.ActiveMachineDone("dir", id)
+			joined <- struct{}{}
+			return done
+		},
+	})
+	inspect := func(ctx context.Context) <-chan error {
+		result := make(chan error, 1)
+		go func() {
+			r, err := service.Inspect(ctx, MachineTargetRequest{Target: "node"})
+			if err == nil && r.Machine.State != domain.MachineRunning {
+				err = errors.New("inspect returned stale state")
+			}
+			result <- err
+		}()
+		return result
+	}
+	waiter, stopWaiting := context.WithCancel(ctx)
+	defer stopWaiting()
+	first := inspect(waiter)
+	second := inspect(ctx)
+	for range 2 {
+		select {
+		case <-joined:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	stopWaiting()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled inspect: %v", err)
+	}
+	close(finish)
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if background.ActiveMachineDone("dir", "id-a") != nil {
+		t.Fatal("completed job remains joinable")
 	}
 }
