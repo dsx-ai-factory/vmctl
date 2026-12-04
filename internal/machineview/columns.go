@@ -21,6 +21,8 @@ const (
 	ColumnCreated      Column = "created"
 	ColumnStatus       Column = "status"
 	ColumnState        Column = "state"
+	ColumnDesired      Column = "desired"
+	ColumnReconciled   Column = "reconciled"
 	ColumnHealth       Column = "health"
 	ColumnCPUs         Column = "cpus"
 	ColumnMemory       Column = "memory"
@@ -36,7 +38,7 @@ var supportedColumns = []Column{
 	ColumnImage,
 	ColumnCreated,
 	ColumnStatus,
-	ColumnState,
+	ColumnDesired, ColumnState, ColumnReconciled,
 	ColumnHealth,
 	ColumnCPUs,
 	ColumnMemory,
@@ -52,8 +54,7 @@ var defaultColumns = []Column{
 	ColumnName,
 	ColumnImage,
 	ColumnCreated,
-	ColumnStatus,
-	ColumnState,
+	ColumnDesired, ColumnState, ColumnReconciled,
 	ColumnQEMU,
 	ColumnHealth,
 	ColumnCPUs,

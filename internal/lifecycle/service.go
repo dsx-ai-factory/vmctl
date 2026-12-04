@@ -537,6 +537,7 @@ func (s transitionService) executeFreeze(ctx context.Context, change transitionC
 			return stateRace("freeze", current, string(change.target.CurrentState))
 		}
 		current.State = change.target.ResultState
+		current.DesiredState = change.target.ResultState
 		return nil
 	})
 	if err != nil {
@@ -564,6 +565,7 @@ func (s transitionService) executeUnfreeze(ctx context.Context, change transitio
 			return stateRace("unfreeze", current, string(change.target.CurrentState))
 		}
 		current.State = change.target.ResultState
+		current.DesiredState = change.target.ResultState
 		return nil
 	})
 	if err != nil {

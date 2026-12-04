@@ -692,6 +692,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantMachine.DesiredState = wantMachine.State
 	wantMachine.BackingImageID = wantImage.ID
 	wantMachine.BackingImageHash = wantImage.Hash
 	if err := store.Add(t.Context(), wantMachine); err != nil {
@@ -1106,7 +1107,7 @@ func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	provider, err := stateMigrationProvider(db, migrationFS)
 	if err != nil {
 		t.Fatal(err)
 	}

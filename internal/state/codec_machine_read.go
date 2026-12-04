@@ -76,9 +76,16 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	var identity sql.NullString
-	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime FROM machines WHERE id = ?`, machine.ID).Scan(&identity); err != nil {
+	var identity, reconciled sql.NullString
+	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime, COALESCE(desired_state,state), last_reconciled_at FROM machines WHERE id = ?`, machine.ID).Scan(&identity, &machine.DesiredState, &reconciled); err != nil {
 		return err
+	}
+	if reconciled.Valid {
+		at, err := parseTime(reconciled.String)
+		if err != nil {
+			return stateDecodeError(err)
+		}
+		machine.LastReconciledAt = &at
 	}
 	if err := decodeOptionalJSON(identity, &machine.QEMU); err != nil {
 		return stateDecodeError(fmt.Errorf("decode machine QEMU runtime: %w", err))

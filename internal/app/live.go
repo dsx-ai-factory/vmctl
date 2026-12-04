@@ -265,13 +265,13 @@ func isMachineList(arguments []string) bool {
 		arg := arguments[0]
 		switch {
 		case arguments[0] == "--":
-			return len(arguments) > 1 && arguments[1] == "ps"
+			arguments = arguments[1:]
 		case (arg == "--state-dir" || arg == "-state-dir") && len(arguments) >= 2:
 			arguments = arguments[2:]
 		case strings.HasPrefix(arguments[0], "--state-dir=") || strings.HasPrefix(arguments[0], "-state-dir="):
 			arguments = arguments[1:]
 		default:
-			return arguments[0] == "ps"
+			return arg == "ps" || (arg == "machine" && len(arguments) > 1 && (arguments[1] == "list" || arguments[1] == "ls"))
 		}
 	}
 	return false

@@ -95,6 +95,8 @@ type Machine struct {
 	Probes               *ProbeRegistration `json:"probes,omitempty"`
 	ReadinessObservation *ProbeObservation  `json:"readiness_observation,omitempty"`
 	HealthObservation    *ProbeObservation  `json:"health_observation,omitempty"`
+	DesiredState         MachineState       `json:"desired_state"`
+	LastReconciledAt     *time.Time         `json:"last_reconciled_at"`
 	State                MachineState       `json:"state"`
 	Runtime              *Runtime           `json:"runtime,omitempty"`
 	CreatedAt            time.Time          `json:"created_at"`

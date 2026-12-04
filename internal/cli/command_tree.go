@@ -471,7 +471,7 @@ func acceleratorOption() urfavecli.Flag {
 func (c *CLI) machineCommands(listName string) []*urfavecli.Command {
 	return []*urfavecli.Command{
 		c.daemonActions(c.createCommand()),
-		c.daemonActions(commandLeaf(listName, "list running and frozen machines", "", func(ctx context.Context, command *urfavecli.Command) int {
+		c.daemonActions(commandLeaf(listName, "list active machines or show a named machine in any state", "[machine]", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.list(ctx, command)
 		}, boolOption("all", "include stopped machines", "a"),
 			boolOption("quiet", "print only machine IDs", "q"),

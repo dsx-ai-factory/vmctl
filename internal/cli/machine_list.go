@@ -24,8 +24,8 @@ type machineListJSON struct {
 
 func (c *CLI) list(ctx context.Context, command *urfavecli.Command) int {
 	args := command.Args().Slice()
-	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments(command.FullName(), args, command.FullName()+" [-a] [-q] [--columns <columns>] [--format text|json]"))
+	if len(args) > 1 {
+		return c.usageFail(unexpectedArguments(command.FullName(), args, command.FullName()+" [machine] [-a] [-q] [--columns <columns>] [--format text|json]"))
 	}
 	quiet := command.Bool("quiet")
 	format := command.String("format")
@@ -62,7 +62,11 @@ func (c *CLI) list(ctx context.Context, command *urfavecli.Command) int {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine list capability is unavailable"})
 	}
 	observeDisks := format == "json" || machineview.RequiresDisk(columns)
-	response, err := service.List(ctx, app.ListMachinesRequest{OnlyActive: !command.Bool("all"), ObserveDisks: observeDisks})
+	var target string
+	if len(args) == 1 {
+		target = args[0]
+	}
+	response, err := service.List(ctx, app.ListMachinesRequest{Target: target, OnlyActive: target == "" && !command.Bool("all"), ObserveDisks: observeDisks})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -137,7 +141,11 @@ func machineColumnHeading(column machineview.Column) string {
 	case machineview.ColumnStatus:
 		return "STATUS"
 	case machineview.ColumnState:
-		return "COMMITTED STATE"
+		return "LAST KNOWN"
+	case machineview.ColumnDesired:
+		return "DESIRED"
+	case machineview.ColumnReconciled:
+		return "RECONCILED"
 	case machineview.ColumnHealth:
 		return "HEALTH"
 	case machineview.ColumnCPUs:
@@ -190,6 +198,13 @@ func machineColumnValue(machine domain.Machine, column machineview.Column, now t
 		return machineStatus(machine, now)
 	case machineview.ColumnState:
 		return string(machine.State)
+	case machineview.ColumnDesired:
+		return valueOrDash(string(machine.DesiredState))
+	case machineview.ColumnReconciled:
+		if machine.LastReconciledAt == nil {
+			return "never"
+		}
+		return conciseDuration(now.Sub(*machine.LastReconciledAt)) + " ago"
 	case machineview.ColumnHealth:
 		if machine.HealthObservation == nil {
 			return "unknown"

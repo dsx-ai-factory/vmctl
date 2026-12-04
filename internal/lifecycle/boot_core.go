@@ -123,6 +123,10 @@ func stepBoot(machine domain.Machine, event bootEvent) (bootDecision, error) {
 		intent.PowerOperationID, intent.Accelerator = event.OperationID, event.Accelerator
 		intent.RestoreExecution, intent.LeavePaused = event.RestoreExecution, event.LeavePaused
 		next.BootIntent = &intent
+		next.DesiredState = domain.MachineRunning
+		if intent.LeavePaused {
+			next.DesiredState = domain.MachineFrozen
+		}
 	case bootAcceptRestart:
 		if machine.BootIntent != nil {
 			return bootDecision{machine, bootDone}, nil
@@ -142,6 +146,7 @@ func stepBoot(machine domain.Machine, event bootEvent) (bootDecision, error) {
 		intent.PowerOperationID, intent.Accelerator = event.OperationID, event.Accelerator
 		intent.OriginalGeneration, intent.Force = machine.Runtime.Generation, event.Force
 		next.BootIntent = &intent
+		next.DesiredState = domain.MachineRunning
 	case bootRuntimePrepared:
 		if machine.State != event.ExpectedState || machine.Runtime != nil || !bootIntentMatches(machine, event.IntentID) {
 			return bootDecision{}, stateRace("start", &machine, string(event.ExpectedState)+" without a prepared runtime")

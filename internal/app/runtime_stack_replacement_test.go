@@ -85,7 +85,10 @@ vms:
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !reflect.DeepEqual(current, machine) {
+		// A catalog operation can complete a runtime reconciliation.
+		expected := machine
+		expected.LastReconciledAt = current.LastReconciledAt
+		if !reflect.DeepEqual(current, expected) {
 			t.Fatalf("image transfer changed the existing machine: got %#v, want %#v", current, machine)
 		}
 		contents, err := os.ReadFile(machine.DiskPath)

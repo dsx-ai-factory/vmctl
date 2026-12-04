@@ -293,7 +293,11 @@ func (s MachineService) ReconcileRestart(ctx context.Context, target string) (do
 	// when it starts after that request has begun waiting for the claim.
 	return s.withMachineControlContext(ctx, target, false, func(controlCtx context.Context, machineID string) (domain.Machine, error) {
 		machine, err := withExistingMachineReconciliationClaim(controlCtx, s.store, machineID, func(machineID string) (domain.Machine, error) {
-			return s.resumeRestart(controlCtx, machineID)
+			m, err := s.resumeRestart(controlCtx, machineID)
+			if err != nil {
+				return m, err
+			}
+			return m, s.store.RecordMachineReconciled(controlCtx, machineID)
 		})
 		if isRecoveryCancellation(err) && errors.Is(context.Cause(controlCtx), invocation.ErrOperationPreempted) && ctx.Err() == nil {
 			// The force owner will reconcile the saved intent. Yield without
@@ -599,7 +603,7 @@ func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine
 		if err != nil {
 			return domain.Machine{}, err
 		}
-		if machine.BootIntent != nil {
+		if machine.BootIntent != nil || machine.DesiredState != domain.MachineStopped {
 			machine, err = s.clearRestartIntent(ctx, machineID, false)
 			if err != nil {
 				return domain.Machine{}, err

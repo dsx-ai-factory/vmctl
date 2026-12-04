@@ -20,6 +20,7 @@ import (
 // RecoveryStore exposes the atomic state operations needed by machine recovery.
 // External effect ordering and recovery decisions belong to MachineService.
 type RecoveryStore interface {
+	RecordMachineReconciled(context.Context, string) error
 	List(context.Context) ([]domain.Machine, error)
 	MachineByID(context.Context, string) (domain.Machine, error)
 	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)
@@ -452,7 +453,10 @@ func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineI
 			returnErr = diagnostic.WithRelated(returnErr, releaseErr)
 		}
 	}()
-	return reconcile()
+	if err := reconcile(); err != nil {
+		return err
+	}
+	return r.Store.RecordMachineReconciled(ctx, machineID)
 }
 
 func (r machineRecovery) reconcilePendingRuntime(ctx context.Context, machineID string) error {

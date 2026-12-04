@@ -121,11 +121,20 @@ vm stack inspect --format json lab
 
 The optional `output.ps.columns` list selects and orders the human-readable
 columns printed by `vm ps`. Supported names are `id`, `name`, `image`,
-`created`, `status`, `state`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
+`created`, `status`, `desired`, `state`, `reconciled`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
 `networks`, and `ips`. The setting must contain at least one unique supported
 name. Without it, `vm ps` retains its compiled default columns.
 
-The default `state` column shows the last lifecycle state committed to storage.
+Use `vm ps NAME` to follow a machine through a reboot, including while stopped.
+For example, `watch -n 1 vm ps --columns name,desired,state,reconciled target`
+shows the requested state, the last known lifecycle state, and the age of the
+last completed machine reconcile. A machine without a recorded pass shows
+`never`. JSON exposes the timestamp in `last_reconciled_at` and uses `null`
+before the first pass. The optional `status` column includes uptime.
+
+In a BMC terminal, `vm-bmc-virsh reset power-target` acknowledges acceptance.
+Use `reset --verbose power-target` to print the acknowledgement when redirecting
+output. Use `power-query power-target` to inspect the latest power operation.
 
 An explicit command option overrides the project setting:
 

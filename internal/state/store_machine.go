@@ -9,12 +9,21 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/macaddr"
 )
+
+// RecordMachineReconciled stamps a completed observation while its machine claim is held.
+func (s *Store) RecordMachineReconciled(ctx context.Context, id string) error {
+	return s.write(ctx, "record machine reconciliation", func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, "UPDATE machines SET last_reconciled_at=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), id)
+		return err
+	})
+}
 
 func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
 	return readStore(ctx, s, func(r sqlRunner) ([]domain.Machine, error) { return listMachines(ctx, r) })
@@ -30,6 +39,9 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 func (s *Store) RegisterMachine(ctx context.Context, machine domain.Machine) (domain.Machine, error) {
 	if err := machine.ValidateDiskAttachments(); err != nil {
 		return domain.Machine{}, err
+	}
+	if machine.DesiredState == "" {
+		machine.DesiredState = machine.State
 	}
 	domain.NormalizeMachineNICs(&machine)
 	err := s.write(ctx, "add machine state", func(conn *sql.Conn) error {
