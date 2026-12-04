@@ -121,9 +121,11 @@ vm stack inspect --format json lab
 
 The optional `output.ps.columns` list selects and orders the human-readable
 columns printed by `vm ps`. Supported names are `id`, `name`, `image`,
-`created`, `status`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
+`created`, `status`, `state`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
 `networks`, and `ips`. The setting must contain at least one unique supported
 name. Without it, `vm ps` retains its compiled default columns.
+
+The default `state` column shows the last lifecycle state committed to storage.
 
 An explicit command option overrides the project setting:
 

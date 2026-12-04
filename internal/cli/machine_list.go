@@ -136,6 +136,8 @@ func machineColumnHeading(column machineview.Column) string {
 		return "CREATED"
 	case machineview.ColumnStatus:
 		return "STATUS"
+	case machineview.ColumnState:
+		return "COMMITTED STATE"
 	case machineview.ColumnHealth:
 		return "HEALTH"
 	case machineview.ColumnCPUs:
@@ -186,6 +188,8 @@ func machineColumnValue(machine domain.Machine, column machineview.Column, now t
 		return machine.CreatedAt.UTC().Format(time.RFC3339)
 	case machineview.ColumnStatus:
 		return machineStatus(machine, now)
+	case machineview.ColumnState:
+		return string(machine.State)
 	case machineview.ColumnHealth:
 		if machine.HealthObservation == nil {
 			return "unknown"

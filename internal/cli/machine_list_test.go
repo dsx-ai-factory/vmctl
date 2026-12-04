@@ -135,11 +135,11 @@ func TestMachineListRejectsInvalidOutputOptions(t *testing.T) {
 		},
 		"columns": {
 			args: []string{"ps", "--columns", "name,size"},
-			want: "vm: machine list columns are invalid\n  command: vm ps\n  received columns: name,size\n  problem: column \"size\" is not supported\n  supported columns: id,name,image,created,status,health,cpus,memory,disk-used,disk-capacity,networks,ips,qemu,qemu-build,machine-type\n  hint: provide a comma-separated list of unique supported columns\n",
+			want: "vm: machine list columns are invalid\n  command: vm ps\n  received columns: name,size\n  problem: column \"size\" is not supported\n  supported columns: id,name,image,created,status,state,health,cpus,memory,disk-used,disk-capacity,networks,ips,qemu,qemu-build,machine-type\n  hint: provide a comma-separated list of unique supported columns\n",
 		},
 		"duplicate": {
 			args: []string{"ps", "--columns", "name,name"},
-			want: "vm: machine list columns are invalid\n  command: vm ps\n  received columns: name,name\n  problem: column \"name\" is duplicated\n  supported columns: id,name,image,created,status,health,cpus,memory,disk-used,disk-capacity,networks,ips,qemu,qemu-build,machine-type\n  hint: provide a comma-separated list of unique supported columns\n",
+			want: "vm: machine list columns are invalid\n  command: vm ps\n  received columns: name,name\n  problem: column \"name\" is duplicated\n  supported columns: id,name,image,created,status,state,health,cpus,memory,disk-used,disk-capacity,networks,ips,qemu,qemu-build,machine-type\n  hint: provide a comma-separated list of unique supported columns\n",
 		},
 		"quiet columns": {
 			args: []string{"ps", "--quiet", "--columns", "name"},

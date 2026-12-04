@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	qemubackend "github.com/NVIDIA/vmctl/internal/backend/qemu"
 	vmbuild "github.com/NVIDIA/vmctl/internal/build"
@@ -258,11 +259,32 @@ func runDaemonBackgroundServices(ctx context.Context, services ...func(context.C
 	return errors.Join(failures...)
 }
 
+// Machine listings may arrive with the root --state-dir option still in argv.
+func isMachineList(arguments []string) bool {
+	for len(arguments) > 0 {
+		arg := arguments[0]
+		switch {
+		case arguments[0] == "--":
+			return len(arguments) > 1 && arguments[1] == "ps"
+		case (arg == "--state-dir" || arg == "-state-dir") && len(arguments) >= 2:
+			arguments = arguments[2:]
+		case strings.HasPrefix(arguments[0], "--state-dir=") || strings.HasPrefix(arguments[0], "-state-dir="):
+			arguments = arguments[1:]
+		default:
+			return arguments[0] == "ps"
+		}
+	}
+	return false
+}
+
 func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, configureRuntimeWatches, refreshRuntimeWatches func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
 	if runner == nil {
 		return nil
 	}
 	return func(ctx context.Context, invocation vmd.CommandInvocation) (int, error) {
+		if isMachineList(invocation.Arguments) {
+			return runner(ctx, invocation)
+		}
 		priority.NotifyForeground(invocation.StateDir)
 		if configureRuntimeWatches != nil {
 			configureRuntimeWatches(invocation.StateDir, invocation.Configuration)

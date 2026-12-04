@@ -20,6 +20,7 @@ const (
 	ColumnImage        Column = "image"
 	ColumnCreated      Column = "created"
 	ColumnStatus       Column = "status"
+	ColumnState        Column = "state"
 	ColumnHealth       Column = "health"
 	ColumnCPUs         Column = "cpus"
 	ColumnMemory       Column = "memory"
@@ -35,6 +36,7 @@ var supportedColumns = []Column{
 	ColumnImage,
 	ColumnCreated,
 	ColumnStatus,
+	ColumnState,
 	ColumnHealth,
 	ColumnCPUs,
 	ColumnMemory,
@@ -51,6 +53,7 @@ var defaultColumns = []Column{
 	ColumnImage,
 	ColumnCreated,
 	ColumnStatus,
+	ColumnState,
 	ColumnQEMU,
 	ColumnHealth,
 	ColumnCPUs,
