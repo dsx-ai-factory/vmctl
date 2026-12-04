@@ -19,7 +19,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/invocation"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
-	"github.com/NVIDIA/vmctl/internal/reconcile"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmd"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -247,24 +246,14 @@ func TestPowerExecutorPreservesOperationAndCleanupFailures(t *testing.T) {
 	}
 }
 
-func TestPowerExecutorPreservesForegroundPriorityAndRequestContext(t *testing.T) {
+func TestPowerExecutorPreservesRequestContext(t *testing.T) {
 	t.Setenv("VM_POWER_TEST_VALUE", "scoped-value")
 	directory := t.TempDir()
 	config := vmdconfig.Default()
-	priority := reconcile.NewBackgroundPriority(0)
-	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), directory)
-	if !ok {
-		t.Fatal("background work was unexpectedly blocked")
-	}
-	defer done()
 	closed, monitored := false, false
 	cause := errors.New("operation failed")
 	executor := powerExecutor{
-		priority: priority,
 		factory: func(ctx context.Context, scope Scope) (Runtime, error) {
-			if backgroundCtx.Err() == nil {
-				t.Fatal("BMC operation did not preempt background work")
-			}
 			if got, ok := invocation.Directory(ctx); !ok || got != directory {
 				t.Fatalf("request directory = %q, present = %t", got, ok)
 			}

@@ -55,7 +55,6 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	stores := state.NewSharedStores()
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
-	priority := reconcile.NewBackgroundPriority(0)
 	var monitor *reconcile.RuntimeExitMonitor
 	openReconcileRuntime := func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
 		if err := validateStartupState(directory); err != nil {
@@ -113,8 +112,8 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			Close: release,
 		}, nil
 	}
-	background := reconcile.NewBackgroundService(openReconcileRuntime, priority)
-	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, priority)
+	background := reconcile.NewBackgroundService(openReconcileRuntime)
+	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, nil)
 	monitor.RequestMachineReconcile = background.RequestMachine
 	var factory RuntimeFactory
 	factory = NewRuntimeFactory(RuntimeDependencies{
@@ -167,8 +166,8 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
-			server.SetCommandRunner(daemonCommandWithRuntimeWatches(runner, monitor.Request, monitor.Refresh))
-			server.SetPowerExecutor(powerExecutor{factory: factory, stderr: os.Stderr, priority: priority, requestMonitor: monitor.Refresh})
+			server.SetCommandRunner(daemonCommandWithRuntimeWatches(runner, monitor.Configure, monitor.Refresh))
+			server.SetPowerExecutor(powerExecutor{factory: factory, stderr: os.Stderr, requestMonitor: monitor.Refresh})
 			server.SetStorePool(stores)
 			server.SetPowerReconcileRequester(background.RequestMachine)
 			server.SetLogFile(os.Stderr)
@@ -283,11 +282,11 @@ func daemonCommandWithRuntimeWatches(runner vmd.CommandRunner, configureRuntimeW
 		return nil
 	}
 	return func(ctx context.Context, invocation vmd.CommandInvocation) (int, error) {
-		if isMachineQuery(invocation.Arguments) {
-			return runner(ctx, invocation)
-		}
 		if configureRuntimeWatches != nil {
 			configureRuntimeWatches(invocation.StateDir, invocation.Configuration)
+		}
+		if isMachineQuery(invocation.Arguments) {
+			return runner(ctx, invocation)
 		}
 		exitCode, err := runner(ctx, invocation)
 		if refreshRuntimeWatches != nil {

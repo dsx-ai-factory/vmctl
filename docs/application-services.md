@@ -99,7 +99,8 @@ behavior.
 
 BMC power requests use a scoped application executor for typed machine
 inspection, start, stop, and kill. The executor owns runtime closure, request
-logging and deadlines, foreground priority, and runtime-monitor refresh. It
+logging, deadlines, and runtime-monitor refresh. Force operations can interrupt
+recovery for their target machine. The executor
 returns the original error causes to the broker without rendering them or
 converting machine snapshots through CLI JSON. Restart requests retain their
 durable intent and asynchronous reconciliation path.

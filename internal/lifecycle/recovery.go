@@ -13,6 +13,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/invocation"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/network"
 )
@@ -93,30 +94,34 @@ func newMachineRecovery(store RecoveryStore, manager network.Manager, observers 
 // Reconcile attempts every independent phase and machine. Failures are returned
 // together for the owning runner to report as recoverable warnings.
 func (r machineRecovery) Reconcile(ctx context.Context) error {
-	var failures []error
-	for _, phase := range []func(context.Context) error{r.reconcileRestarts, r.reconcileMissingRuntimes, r.reconcilePendingRuntimes} {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		if err := phase(ctx); err != nil {
-			failures = append(failures, err)
-		}
-	}
 	machines, err := r.Store.List(ctx)
 	if err != nil {
-		return errors.Join(append(failures, err)...)
+		return err
 	}
+	// Classify the snapshot once so adopting an orphan cannot put the same
+	// machine into the running phase a second time during this sweep.
+	var restarts, missing, pending, running []string
 	for _, machine := range machines {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
+		switch {
+		case machine.BootIntent != nil:
+			restarts = append(restarts, machine.ID)
+		case machine.Runtime == nil:
+			missing = append(missing, machine.ID)
+		case machine.State == domain.MachineStopped:
+			pending = append(pending, machine.ID)
+		default:
+			running = append(running, machine.ID)
 		}
-		if machine.BootIntent != nil || machine.State == domain.MachineStopped || machine.Runtime == nil {
-			continue
-		}
-		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
-			return r.reconcileRunningRuntime(ctx, machine.ID)
-		}); err != nil {
-			failures = append(failures, err)
+	}
+	var failures []error
+	for _, phase := range [][]string{restarts, missing, pending, running} {
+		for _, id := range phase {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(failures, err)...)
+			}
+			if err := r.ReconcileMachine(ctx, id); err != nil {
+				failures = append(failures, err)
+			}
 		}
 	}
 	return errors.Join(failures...)
@@ -146,7 +151,7 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 		return r.Restart(ctx, machine.ID)
 	}
 	restartAppeared := false
-	err = r.withMachineOperationClaim(ctx, machine.ID, func() error {
+	err = r.withMachineOperationClaim(ctx, machine.ID, func(ctx context.Context) error {
 		current, resolveErr := r.Store.MachineByID(ctx, machine.ID)
 		if resolveErr != nil {
 			return resolveErr
@@ -174,56 +179,6 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 		}
 	}
 	return r.Restart(ctx, machine.ID)
-}
-
-func (r machineRecovery) reconcileRestarts(ctx context.Context) error {
-	machines, err := r.Store.List(ctx)
-	if err != nil {
-		return err
-	}
-	var failures []error
-	for _, machine := range machines {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		if machine.BootIntent == nil {
-			continue
-		}
-		if r.Restart == nil {
-			failures = append(failures, &diagnostic.Error{
-				Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
-				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
-				Hint:   "retry with machine restart recovery available",
-			})
-			continue
-		}
-		if err := r.Restart(ctx, machine.ID); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
-func (r machineRecovery) reconcileMissingRuntimes(ctx context.Context) error {
-	machines, err := r.Store.List(ctx)
-	if err != nil {
-		return err
-	}
-	var failures []error
-	for _, machine := range machines {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		if machine.BootIntent != nil || machine.Runtime != nil {
-			continue
-		}
-		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
-			return r.reconcileMissingRuntime(ctx, machine.ID)
-		}); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
 }
 
 func (r machineRecovery) reconcileMissingRuntime(ctx context.Context, machineID string) error {
@@ -323,6 +278,9 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 		arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "runtime_generation", runtime.Generation, "pid_file", runtime.PIDFile}
 		arguments = append(arguments, logging.ProcessIdentity("runtime", runtime.PID, runtime.ProcessStartTime, runtime.HostBootID)...)
 		logging.Debug(ctx, "discovered machine runtime adopted", arguments...)
+		if transport, ok := r.Observer.(RuntimeTransportReconciler); ok {
+			return transport.ReconcileTransport(ctx, machine)
+		}
 		return nil
 	}
 	observed, observeErr := r.Store.MachineByID(context.WithoutCancel(ctx), machine.ID)
@@ -414,29 +372,21 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stale machine runtime was cleaned but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: "running"}, {Label: "observed runtime state", Value: "stopped"}}, Hint: "resolve the state database problem and retry machine inspection", Cause: err}
 }
 
-func (r machineRecovery) reconcilePendingRuntimes(ctx context.Context) error {
-	machines, err := r.Store.List(ctx)
-	if err != nil {
-		return err
+func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func(context.Context) error) (returnErr error) {
+	if coordinator, ok := r.Store.(machineControlContextStore); ok {
+		control, done, err := coordinator.MachineControlContext(ctx, machineID, false)
+		if err != nil {
+			return err
+		}
+		defer done()
+		parent := ctx
+		defer func() {
+			if parent.Err() == nil && errors.Is(context.Cause(control), invocation.ErrOperationPreempted) && isRecoveryCancellation(returnErr) {
+				returnErr = nil
+			}
+		}()
+		ctx = control
 	}
-	var failures []error
-	for _, machine := range machines {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(append(failures, err)...)
-		}
-		if machine.BootIntent != nil || machine.State != domain.MachineStopped || machine.Runtime == nil {
-			continue
-		}
-		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
-			return r.reconcilePendingRuntime(ctx, machine.ID)
-		}); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
-}
-
-func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {
 	release, acquired, err := r.Store.TryClaimMachineOperation(ctx, machineID)
 	if err != nil {
 		return err
@@ -453,7 +403,7 @@ func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineI
 			returnErr = diagnostic.WithRelated(returnErr, releaseErr)
 		}
 	}()
-	if err := reconcile(); err != nil {
+	if err := reconcile(ctx); err != nil {
 		return err
 	}
 	return r.Store.RecordMachineReconciled(ctx, machineID)

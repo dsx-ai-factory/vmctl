@@ -54,13 +54,14 @@ var defaultColumns = []Column{
 	ColumnName,
 	ColumnImage,
 	ColumnCreated,
-	ColumnDesired, ColumnState, ColumnReconciled,
+	ColumnStatus,
 	ColumnQEMU,
 	ColumnHealth,
 	ColumnCPUs,
 	ColumnMemory,
 	ColumnNetworks,
 	ColumnIPs,
+	ColumnDesired, ColumnState, ColumnReconciled,
 }
 
 func ParseCSV(value string) ([]Column, error) {

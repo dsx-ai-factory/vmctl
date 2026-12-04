@@ -74,16 +74,22 @@ func NewRuntimeExitMonitor(open state.StoreOpener, request func(string, vmdconfi
 // non-blocking hint and repeated requests coalesce. Updating a configuration
 // does not reset the last periodic sweep, so busy clients cannot postpone it.
 func (m *RuntimeExitMonitor) Request(directory string, config vmdconfig.VMDConfig) {
-	m.request(directory, config, true)
+	m.request(directory, config, true, false)
 }
 
 // Refresh updates process watches without replacing a configuration installed
 // by a newer foreground request. Older background/BMC operations may finish later.
 func (m *RuntimeExitMonitor) Refresh(directory string, config vmdconfig.VMDConfig) {
-	m.request(directory, config, false)
+	m.request(directory, config, false, false)
 }
 
-func (m *RuntimeExitMonitor) request(directory string, config vmdconfig.VMDConfig, replaceConfig bool) {
+// Configure registers a directory or changes its policy. Repeated reads of
+// an already configured directory leave the monitor idle.
+func (m *RuntimeExitMonitor) Configure(directory string, config vmdconfig.VMDConfig) {
+	m.request(directory, config, true, true)
+}
+
+func (m *RuntimeExitMonitor) request(directory string, config vmdconfig.VMDConfig, replaceConfig, onlyChanges bool) {
 	if m == nil {
 		return
 	}
@@ -95,6 +101,9 @@ func (m *RuntimeExitMonitor) request(directory string, config vmdconfig.VMDConfi
 	m.initializeLocked()
 	if previous, registered := m.directories[directory]; !registered {
 		m.lastSweep[directory] = time.Now()
+	} else if onlyChanges && config == previous {
+		m.mu.Unlock()
+		return
 	} else if !replaceConfig {
 		config = previous
 	}

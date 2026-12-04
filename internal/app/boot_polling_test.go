@@ -31,12 +31,18 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 			PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot", Accelerator: acceleration.TCG,
 		},
 	}
-	for _, machine := range []domain.Machine{bmc, host} {
+	otherBMC := domain.Machine{ID: "other-bmc", Name: "other-bmc", VsockCID: 89, State: domain.MachineRunning}
+	otherHost := host
+	otherHost.ID, otherHost.Name = "other-host", "other-host"
+	for _, machine := range []domain.Machine{bmc, host, otherBMC, otherHost} {
 		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, host.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), otherBMC.ID, otherHost.ID, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -87,12 +93,12 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 		}
 	})
 
-	executor := powerExecutor{priority: priority, factory: func(_ context.Context, scope Scope) (Runtime, error) {
+	executor := powerExecutor{factory: func(_ context.Context, scope Scope) (Runtime, error) {
 		current, err := state.New(scope.StateDir, scope.VMDConfig)
 		if err != nil {
 			return Runtime{}, err
 		}
-		return Runtime{machinePower: lifecycle.NewMachineService(current, nil, nil, nil, scope.VMDConfig), Close: current.Close}, nil
+		return Runtime{Machines: NewMachineService(MachineServiceConfig{ResolveMachine: current.Resolve}), machinePower: lifecycle.NewMachineService(current, nil, nil, nil, scope.VMDConfig), Close: current.Close}, nil
 	}}
 	broker := vmd.PowerBroker{
 		Registry: powerTestRegistry{directory: directory}, Executor: executor,
@@ -104,8 +110,12 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 	}
 
 	machines := NewMachineService(MachineServiceConfig{ListResolved: store.List, ResolveMachine: store.Resolve})
+	configured := false
 	unexpectedRefresh := func(string, vmdconfig.VMDConfig) { t.Fatal("observation scheduled runtime watch work") }
 	observe := daemonCommandWithRuntimeWatches(func(ctx context.Context, invocation vmd.CommandInvocation) (int, error) {
+		if !configured {
+			t.Fatal("first query did not register its state directory")
+		}
 		args := invocation.Arguments
 		if args[len(args)-1] == host.ID {
 			_, err := machines.Inspect(ctx, MachineTargetRequest{Target: host.ID})
@@ -113,15 +123,23 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 		}
 		_, err := machines.List(ctx, ListMachinesRequest{})
 		return 0, err
-	}, unexpectedRefresh, unexpectedRefresh)
+	}, func(dir string, cfg vmdconfig.VMDConfig) {
+		configured = dir == directory && cfg == config
+	}, unexpectedRefresh)
 	var current attempt
 	select {
 	case current = <-attempts:
 	case <-time.After(10 * time.Second):
 		t.Fatal("accepted restart was never attempted")
 	}
+	if power, err := broker.Apply(t.Context(), otherBMC.VsockCID, "ForceRestart"); err != nil || power != "on" {
+		t.Fatalf("unrelated ForceRestart = %q, %v", power, err)
+	}
 	queries := [][]string{{"ps"}, {"inspect", host.ID}, {"machine", "inspect", host.ID}}
 	for i := range 30 {
+		if power, err := broker.State(t.Context(), bmc.VsockCID); err != nil || power != "on" {
+			t.Fatalf("BMC state = %q, %v", power, err)
+		}
 		args := append([]string{"--state-dir", directory}, queries[i%len(queries)]...)
 		code, err := observe(t.Context(), vmd.CommandInvocation{
 			StateDir: directory, Arguments: args, Configuration: config,

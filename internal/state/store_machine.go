@@ -220,6 +220,8 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.DiskPath = clone.DiskPath
 			result.ConfigDrivePath = clone.ConfigDrivePath
 			result.State = domain.MachineStopped
+			result.DesiredState = domain.MachineStopped
+			result.LastReconciledAt = nil
 			result.Runtime = nil
 			result.BootSetting = nil
 			result.BootIntent = nil

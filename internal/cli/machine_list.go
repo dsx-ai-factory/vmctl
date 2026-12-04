@@ -61,7 +61,7 @@ func (c *CLI) list(ctx context.Context, command *urfavecli.Command) int {
 	if service.List == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine list capability is unavailable"})
 	}
-	observeDisks := format == "json" || machineview.RequiresDisk(columns)
+	observeDisks := (format == "json" && !command.Bool("no-disk")) || (format == "text" && machineview.RequiresDisk(columns))
 	var target string
 	if len(args) == 1 {
 		target = args[0]

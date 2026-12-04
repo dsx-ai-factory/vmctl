@@ -148,6 +148,7 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 					defer workers.Done()
 					s.runRequest(ctx, workCtx, request, done)
 					s.mu.Lock()
+					// take excludes active keys until this worker releases its slot.
 					close(s.activeExact[key])
 					delete(s.activeExact, key)
 					s.mu.Unlock()
@@ -167,14 +168,18 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 
 func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request backgroundRequest, done func()) {
 	defer done()
+	requeue := func(attempt int) {
+		logging.Debug(ctx, "preempted background reconciliation requeued", "state_directory", request.directory, "machine_id", request.machineID, "attempt", attempt+1)
+		s.requeue(request)
+	}
 	for attempt := 0; ; attempt++ {
 		if backgroundWorkWasPreempted(workCtx) {
-			s.requeue(request)
+			requeue(attempt)
 			return
 		}
 		err := s.reconcile(workCtx, request)
 		if backgroundWorkWasPreempted(workCtx) {
-			s.requeue(request)
+			requeue(attempt)
 			return
 		}
 		if err == nil || ctx.Err() != nil {
@@ -199,7 +204,7 @@ func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request bac
 		case <-workCtx.Done():
 			timer.Stop()
 			if backgroundWorkWasPreempted(workCtx) {
-				s.requeue(request)
+				requeue(attempt)
 			}
 			return
 		case <-ctx.Done():

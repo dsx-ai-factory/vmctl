@@ -207,3 +207,15 @@ func TestNamedMachineListShowsDesiredStateAndObservationAgeWhileStopped(t *testi
 		t.Fatal(got)
 	}
 }
+
+func TestMachineListJSONCanSkipDiskObservation(t *testing.T) {
+	command, _, stderr := machineListTestCommand(t, func(_ context.Context, req app.ListMachinesRequest) (app.ListMachinesResponse, error) {
+		if req.ObserveDisks {
+			t.Fatal("requested disk probes with --no-disk")
+		}
+		return app.ListMachinesResponse{}, nil
+	})
+	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps", "--format", "json", "--no-disk"}); code != 0 {
+		t.Fatalf("ps: %d, %s", code, stderr)
+	}
+}

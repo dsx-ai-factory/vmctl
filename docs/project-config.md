@@ -130,11 +130,16 @@ For example, `watch -n 1 vm ps --columns name,desired,state,reconciled target`
 shows the requested state, the last known lifecycle state, and the age of the
 last completed machine reconcile. A machine without a recorded pass shows
 `never`. JSON exposes the timestamp in `last_reconciled_at` and uses `null`
-before the first pass. The optional `status` column includes uptime.
+before the first pass. Use `vm ps --format json --no-disk` to skip per-machine
+disk probes. The default `status` column includes uptime. The timestamp
+advances on a completed reconcile and can stay unchanged for hours on a healthy
+VM. A guest shutdown can leave desired state running and last known state stopped.
 
-When a background reconcile job is running for that machine, `vm inspect NAME`
-waits for that job to finish and then reads the saved state again. Otherwise it
-returns the current snapshot immediately. Canceling inspect ends only the wait.
+`vm inspect NAME` returns the current snapshot immediately when the machine
+has no active background job. Otherwise it joins the active worker until it
+exits or the reconciliation timeout expires (30 seconds by default). When the
+worker exits, inspect rereads saved state, including partial progress if the
+work was requeued. Canceling inspect ends only the wait.
 Use `vm ps NAME` for an immediate snapshot during a reconcile.
 
 In a BMC terminal, `vm-bmc-virsh reset power-target` acknowledges acceptance.

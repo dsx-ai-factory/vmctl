@@ -516,3 +516,18 @@ func (r exitRecoveryRuntime) Alive(_ context.Context, machine domain.Machine) (b
 	matched, _, err := r.inspect.Match(runtimeprocess.Identity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID})
 	return matched, err
 }
+
+func TestRuntimeMonitorConfiguresFirstQueryOnly(t *testing.T) {
+	monitor := NewRuntimeExitMonitor(nil, nil, nil)
+	config := vmdconfig.Default()
+	for i := 0; i < 3; i++ {
+		if i == 2 {
+			config.ReconciliationInterval *= 2
+		}
+		monitor.Configure("/state", config)
+		req, ok := monitor.take()
+		if ok != (i != 1) || (ok && req.config != config) {
+			t.Fatalf("configure call %d: queued=%t config=%+v", i, ok, req.config)
+		}
+	}
+}

@@ -475,6 +475,7 @@ func (c *CLI) machineCommands(listName string) []*urfavecli.Command {
 			return c.list(ctx, command)
 		}, boolOption("all", "include stopped machines", "a"),
 			boolOption("quiet", "print only machine IDs", "q"),
+			boolOption("no-disk", "skip disk observation for JSON output"),
 			stringOption("columns", "", "comma-separated table columns"),
 			stringOption("format", "text", "output format: text or json"))),
 		c.daemonActions(commandLeaf("clone", "clone a stopped machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {

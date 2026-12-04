@@ -15,6 +15,9 @@ not part of the core compatibility promise.
 
 ### Added
 
+- `vm ps [machine]` shows desired state, last known state, and reconciliation age alongside status. CLI and BMC requests no longer preempt reconciliation across the state directory. Forced controls can interrupt recovery of the targeted machine. Machine inspect joins active work for its target up to the reconciliation timeout.
+- `vm-bmc-virsh reset` acknowledges accepted requests on a terminal. Use `--verbose` for acknowledgement in redirected output.
+
 - Device packages can declare I²C targets on BlueField-3 BMC buses 0–15 and
   handle synchronous transfers, including repeated START reads. Stack planning
   and direct launches reject unsupported boards, invalid placement, and address

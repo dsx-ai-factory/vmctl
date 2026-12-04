@@ -919,6 +919,11 @@ func TestMachineListDisplaysCreatedTimeAndRuntimeStatus(t *testing.T) {
 			t.Fatalf("%v code = %d, stderr = %q", args, code, stderr.String())
 		}
 		output := stdout.String()
+		header, _, _ := strings.Cut(output, "\n")
+		legacy, status := strings.Index(header, "STATUS"), strings.Index(header, "RECONCILED")
+		if legacy < 0 || status < legacy {
+			t.Fatalf("%v missing legacy status before reconcile fields: %s", args, header)
+		}
 		for _, want := range []string{"CREATED", "DESIRED", "LAST KNOWN", "RECONCILED", "never", "2026-09-01T15:30:00Z", "running", "frozen"} {
 			if !strings.Contains(output, want) {
 				t.Fatalf("%v output missing %q:\n%s", args, want, output)

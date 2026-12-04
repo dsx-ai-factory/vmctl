@@ -181,3 +181,89 @@ func TestInspectJoinsOnlyActiveMachineJob(t *testing.T) {
 		t.Fatal("completed job remains joinable")
 	}
 }
+
+func TestInspectBoundsWaitForUnfinishedJob(t *testing.T) {
+	config := vmdconfig.Default()
+	config.ReconciliationTimeout = time.Millisecond
+	active := make(chan struct{})
+	service := NewMachineService(MachineServiceConfig{VMDConfig: config,
+		ResolveMachine:    func(context.Context, string) (domain.Machine, error) { return domain.Machine{ID: "node"}, nil },
+		ActiveMachineDone: func(string) <-chan struct{} { return active },
+	})
+	_, err := service.Inspect(t.Context(), MachineTargetRequest{Target: "node"})
+	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "timed out waiting for machine reconciliation\n  machine: node\n  hint: use vm ps with the machine name to read its last known state" {
+		t.Fatalf("inspect error = %v", err)
+	}
+}
+
+func TestInspectDuringRetryAndRequeue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	config := vmdconfig.Default()
+	config.ReconciliationTimeout = 250 * time.Millisecond
+	priority := reconcile.NewBackgroundPriority(0)
+	attempts := make(chan struct{}, 16)
+	background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+		return reconcile.StartupRuntime{ReconcileMachine: func(context.Context, string) error {
+			select {
+			case attempts <- struct{}{}:
+			case <-ctx.Done():
+			}
+			return errors.New("temporary failure")
+		}}, nil
+	}, priority)
+	exited := make(chan error, 1)
+	go func() { exited <- background.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-exited; err != nil {
+			t.Error(err)
+		}
+	}()
+	background.RequestMachine("dir", config, "node")
+	for range 2 {
+		select {
+		case <-attempts:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	joined := make(chan struct{}, 2)
+	service := NewMachineService(MachineServiceConfig{
+		VMDConfig: config,
+		ResolveMachine: func(context.Context, string) (domain.Machine, error) {
+			return domain.Machine{ID: "node", State: domain.MachineStopped}, nil
+		},
+		ActiveMachineDone: func(id string) <-chan struct{} {
+			done := background.ActiveMachineDone("dir", id)
+			joined <- struct{}{}
+			return done
+		},
+	})
+	if _, err := service.Inspect(ctx, MachineTargetRequest{Target: "node"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("inspect of retrying job: %v", err)
+	}
+	<-joined
+	result := make(chan error, 1)
+	go func() {
+		response, err := service.Inspect(ctx, MachineTargetRequest{Target: "node"})
+		if err == nil && response.Machine.State != domain.MachineStopped {
+			err = errors.New("expected last committed state")
+		}
+		result <- err
+	}()
+	select {
+	case <-joined:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	priority.NotifyForeground("dir")
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+}

@@ -15,11 +15,8 @@ const defaultForegroundQuietPeriod = 25 * time.Millisecond
 
 var errBackgroundPreempted = errors.New("background work preempted by a foreground request")
 
-// BackgroundPriority gives newly arrived user commands priority over daemon
-// maintenance. Foreground notifications cancel active background work for the
-// same state directory and leave a short quiet period before it may resume.
-// The quiet period gives the command a chance to acquire its machine claim;
-// long-lived console and shell commands do not suppress maintenance forever.
+// BackgroundPriority coordinates explicit directory-wide maintenance interruptions.
+// CLI and BMC requests use machine-scoped lifecycle controls.
 type BackgroundPriority struct {
 	QuietPeriod time.Duration
 	Now         func() time.Time

@@ -826,6 +826,9 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 		migrated.BootIntent.Accelerator != acceleration.KVM || migrated.BootIntent.Option.Source != domain.BootNetwork {
 		t.Fatalf("migrated restart = %#v, want reserved network boot", migrated.BootIntent)
 	}
+	if migrated.DesiredState != domain.MachineRunning || migrated.LastReconciledAt != nil {
+		t.Fatalf("migrated pending restart has desired state %q and last reconcile %v", migrated.DesiredState, migrated.LastReconciledAt)
+	}
 	if testPendingNetwork(migrated) {
 		t.Fatal("migrated restart left its reserved network boot in the pending slot")
 	}
@@ -1776,9 +1779,10 @@ func TestStorePreservesAmbiguousMatches(t *testing.T) {
 }
 
 func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
+	last := time.Now()
 	store := MustNew(t.TempDir())
 	source := domain.Machine{
-		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped, DesiredState: domain.MachineRunning, LastReconciledAt: &last,
 		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, BootOnceNetwork: true, BootSetting: testNetworkSetting(true),
 		NICs: []domain.MachineNIC{
 			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
@@ -1795,6 +1799,15 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 
 	if err != nil {
 		t.Fatal(err)
+	}
+	saved, err := store.Resolve(t.Context(), clone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []domain.Machine{clone, saved} {
+		if m.DesiredState != domain.MachineStopped || m.LastReconciledAt != nil {
+			t.Fatalf("clone inherited reconcile state: %#v", m)
+		}
 	}
 	if clone.Image != "ubuntu" || clone.CPUs != 4 || clone.State != domain.MachineStopped || clone.Name != "copy" {
 		t.Fatalf("unexpected clone: %#v", clone)

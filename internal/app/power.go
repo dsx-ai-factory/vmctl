@@ -16,7 +16,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/invocation"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/logging"
-	"github.com/NVIDIA/vmctl/internal/reconcile"
 	"github.com/NVIDIA/vmctl/internal/vmd"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
@@ -26,7 +25,6 @@ import (
 type powerExecutor struct {
 	factory        RuntimeFactory
 	stderr         io.Writer
-	priority       *reconcile.BackgroundPriority
 	requestMonitor func(string, vmdconfig.VMDConfig)
 }
 
@@ -129,9 +127,7 @@ func (e powerExecutor) withScopedApplication(ctx context.Context, directory stri
 	if err := config.Validate(); err != nil {
 		return domain.Machine{}, err
 	}
-	e.priority.NotifyForeground(directory)
 	defer func() {
-		e.priority.NotifyForeground(directory)
 		if e.requestMonitor != nil {
 			e.requestMonitor(directory, config)
 		}

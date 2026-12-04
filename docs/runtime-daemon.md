@@ -317,7 +317,7 @@ power-cycle requests are accepted only after their restart intent is durably
 committed; they do not wait for QEMU shutdown or replacement launch.
 
 Power inspection and synchronous actions call the typed machine application
-services directly. They share the daemon's state stores, foreground priority,
+services directly. They share the daemon's state stores,
 request deadlines, and runtime monitoring. Their error causes remain available
 to the broker, while guest responses retain the existing bounded diagnostic
 summaries.
