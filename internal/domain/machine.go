@@ -98,6 +98,7 @@ type Machine struct {
 	ForceStopID          string             `json:"-"`
 	DesiredState         MachineState       `json:"desired_state"`
 	LastObservedState    MachineState       `json:"last_observed_state,omitempty"`
+	DesiredRevision      int64              `json:"-"` // Store revision used to fence lifecycle completions.
 	LastReconciledAt     *time.Time         `json:"last_reconciled_at"`
 	State                MachineState       `json:"state"`
 	Runtime              *Runtime           `json:"runtime,omitempty"`

@@ -317,15 +317,7 @@ func (s MachineService) ReconcileRestart(ctx context.Context, target string) (do
 	// when it starts after that request has begun waiting for the claim.
 	return s.withMachineControlContext(ctx, target, false, func(controlCtx context.Context, machineID string) (domain.Machine, error) {
 		machine, err := withExistingMachineReconciliationClaim(controlCtx, s.store, machineID, func(machineID string) (domain.Machine, error) {
-			revision, err := s.store.MachineDesiredRevision(controlCtx, machineID)
-			if err != nil {
-				return domain.Machine{}, err
-			}
-			m, err := s.resumeRestart(controlCtx, machineID)
-			if err != nil {
-				return m, err
-			}
-			return m, s.store.RecordMachineReconciled(controlCtx, machineID, revision)
+			return s.resumeRestart(controlCtx, machineID)
 		})
 		if isRecoveryCancellation(err) && errors.Is(context.Cause(controlCtx), invocation.ErrOperationPreempted) && ctx.Err() == nil {
 			// The force owner will reconcile the saved intent. Yield without
