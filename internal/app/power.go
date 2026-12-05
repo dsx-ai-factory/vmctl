@@ -169,6 +169,16 @@ func (e powerExecutor) withScopedApplication(ctx context.Context, directory stri
 	return operation(ctx, runtime)
 }
 
+func (e powerExecutor) ApplyShutdownOperation(ctx context.Context, directory string, op domain.PowerOperation, config vmdconfig.VMDConfig) error {
+	_, err := e.withScopedApplication(ctx, directory, config, "BMC power", func(ctx context.Context, r Runtime) (domain.Machine, error) {
+		if r.machinePower == nil {
+			return domain.Machine{}, unavailableMachineOperation("apply BMC shutdown")
+		}
+		return r.machinePower.ApplyShutdownOperation(ctx, op)
+	})
+	return err
+}
+
 func (e powerExecutor) RequestRestart(ctx context.Context, directory, target string, force bool, generation, operationID string, config vmdconfig.VMDConfig) (domain.Machine, error) {
 	return e.withScopedApplication(ctx, directory, config, "BMC power", func(ctx context.Context, runtime Runtime) (domain.Machine, error) {
 		if runtime.machinePower == nil {

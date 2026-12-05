@@ -38,6 +38,7 @@ type Store struct {
 	resolveSudoOwner       func() (sudoOwner, bool, error)
 	chownFile              stateFileChown
 	backupMigration        schemaMigrationBackup
+	shutdownWaits          map[string]map[*shutdownWait]struct{}
 	operationMu            sync.Mutex
 	operationClaims        map[string]*memoryOperationClaim
 	operationCancellations map[string]*machineOperationCancellations

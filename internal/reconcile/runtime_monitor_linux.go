@@ -49,11 +49,11 @@ type RuntimeExitMonitor struct {
 	// process exit. When nil, RequestReconcile remains the compatibility
 	// fallback.
 	RequestMachineReconcile func(string, vmdconfig.VMDConfig, string)
-	Priority                *BackgroundPriority
-	Inspector               runtimeprocess.Inspector
-	PollInterval            time.Duration
-	OpenPIDFD               func(int, int) (int, error)
-	watchRegistered         func(runtimeWatch)
+
+	Inspector       runtimeprocess.Inspector
+	PollInterval    time.Duration
+	OpenPIDFD       func(int, int) (int, error)
+	watchRegistered func(runtimeWatch)
 
 	mu           sync.Mutex
 	pending      map[string]vmdconfig.VMDConfig
@@ -62,9 +62,9 @@ type RuntimeExitMonitor struct {
 	lastSweep    map[string]time.Time
 }
 
-func NewRuntimeExitMonitor(open state.StoreOpener, request func(string, vmdconfig.VMDConfig), priority *BackgroundPriority) *RuntimeExitMonitor {
+func NewRuntimeExitMonitor(open state.StoreOpener, request func(string, vmdconfig.VMDConfig)) *RuntimeExitMonitor {
 	return &RuntimeExitMonitor{
-		Open: open, RequestReconcile: request, Priority: priority,
+		Open: open, RequestReconcile: request,
 		Inspector: runtimeprocess.Live(),
 		pending:   make(map[string]vmdconfig.VMDConfig), directories: make(map[string]vmdconfig.VMDConfig),
 	}
@@ -163,18 +163,8 @@ func (m *RuntimeExitMonitor) Run(ctx context.Context) (returnErr error) {
 			m.RequestReconcile(request.directory, request.config)
 		}
 		if request, ok := m.take(); ok {
-			workCtx, done, _, available := m.Priority.BeginBackground(ctx, request.directory)
-			if !available {
-				m.requeue(request)
-			} else {
-				scanErr := m.scan(workCtx, epollFD, watches, byFD, request)
-				preempted := backgroundWasPreempted(workCtx)
-				done()
-				if preempted {
-					m.requeue(request)
-				} else if scanErr != nil && ctx.Err() == nil {
-					logging.Warn(ctx, "machine runtime exit monitoring refresh failed", "state_directory", request.directory, "error", scanErr)
-				}
+			if err := m.scan(ctx, epollFD, watches, byFD, request); err != nil && ctx.Err() == nil {
+				logging.Warn(ctx, "machine runtime exit monitoring refresh failed", "state_directory", request.directory, "error", err)
 			}
 		}
 
@@ -364,15 +354,6 @@ func (m *RuntimeExitMonitor) take() (backgroundRequest, bool) {
 	config := m.pending[directory]
 	delete(m.pending, directory)
 	return backgroundRequest{directory: directory, config: config}, true
-}
-
-func (m *RuntimeExitMonitor) requeue(request backgroundRequest) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.initializeLocked()
-	if _, exists := m.pending[request.directory]; !exists {
-		m.enqueueLocked(request.directory, request.config)
-	}
 }
 
 func (m *RuntimeExitMonitor) queueSweep(now time.Time) []backgroundRequest {

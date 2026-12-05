@@ -196,12 +196,11 @@ func TestInspectBoundsWaitForUnfinishedJob(t *testing.T) {
 	}
 }
 
-func TestInspectDuringRetryAndRequeue(t *testing.T) {
+func TestInspectDuringRetry(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	config := vmdconfig.Default()
 	config.ReconciliationTimeout = 250 * time.Millisecond
-	priority := reconcile.NewBackgroundPriority(0)
 	attempts := make(chan struct{}, 16)
 	background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
 		return reconcile.StartupRuntime{ReconcileMachine: func(context.Context, string) error {
@@ -211,7 +210,7 @@ func TestInspectDuringRetryAndRequeue(t *testing.T) {
 			}
 			return errors.New("temporary failure")
 		}}, nil
-	}, priority)
+	})
 	exited := make(chan error, 1)
 	go func() { exited <- background.Run(ctx) }()
 	defer func() {
@@ -228,42 +227,16 @@ func TestInspectDuringRetryAndRequeue(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	}
-	joined := make(chan struct{}, 2)
 	service := NewMachineService(MachineServiceConfig{
 		VMDConfig: config,
 		ResolveMachine: func(context.Context, string) (domain.Machine, error) {
 			return domain.Machine{ID: "node", State: domain.MachineStopped}, nil
 		},
 		ActiveMachineDone: func(id string) <-chan struct{} {
-			done := background.ActiveMachineDone("dir", id)
-			joined <- struct{}{}
-			return done
+			return background.ActiveMachineDone("dir", id)
 		},
 	})
 	if _, err := service.Inspect(ctx, MachineTargetRequest{Target: "node"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("inspect of retrying job: %v", err)
-	}
-	<-joined
-	result := make(chan error, 1)
-	go func() {
-		response, err := service.Inspect(ctx, MachineTargetRequest{Target: "node"})
-		if err == nil && response.Machine.State != domain.MachineStopped {
-			err = errors.New("expected last committed state")
-		}
-		result <- err
-	}()
-	select {
-	case <-joined:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
-	priority.NotifyForeground("dir")
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
 	}
 }

@@ -10,11 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/guestenv"
-	"github.com/NVIDIA/vmctl/internal/reconcile"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmd"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -124,12 +122,6 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 }
 
 func TestDaemonCommandRefreshesWatchesWithoutInterruptingMaintenance(t *testing.T) {
-	priority := reconcile.NewBackgroundPriority(time.Second)
-	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), "/state/project")
-	if !ok {
-		t.Fatal("background work was unexpectedly blocked")
-	}
-	defer done()
 	cause := errors.New("command failed")
 	commandFinished := false
 	configured := false
@@ -137,9 +129,6 @@ func TestDaemonCommandRefreshesWatchesWithoutInterruptingMaintenance(t *testing.
 	runner := daemonCommandWithRuntimeWatches(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
 		if !configured {
 			t.Fatal("command started before runtime configuration was installed")
-		}
-		if err := backgroundCtx.Err(); err != nil {
-			t.Fatalf("CLI dispatch interrupted maintenance: %v", err)
 		}
 		commandFinished = true
 		return 23, cause
@@ -161,9 +150,6 @@ func TestDaemonCommandRefreshesWatchesWithoutInterruptingMaintenance(t *testing.
 	exitCode, err := runner(t.Context(), vmd.CommandInvocation{StateDir: "/state/project", Configuration: config})
 	if exitCode != 23 || !errors.Is(err, cause) {
 		t.Fatalf("runner() = exit %d, %v", exitCode, err)
-	}
-	if err := backgroundCtx.Err(); err != nil {
-		t.Fatalf("CLI completion interrupted maintenance: %v", err)
 	}
 	select {
 	case invocation := <-requested:

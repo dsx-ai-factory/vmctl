@@ -1938,3 +1938,28 @@ func TestReconcileRuntimesClearsMatchingPendingRuntime(t *testing.T) {
 		t.Fatalf("pending machine = %#v, %v", current, err)
 	}
 }
+
+func TestMigration70RecoversPreviouslyAcceptedForceOff(t *testing.T) {
+	dir := t.TempDir()
+	db := openStoreAtMigrationVersion(t, dir, 69)
+	for _, id := range []string{"host", "bmc"} {
+		insertPreBoardMachine(t, db, domain.Machine{ID: id, Name: id, State: domain.MachineRunning})
+	}
+	execMediaSQL(t, db, `INSERT INTO power_operations (id,source_bmc_machine_id,target_machine_id,action,status,created_at,updated_at)
+ VALUES ('pending','bmc','host','ForceOff','running','2026-12-04T00:00:00Z','2026-12-04T00:00:00Z')`)
+	closeTestResource(t, db)
+	store := MustNew(dir)
+	defer closeTestResource(t, store)
+	for _, id := range []string{"host", "bmc"} {
+		m, err := store.MachineByID(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == "host" && (m.DesiredState != domain.MachineStopped || m.ForceStopID != "pending" || m.State != domain.MachineRunning || m.LastReconciledAt != nil) {
+			t.Fatalf("recovered force stop: %+v", m)
+		}
+		if id == "bmc" && (m.ForceStopID != "" || m.DesiredState != domain.MachineRunning) {
+			t.Fatalf("unrelated BMC changed: %+v", m)
+		}
+	}
+}

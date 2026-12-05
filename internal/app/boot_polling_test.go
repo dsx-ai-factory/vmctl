@@ -57,7 +57,6 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 	}
 	attempts := make(chan attempt)
 	restarted := make(chan struct{})
-	priority := reconcile.NewBackgroundPriority(0)
 	background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
 		return reconcile.StartupRuntime{ReconcileMachine: func(ctx context.Context, machineID string) error {
 			if machineID != host.ID {
@@ -82,7 +81,7 @@ func TestPollingAllowsAcceptedRestartToComplete(t *testing.T) {
 				return ctx.Err()
 			}
 		}}, nil
-	}, priority)
+	})
 	backgroundCtx, stopBackground := context.WithCancel(t.Context())
 	backgroundDone := make(chan error, 1)
 	go func() { backgroundDone <- background.Run(backgroundCtx) }()

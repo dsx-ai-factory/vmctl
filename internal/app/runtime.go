@@ -151,6 +151,10 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if scope.DaemonRequest && dependencies.ActiveMachineDone != nil {
 			activeMachineDone = func(id string) <-chan struct{} { return dependencies.ActiveMachineDone(store.Dir(), id) }
 		}
+		var requestReconcile func(string)
+		if scope.DaemonRequest && dependencies.RequestMachineReconcile != nil {
+			requestReconcile = func(id string) { dependencies.RequestMachineReconcile(store.Dir(), config, id) }
+		}
 		machines := NewMachineService(MachineServiceConfig{
 			ActiveMachineDone: activeMachineDone,
 			VMDConfig:         config,
@@ -159,15 +163,17 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},
-			CreateResolved:            resourceService.Create,
-			SetMachineType:            resourceService.SetMachineType,
-			ListResolved:              store.List,
-			ObserveDisk:               dependencies.ObserveDisk,
-			CloneResolved:             resourceService.Clone,
-			StartResolved:             resourceService.Start,
-			StopResolved:              resourceService.Stop,
-			RestartResolved:           resourceService.Restart,
-			KillResolved:              resourceService.Kill,
+			CreateResolved:  resourceService.Create,
+			SetMachineType:  resourceService.SetMachineType,
+			ListResolved:    store.List,
+			ObserveDisk:     dependencies.ObserveDisk,
+			CloneResolved:   resourceService.Clone,
+			StartResolved:   resourceService.Start,
+			StopResolved:    resourceService.Stop,
+			RestartResolved: resourceService.Restart,
+			KillResolved: func(ctx context.Context, target string) (domain.Machine, error) {
+				return resourceService.KillAndWait(ctx, target, requestReconcile)
+			},
 			FreezeResolved:            resourceService.Freeze,
 			UnfreezeResolved:          resourceService.Unfreeze,
 			DestroyResolved:           resourceService.Destroy,

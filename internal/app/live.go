@@ -107,18 +107,19 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				if monitor != nil {
 					defer monitor.Refresh(directory, directoryConfig)
 				}
-				return resources.Recover(logging.WithLogger(ctx, logger), machineID)
+				return resources.RecoverScheduled(logging.WithLogger(ctx, logger), machineID)
 			},
 			Close: release,
 		}, nil
 	}
 	background := reconcile.NewBackgroundService(openReconcileRuntime)
-	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, nil)
+	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request)
 	monitor.RequestMachineReconcile = background.RequestMachine
 	var factory RuntimeFactory
 	factory = NewRuntimeFactory(RuntimeDependencies{
-		ActiveMachineDone: background.ActiveMachineDone,
-		OpenStore:         stores.Open,
+		ActiveMachineDone:       background.ActiveMachineDone,
+		RequestMachineReconcile: background.RequestMachine,
+		OpenStore:               stores.Open,
 		ValidateNetworkAnchor: func(store *state.Store) func(context.Context, string) error {
 			return (reconcile.AnchorReconciler{Store: store, IP: toolip.NewLive(config)}).ValidateNetwork
 		},

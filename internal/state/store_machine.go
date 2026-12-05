@@ -20,7 +20,7 @@ import (
 // RecordMachineReconciled stamps a completed observation while its machine claim is held.
 func (s *Store) RecordMachineReconciled(ctx context.Context, id string) error {
 	return s.write(ctx, "record machine reconciliation", func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, "UPDATE machines SET last_reconciled_at=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), id)
+		_, err := conn.ExecContext(ctx, "UPDATE machines SET last_reconciled_at=? WHERE id=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), id)
 		return err
 	})
 }
@@ -222,6 +222,7 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.State = domain.MachineStopped
 			result.DesiredState = domain.MachineStopped
 			result.LastReconciledAt = nil
+			result.ForceStopID = ""
 			result.Runtime = nil
 			result.BootSetting = nil
 			result.BootIntent = nil
@@ -244,6 +245,15 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 }
 
 func (s *Store) Update(ctx context.Context, target string, update func(*domain.Machine) error) (domain.Machine, error) {
+	return s.updateMachineIntent(ctx, target, "", update)
+}
+
+// UpdatePowerIntent verifies ownership in the transaction that arms or
+// cancels a boot. A delayed worker cannot replay a superseded operation.
+func (s *Store) UpdatePowerIntent(ctx context.Context, target, owner string, update func(*domain.Machine) error) (domain.Machine, error) {
+	return s.updateMachineIntent(ctx, target, owner, update)
+}
+func (s *Store) updateMachineIntent(ctx context.Context, target, owner string, update func(*domain.Machine) error) (domain.Machine, error) {
 	var result domain.Machine
 	var before runtimeLogState
 	err := s.write(ctx, "update machine state", func(conn *sql.Conn) error {
@@ -258,6 +268,15 @@ func (s *Store) Update(ctx context.Context, target string, update func(*domain.M
 		for _, machine := range machines {
 			if machine.ID != candidate.ID {
 				continue
+			}
+			if owner != "" {
+				op, err := readPowerOperation(ctx, conn, "WHERE id=?", owner)
+				if err != nil {
+					return err
+				}
+				if !op.Status.Active() || op.TargetMachineID != machine.ID {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC power operation no longer owns the machine intent", Fields: []diagnostic.Field{{Label: "operation", Value: owner}, {Label: "machine", Value: machine.ID}}}
+				}
 			}
 			oldID := machine.ID
 			before = runtimeLogStateOf(machine.Runtime)

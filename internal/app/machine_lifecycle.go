@@ -162,8 +162,7 @@ func (s machineApplication) kill(ctx context.Context, request MachineTargetReque
 	if s.config.KillResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("kill")
 	}
-	// Force must reach the machine claim before reconciliation can resume a
-	// pending graceful restart. The lifecycle service observes the target there.
+	// Kill persists the override before waiting for the physical stop.
 	return s.executeTransition(ctx, func(opCtx context.Context) (domain.Machine, error) {
 		return s.config.KillResolved(opCtx, request.Target)
 	})

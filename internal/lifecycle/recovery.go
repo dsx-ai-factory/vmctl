@@ -66,6 +66,7 @@ type machineRecovery struct {
 	Launch       RuntimeLaunchObserver
 	Cleaner      RuntimeCleaner
 	Discover     backend.RuntimeDiscoverer
+	ForceStop    func(context.Context, string, string) (domain.Machine, error)
 	Restart      RestartReconciler
 	Cleanup      bool
 	ForceCleanup bool
@@ -138,6 +139,10 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 		return nil
 	}
 	if err != nil {
+		return err
+	}
+	if machine.ForceStopID != "" && r.ForceStop != nil {
+		_, err := r.ForceStop(ctx, machine.ID, machine.ForceStopID)
 		return err
 	}
 	if machine.BootIntent != nil {
@@ -600,6 +605,7 @@ func (s MachineService) recovery() machineRecovery {
 	if discoverer, ok := s.transitions.Backend.(backend.RuntimeDiscoverer); ok {
 		recovery.Discover = discoverer
 	}
+	recovery.ForceStop = s.ApplyForceStop
 	recovery.Restart = func(ctx context.Context, id string) error {
 		_, err := s.ReconcileRestart(ctx, id)
 		return err
@@ -611,6 +617,37 @@ func (s MachineService) recovery() machineRecovery {
 // It skips an active claim and reconciles accepted boots by observed execution.
 func (s MachineService) Recover(ctx context.Context, id string) error {
 	return s.recovery().ReconcileMachine(ctx, id)
+}
+
+// RecoverScheduled runs an exact daemon queue job. A BMC force restart
+// remains queued behind an ongoing physical operation until its owner releases
+// the claim. Foreground observation and directory sweeps can still skip it.
+func (s MachineService) RecoverScheduled(ctx context.Context, id string) error {
+	m, err := s.store.MachineByID(ctx, id)
+	if errors.Is(err, identifier.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if m.BootIntent == nil || !m.BootIntent.Force || m.BootIntent.PowerOperationID == "" {
+		return s.Recover(ctx, id)
+	}
+	_, err = withMachineOperationClaim(ctx, s.store, id, func(id string) (domain.Machine, error) {
+		current, err := s.store.MachineByID(ctx, id)
+		if err != nil {
+			return current, err
+		}
+		if current.BootIntent == nil || current.BootIntent.ID != m.BootIntent.ID {
+			return current, nil
+		}
+		current, err = s.resumeRestart(ctx, id)
+		if err != nil {
+			return current, err
+		}
+		return current, s.store.RecordMachineReconciled(ctx, id)
+	})
+	return err
 }
 
 // RecoverAll retains restart, orphan, pending-launch and running-runtime ordering.

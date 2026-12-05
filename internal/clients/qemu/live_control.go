@@ -13,6 +13,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/clients/passt"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/invocation"
 	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
@@ -23,8 +24,19 @@ func (c *Live) Stop(ctx context.Context, target Target) error {
 	if err := c.control(ctx, target, "request shutdown", "system_powerdown"); err != nil {
 		return err
 	}
-	if err := c.waitForExit(ctx, target.Runtime); err != nil {
-		return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: err}
+	wait := invocation.ShutdownWait(ctx)
+	if err := c.waitForExit(wait, target.Runtime); err != nil {
+		if !errors.Is(err, context.Canceled) || !errors.Is(context.Cause(wait), invocation.ErrShutdownWaitInterrupted) {
+			return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: err}
+		}
+		// An exit racing the wake still needs the normal TPM and egress cleanup.
+		_, alive, observeErr := c.observeRuntimeProcess(target.Runtime)
+		if observeErr != nil {
+			return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: observeErr}
+		}
+		if alive {
+			return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: err}
+		}
 	}
 	logging.Debug(ctx, "graceful QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
 	if target.Runtime.QMPPath != "" {

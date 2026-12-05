@@ -431,6 +431,10 @@ type recordingMachinePower struct {
 	cause error
 }
 
+func (p *recordingMachinePower) ApplyShutdownOperation(context.Context, domain.PowerOperation) (domain.Machine, error) {
+	return domain.Machine{}, errors.New("unexpected shutdown operation")
+}
+
 func (p *recordingMachinePower) RequestPowerRestart(_ context.Context, target string, force bool, generation, operationID string) (domain.Machine, error) {
 	if target != "target" || !force || generation != "original" || operationID != "operation" {
 		return domain.Machine{}, errors.New("restart request lost its runtime or operation identity")
@@ -477,5 +481,81 @@ func TestPowerExecutorUsesScopedLifecycleForDurableIntent(t *testing.T) {
 	}
 	if closed != 3 || !reflect.DeepEqual(control.calls, []string{"reserve", "recover", "fail"}) {
 		t.Fatalf("calls = %v, runtimes closed = %d", control.calls, closed)
+	}
+}
+
+func TestBMCForceAcknowledgesIntentWhileClaimIsHeld(t *testing.T) {
+	for _, action := range []string{"ForceOff", "ForceRestart"} {
+		t.Run(action, func(t *testing.T) {
+			directory := t.TempDir()
+			config := vmdconfig.Default()
+			pool := state.NewSharedStores()
+			store, releaseStore, err := pool.Open(directory, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := releaseStore(); err != nil {
+					t.Error(err)
+				}
+			})
+			bmc := domain.Machine{ID: "bmc", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
+			target := domain.Machine{ID: "host", Name: "host", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, Accelerator: acceleration.TCG}}
+			for _, m := range []domain.Machine{bmc, target} {
+				if err := store.Add(t.Context(), m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			release, err := store.ClaimMachineOperation(t.Context(), target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := release(); err != nil {
+					t.Error(err)
+				}
+			})
+			wait, unwatch := store.WatchShutdown(t.Context(), target.ID)
+			defer unwatch()
+			jobs := make(chan string, 2)
+			broker := vmd.PowerBroker{Registry: powerTestRegistry{directory: directory}, OpenStore: pool.Open, Executor: powerExecutor{factory: func(context.Context, Scope) (Runtime, error) {
+				return Runtime{machinePower: lifecycle.NewMachineService(store, nil, nil, nil, config)}, nil
+			}}, RequestReconcile: func(_ string, _ vmdconfig.VMDConfig, id string) { jobs <- id }}
+			t.Cleanup(broker.StopWorkers)
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			if power, err := broker.Apply(ctx, bmc.VsockCID, action); err != nil || power != "on" {
+				t.Fatalf("apply = %q, %v", power, err)
+			}
+			select {
+			case id := <-jobs:
+				if id != target.ID {
+					t.Fatal(id)
+				}
+			default:
+				t.Fatal("acknowledged without scheduling the target")
+			}
+			if !errors.Is(context.Cause(wait), invocation.ErrShutdownWaitInterrupted) {
+				t.Fatal("acknowledged without waking exit observation")
+			}
+			saved, err := store.MachineByID(ctx, target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			op, err := store.ActivePowerOperation(ctx, target.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if action == "ForceOff" {
+				if saved.DesiredState != domain.MachineStopped || saved.ForceStopID != op.ID || saved.BootIntent != nil {
+					t.Fatalf("acknowledged stop = %+v", saved)
+				}
+			} else if saved.DesiredState != domain.MachineRunning || saved.BootIntent == nil || !saved.BootIntent.Force || saved.BootIntent.PowerOperationID != op.ID {
+				t.Fatalf("acknowledged restart = %+v", saved)
+			}
+		})
 	}
 }

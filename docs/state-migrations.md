@@ -260,3 +260,8 @@ Migration 69 records desired state and the last completed reconcile time.
 Machines with a pending boot inherit its running or frozen target. Other
 machines inherit their saved lifecycle state. The timestamp stays null until
 a reconcile completes.
+
+Migration 70 records the pending force-stop request identity. It carries active
+BMC ForceOff requests forward so the daemon can finish them after restarting.
+Completing the matching request clears it and records the reconcile timestamp
+in the same transaction.

@@ -77,7 +77,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
 	var identity, reconciled sql.NullString
-	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime, COALESCE(desired_state,state), last_reconciled_at FROM machines WHERE id = ?`, machine.ID).Scan(&identity, &machine.DesiredState, &reconciled); err != nil {
+	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime, CASE WHEN force_stop_id IS NOT NULL THEN 'stopped' ELSE COALESCE(desired_state,state) END, last_reconciled_at, COALESCE(force_stop_id,'') FROM machines WHERE id = ?`, machine.ID).Scan(&identity, &machine.DesiredState, &reconciled, &machine.ForceStopID); err != nil {
 		return err
 	}
 	if reconciled.Valid {

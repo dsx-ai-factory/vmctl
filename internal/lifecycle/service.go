@@ -365,7 +365,7 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 		resumed = true
 	}
 	stopCtx, cancelStop := context.WithTimeout(ctx, s.config().GracefulShutdownTimeout)
-	stopErr := s.Backend.Stop(stopCtx, machine)
+	stopErr := s.gracefulShutdown(stopCtx, machine)
 	cancelStop()
 	if err := s.phaseTimeout(ctx, stopCtx, machine.Name, "graceful shutdown", s.config().GracefulShutdownTimeout, stopErr); err != nil {
 		if errors.Is(context.Cause(ctx), invocation.ErrClientDisconnected) || errors.Is(context.Cause(ctx), invocation.ErrOperationPreempted) {

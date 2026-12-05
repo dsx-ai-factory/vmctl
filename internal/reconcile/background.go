@@ -31,31 +31,17 @@ type backgroundRequestKey struct {
 // BackgroundService coalesces reconciliation requests by state directory and
 // performs them outside command request lifetimes.
 type BackgroundService struct {
-	Open     StartupRuntimeFactory
-	Priority *BackgroundPriority
+	Open StartupRuntimeFactory
 
-	mu               sync.Mutex
-	pending          map[backgroundRequestKey]vmdconfig.VMDConfig
-	pendingOrder     []backgroundRequestKey
-	activeExact      map[backgroundRequestKey]chan struct{}
-	wake             chan struct{}
-	nextActiveID     uint64
-	activeFullID     uint64
-	activeFullCancel context.CancelCauseFunc
+	mu           sync.Mutex
+	pending      map[backgroundRequestKey]vmdconfig.VMDConfig
+	pendingOrder []backgroundRequestKey
+	activeExact  map[backgroundRequestKey]chan struct{}
+	wake         chan struct{}
 }
 
-var errFullReconciliationPreempted = errors.New("full reconciliation preempted by exact machine recovery")
-
-func NewBackgroundService(open StartupRuntimeFactory, priorities ...*BackgroundPriority) *BackgroundService {
-	service := &BackgroundService{
-		Open:    open,
-		pending: make(map[backgroundRequestKey]vmdconfig.VMDConfig),
-		wake:    make(chan struct{}, 1),
-	}
-	if len(priorities) != 0 {
-		service.Priority = priorities[0]
-	}
-	return service
+func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
+	return &BackgroundService{Open: open}
 }
 
 // ActiveMachineDone returns a completion signal for the current machine job.
@@ -88,14 +74,7 @@ func (s *BackgroundService) request(directory, machineID string, config vmdconfi
 	s.initializeLocked()
 	s.enqueueLocked(backgroundRequestKey{directory: directory, machineID: machineID}, config)
 	wake := s.wake
-	var preempt context.CancelCauseFunc
-	if machineID != "" {
-		preempt = s.activeFullCancel
-	}
 	s.mu.Unlock()
-	if preempt != nil {
-		preempt(errFullReconciliationPreempted)
-	}
 	select {
 	case wake <- struct{}{}:
 	default:
@@ -114,29 +93,19 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 	s.mu.Unlock()
 	var workers sync.WaitGroup
 	defer workers.Wait()
-	var delay time.Duration
 	for {
-		if !waitForBackgroundPriority(ctx, wake, delay) {
+		select {
+		case <-ctx.Done():
 			return nil
+		case <-wake:
 		}
-		delay = 0
-		blocked := make(map[string]bool)
 		for {
 			if ctx.Err() != nil {
 				return nil
 			}
-			request, ok := s.take(blocked)
+			request, ok := s.take()
 			if !ok {
 				break
-			}
-			workCtx, done, retryAfter, available := s.Priority.BeginBackground(ctx, request.directory)
-			if !available {
-				s.requeue(request)
-				blocked[request.directory] = true
-				if delay == 0 || retryAfter < delay {
-					delay = retryAfter
-				}
-				continue
 			}
 			if request.machineID != "" {
 				key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
@@ -146,7 +115,7 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 				workers.Add(1)
 				go func() {
 					defer workers.Done()
-					s.runRequest(ctx, workCtx, request, done)
+					s.runRequest(ctx, request)
 					s.mu.Lock()
 					// take excludes active keys until this worker releases its slot.
 					close(s.activeExact[key])
@@ -159,29 +128,14 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 				}()
 				continue
 			}
-			fullCtx, finishFull := s.beginFull(workCtx)
-			s.runRequest(ctx, fullCtx, request, done)
-			finishFull()
+			s.runRequest(ctx, request)
 		}
 	}
 }
 
-func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request backgroundRequest, done func()) {
-	defer done()
-	requeue := func(attempt int) {
-		logging.Debug(ctx, "preempted background reconciliation requeued", "state_directory", request.directory, "machine_id", request.machineID, "attempt", attempt+1)
-		s.requeue(request)
-	}
+func (s *BackgroundService) runRequest(ctx context.Context, request backgroundRequest) {
 	for attempt := 0; ; attempt++ {
-		if backgroundWorkWasPreempted(workCtx) {
-			requeue(attempt)
-			return
-		}
-		err := s.reconcile(workCtx, request)
-		if backgroundWorkWasPreempted(workCtx) {
-			requeue(attempt)
-			return
-		}
+		err := s.reconcile(ctx, request)
 		if err == nil || ctx.Err() != nil {
 			return
 		}
@@ -201,35 +155,11 @@ func (s *BackgroundService) runRequest(ctx, workCtx context.Context, request bac
 		logging.Warn(ctx, "background runtime reconciliation failed; retrying", "state_directory", request.directory, "machine_id", request.machineID, "retry_count", attempt+1, "retry_after", delay, "next_action", "observe accepted runtime", "error", err)
 		timer := time.NewTimer(delay)
 		select {
-		case <-workCtx.Done():
-			timer.Stop()
-			if backgroundWorkWasPreempted(workCtx) {
-				requeue(attempt)
-			}
-			return
 		case <-ctx.Done():
 			timer.Stop()
 			return
 		case <-timer.C:
 		}
-	}
-
-}
-
-func waitForBackgroundPriority(ctx context.Context, wake <-chan struct{}, delay time.Duration) bool {
-	var ready <-chan time.Time
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		ready = timer.C
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-wake:
-		return true
-	case <-ready:
-		return true
 	}
 }
 
@@ -245,21 +175,21 @@ func (s *BackgroundService) initializeLocked() {
 	}
 }
 
-func (s *BackgroundService) take(blocked map[string]bool) (backgroundRequest, bool) {
+func (s *BackgroundService) take() (backgroundRequest, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.pending) == 0 {
 		return backgroundRequest{}, false
 	}
 	// Preserve arrival order within each priority class. Exact machine work
-	// continues to preempt directory sweeps, including while it is active.
+	// is selected before a queued directory sweep. Active jobs run to completion.
 	exactPending := false
 	exactIndex, fullIndex := -1, -1
 	for index, key := range s.pendingOrder {
 		if key.machineID != "" {
 			exactPending = true
 		}
-		if _, active := s.activeExact[key]; active || blocked[key.directory] {
+		if _, active := s.activeExact[key]; active {
 			continue
 		}
 		if key.machineID != "" && exactIndex < 0 {
@@ -280,51 +210,6 @@ func (s *BackgroundService) take(blocked map[string]bool) (backgroundRequest, bo
 	config := s.pending[key]
 	delete(s.pending, key)
 	return backgroundRequest{directory: key.directory, machineID: key.machineID, config: config}, true
-}
-
-func (s *BackgroundService) beginFull(parent context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancelCause(parent)
-	s.mu.Lock()
-	s.nextActiveID++
-	id := s.nextActiveID
-	s.activeFullID = id
-	s.activeFullCancel = cancel
-	exactPending := false
-	for key := range s.pending {
-		if key.machineID != "" {
-			exactPending = true
-			break
-		}
-	}
-	s.mu.Unlock()
-	if exactPending {
-		cancel(errFullReconciliationPreempted)
-	}
-	var once sync.Once
-	return ctx, func() {
-		once.Do(func() {
-			s.mu.Lock()
-			if s.activeFullID == id {
-				s.activeFullID = 0
-				s.activeFullCancel = nil
-			}
-			s.mu.Unlock()
-			cancel(nil)
-		})
-	}
-}
-
-func backgroundWorkWasPreempted(ctx context.Context) bool {
-	return backgroundWasPreempted(ctx) || errors.Is(context.Cause(ctx), errFullReconciliationPreempted)
-}
-
-func (s *BackgroundService) requeue(request backgroundRequest) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
-	if _, exists := s.pending[key]; !exists {
-		s.enqueueLocked(key, request.config)
-	}
 }
 
 func (s *BackgroundService) reconcile(ctx context.Context, request backgroundRequest) error {
