@@ -10,10 +10,10 @@ ASSUME /\ IsFiniteSet(Keys) /\ Keys # {}
 \* execution-lock domain and may cover multiple dependent resources.
 VARIABLES db, runner, crashes
 vars == <<db, runner, crashes>>
-Idle == [phase |-> "idle", target |-> 0]
+Idle == [phase |-> "idle", target |-> 0, sample |-> 0]
 Init ==
   /\ db = [k \in Keys |-> [rev |-> 0, ack |-> 0, seen |-> 0, stamp |-> 0,
-                          applied |-> 0, due |-> FALSE, interrupt |-> FALSE]]
+                          performed |-> 0, applied |-> 0, due |-> FALSE, interrupt |-> FALSE]]
   /\ runner = [k \in Keys |-> Idle]
   /\ crashes = 0
 
@@ -39,30 +39,39 @@ Drift(k) ==
 Pending(k) == db[k].due \/ db[k].ack < db[k].rev
 Claim(k) ==
   /\ runner[k] = Idle /\ Pending(k)
-  /\ runner' = [runner EXCEPT ![k] = [phase |-> "wait", target |-> db[k].rev]]
+  /\ runner' = [runner EXCEPT ![k] = [phase |-> "wait", target |-> db[k].rev, sample |-> 0]]
   /\ UNCHANGED <<db, crashes>>
 
 \* "wait" is an interruptible wait before a safe side-effect boundary.
 \* A committed interrupt also invalidates a result waiting to be ACKed.
 Retarget(k) ==
   /\ runner[k] # Idle /\ db[k].interrupt
-  /\ runner' = [runner EXCEPT ![k] = [phase |-> "wait", target |-> db[k].rev]]
+  /\ runner' = [runner EXCEPT ![k] = [phase |-> "wait", target |-> db[k].rev, sample |-> 0]]
   /\ db' = [db EXCEPT ![k].interrupt = FALSE]
   /\ UNCHANGED crashes
 
 Checkpoint(k) ==
   /\ runner[k].phase = "wait" /\ ~db[k].interrupt
-  /\ db' = [db EXCEPT ![k].applied = runner[k].target]
-  /\ runner' = [runner EXCEPT ![k].phase = "observed"]
+  /\ LET sample == IF db[k].performed < runner[k].target
+                   THEN runner[k].target ELSE db[k].applied
+     IN /\ db' = [db EXCEPT ![k].applied = sample, ![k].performed = runner[k].target]
+        /\ runner' = [runner EXCEPT ![k].phase = "observed", ![k].sample = sample]
   /\ UNCHANGED crashes
 
 Ack(k) ==
   /\ runner[k].phase = "observed" /\ ~db[k].interrupt
-  /\ db' = [db EXCEPT ![k].seen = runner[k].target,
+  /\ runner[k].target = db[k].rev
+  /\ db' = [db EXCEPT ![k].seen = runner[k].sample,
            ![k].ack = runner[k].target, ![k].due = FALSE,
            ![k].stamp = IF @ < MaxTime THEN @ + 1 ELSE @]
   /\ runner' = [runner EXCEPT ![k] = Idle]
   /\ UNCHANGED crashes
+
+Superseded(k) ==
+  /\ runner[k].phase = "observed" /\ runner[k].target < db[k].rev
+  /\ ~db[k].interrupt
+  /\ runner' = [runner EXCEPT ![k] = Idle]
+  /\ UNCHANGED <<db, crashes>>
 
 Crash ==
   /\ crashes < MaxCrashes /\ crashes' = crashes + 1
@@ -74,14 +83,15 @@ Crash ==
 Snapshot == [k \in Keys |-> [desired |-> db[k].rev, observed |-> db[k].seen,
                              completed |-> db[k].stamp]]
 Ps(result) == /\ result = Snapshot /\ UNCHANGED vars
-Work(k) == Claim(k) \/ Retarget(k) \/ Checkpoint(k) \/ Ack(k)
+Work(k) == Claim(k) \/ Retarget(k) \/ Checkpoint(k) \/ Ack(k) \/ Superseded(k)
 Next == Ps(Snapshot) \/ Crash
         \/ (\E k \in Keys : Tick(k) \/ Drift(k) \/ Work(k))
         \/ (\E ks \in SUBSET Keys, urgent \in BOOLEAN : Change(ks, urgent))
 Spec == Init /\ [][Next]_vars /\ \A k \in Keys : (WF_vars(Work(k)) /\ WF_vars(Tick(k)))
 
 Consistent == \A k \in Keys :
-  /\ db[k].seen = db[k].ack
+  /\ db[k].seen \in 0..db[k].ack
+  /\ db[k].ack <= db[k].performed /\ db[k].performed <= db[k].rev
   /\ db[k].ack <= db[k].rev /\ db[k].applied \in 0..MaxRev /\ db[k].applied <= db[k].rev
   /\ db[k].rev \in 0..MaxRev /\ db[k].stamp \in 0..MaxTime
   /\ (db[k].interrupt => runner[k] # Idle)
@@ -91,5 +101,6 @@ Consistent == \A k \in Keys :
 Served == \A k \in Keys, r \in 1..MaxRev :
             (db[k].rev >= r) ~> (db[k].ack >= r)
 Checked == \A k \in Keys : db[k].due ~> ~db[k].due
-Repaired == \A k \in Keys : (db[k].applied # db[k].rev) ~> (db[k].applied = db[k].rev)
+Observed == \A k \in Keys, value \in 0..MaxRev :
+              (<>[](db[k].applied = value)) => (<>[](db[k].seen = value))
 =============================================================================

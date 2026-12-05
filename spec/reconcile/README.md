@@ -14,13 +14,14 @@ is waiting. There is no global worker limit in this model.
   progress. `Drift` changes the resource independently of the engine.
 - `Claim` captures the current revision. `Retarget` lets the same runner
   pick up the latest revision at an interruptible boundary. An ordinary
-  update permits the current pass to finish with its older revision.
-- `Checkpoint` compares and converges the resource to the captured target,
-  modeled as an idempotent assignment, and captures the successful observation.
-  `Ack` publishes that observation and its completion time, acknowledges the
-  captured revision, and releases the key in one transaction. A later desired
-  revision remains pending. Drift after the observation can make the published
-  observation stale.
+  update can supersede the captured revision before completion.
+- `Checkpoint` applies a new intent once and records the performed revision.
+  Subsequent periodic checks sample the physical state. For example, a guest
+  may power itself off after a successful boot while desired state is running.
+- `Ack` publishes the captured sample, timestamp, and acknowledged revision
+  together if the revision still matches. `Superseded` discards a stale
+  observation and leaves the newer revision pending. Drift between sampling
+  and ACK can make even a successfully committed observation stale.
 - `Crash` drops all runners. Durable demand and checkpointed effects survive.
   A restarted runner can repeat the idempotent check.
 - `Ps` returns a projection of one committed database state across all keys.
@@ -42,8 +43,8 @@ The completion clock saturates at one to distinguish never completed from
 completed. It represents the atomic publication point, not wall-clock age.
 
 TLC checks consistency of committed results, eventual coverage of every
-requested revision, service of periodic checks, and eventual repair of
-drift. Weak fairness per key assumes a continuously runnable handler gets
+requested revision, service of periodic checks, and eventual publication of a stable
+physical state even when it differs from the desired state. Weak fairness per key assumes a continuously runnable handler gets
 execution time and periodic timers eventually fire. There is no latency
 bound. Go scheduler behavior, SQLite lock contention, and non-idempotent
 device operations such as issuing a physical reboot need implementation

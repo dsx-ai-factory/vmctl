@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/reconcile"
+	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -238,5 +239,80 @@ func TestInspectDuringRetry(t *testing.T) {
 	})
 	if _, err := service.Inspect(ctx, MachineTargetRequest{Target: "node"}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("inspect of retrying job: %v", err)
+	}
+}
+
+func TestInspectWaitsForCommittedObservationAfterStaleAck(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	id := "node"
+	if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	read := make(chan struct{})
+	ack := make(chan struct{})
+	first := true
+	background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+		return reconcile.StartupRuntime{ReconcileMachine: func(attempt context.Context, id string) error {
+			revision, err := store.MachineDesiredRevision(attempt, id)
+			if err != nil {
+				return err
+			}
+			if first {
+				first = false
+				close(read)
+				select {
+				case <-ack:
+				case <-attempt.Done():
+					return attempt.Err()
+				}
+			}
+			return store.RecordMachineReconciled(attempt, id, revision)
+		}}, nil
+	})
+	exited := make(chan error, 1)
+	go func() { exited <- background.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-exited; err != nil {
+			t.Error(err)
+		}
+	}()
+	background.RequestMachine(store.Dir(), vmdconfig.Default(), id)
+	select {
+	case <-read:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if _, err := store.Update(ctx, id, func(m *domain.Machine) error { m.DesiredState = domain.MachineRunning; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	joined := make(chan struct{})
+	service := NewMachineService(MachineServiceConfig{ResolveMachine: store.Resolve, ActiveMachineDone: func(id string) <-chan struct{} {
+		done := background.ActiveMachineDone(store.Dir(), id)
+		close(joined)
+		return done
+	}})
+	result := make(chan error, 1)
+	go func() {
+		res, err := service.Inspect(ctx, MachineTargetRequest{Target: id})
+		if err == nil && (res.Machine.LastReconciledAt == nil || res.Machine.LastObservedState != domain.MachineStopped) {
+			err = errors.New("inspect returned before an observation committed")
+		}
+		result <- err
+	}()
+	select {
+	case <-joined:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	close(ack)
+	if err := <-result; err != nil {
+		t.Fatal(err)
 	}
 }

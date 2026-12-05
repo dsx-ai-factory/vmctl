@@ -118,3 +118,53 @@ func TestPeriodicSweepJoinsActiveKeyAndRunsOtherKeys(t *testing.T) {
 		t.Fatal("periodic check duplicated active work")
 	}
 }
+
+func TestRetryUsesQueuedPowerBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	short := vmdconfig.Default()
+	short.ReconciliationTimeout = 40 * time.Millisecond
+	long := short
+	long.ReconciliationTimeout = time.Second
+	started := make(chan time.Duration, 4)
+	queued := make(chan struct{})
+	service := NewBackgroundService(func(_ string, config vmdconfig.VMDConfig) (StartupRuntime, error) {
+		return StartupRuntime{ReconcileMachine: func(attempt context.Context, _ string) error {
+			started <- config.ReconciliationTimeout
+			if config.ReconciliationTimeout == short.ReconciliationTimeout {
+				select {
+				case <-queued:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+				<-attempt.Done()
+				return attempt.Err()
+			}
+			return nil
+		}}, nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- service.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	await := func(want time.Duration) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got != want {
+				t.Fatalf("attempt budget = %v, want %v", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	service.RequestMachine("dir", short, "node")
+	await(short.ReconciliationTimeout)
+	service.RequestMachine("dir", long, "node")
+	service.RequestMachine("dir", short, "node")
+	close(queued)
+	await(long.ReconciliationTimeout)
+}

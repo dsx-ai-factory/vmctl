@@ -106,6 +106,14 @@ func (s *BackgroundService) schedule(key backgroundRequestKey, config vmdconfig.
 		pass.done = make(chan struct{})
 		s.pendingOrder = append(s.pendingOrder, key)
 	}
+	// Multiple producers can request the same exact operation. A periodic
+	// notification cannot shorten a power transaction's execution budget.
+	if key.machineID != "" {
+		config.ReconciliationTimeout = reconciliationBudget(config)
+		if exists {
+			config.ReconciliationTimeout = max(config.ReconciliationTimeout, pass.config.ReconciliationTimeout)
+		}
+	}
 	pass.config = config
 	s.pending[key] = pass
 	select {
@@ -161,6 +169,16 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 
 func (s *BackgroundService) runRequest(ctx context.Context, request backgroundRequest) {
 	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
+			s.mu.Lock()
+			if pending, ok := s.pending[key]; ok {
+				budget := max(reconciliationBudget(request.config), pending.config.ReconciliationTimeout)
+				request.config = pending.config
+				request.config.ReconciliationTimeout = budget
+			}
+			s.mu.Unlock()
+		}
 		err := s.reconcile(ctx, request)
 		if err == nil || ctx.Err() != nil {
 			return
@@ -221,15 +239,19 @@ func (s *BackgroundService) take() (backgroundRequest, bool) {
 	return backgroundRequest{directory: key.directory, machineID: key.machineID, config: config}, true
 }
 
+func reconciliationBudget(config vmdconfig.VMDConfig) time.Duration {
+	if config.ReconciliationTimeout > 0 {
+		return config.ReconciliationTimeout
+	}
+	return vmdconfig.Default().ReconciliationTimeout
+}
+
 func (s *BackgroundService) reconcile(ctx context.Context, request backgroundRequest) error {
 	runtime, err := s.Open(request.directory, request.config)
 	if err != nil {
 		return fmt.Errorf("open state directory for background reconciliation: %w", err)
 	}
-	timeout := request.config.ReconciliationTimeout
-	if timeout <= 0 {
-		timeout = vmdconfig.Default().ReconciliationTimeout
-	}
+	timeout := reconciliationBudget(request.config)
 	reconcileCtx, cancel := context.WithTimeout(ctx, timeout)
 	var reconcileErr error
 	if request.machineID != "" {

@@ -144,7 +144,7 @@ func TestBackgroundServiceCoalescesSignalsWhileDirectoryIsRunning(t *testing.T) 
 func TestBackgroundServiceCoalescesExactMachineRequests(t *testing.T) {
 	first := vmdconfig.Default()
 	second := first
-	second.ReconciliationTimeout = 47 * time.Millisecond
+	second.ReconciliationTimeout = 47 * time.Second
 	var mu sync.Mutex
 	var machines []string
 	configs := make(map[string]vmdconfig.VMDConfig)

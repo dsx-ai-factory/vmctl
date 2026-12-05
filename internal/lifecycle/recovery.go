@@ -158,6 +158,10 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 	}
 	restartAppeared := false
 	err = r.withMachineOperationClaim(ctx, machine.ID, func(ctx context.Context) error {
+		revision, err := r.Store.MachineDesiredRevision(ctx, machine.ID)
+		if err != nil {
+			return err
+		}
 		current, resolveErr := r.Store.MachineByID(ctx, machine.ID)
 		if resolveErr != nil {
 			return resolveErr
@@ -167,12 +171,16 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 			restartAppeared = true
 			return nil
 		case current.Runtime == nil:
-			return r.reconcileMissingRuntime(ctx, current.ID)
+			err = r.reconcileMissingRuntime(ctx, current.ID)
 		case current.State == domain.MachineStopped:
-			return r.reconcilePendingRuntime(ctx, current.ID)
+			err = r.reconcilePendingRuntime(ctx, current.ID)
 		default:
-			return r.reconcileRunningRuntime(ctx, current.ID)
+			err = r.reconcileRunningRuntime(ctx, current.ID)
 		}
+		if err != nil {
+			return err
+		}
+		return r.Store.RecordMachineReconciled(ctx, machine.ID, revision)
 	})
 	if err != nil || !restartAppeared {
 		return err
@@ -380,7 +388,7 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 
 func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func(context.Context) error) (returnErr error) {
 	if machineClaimHeld(ctx, machineID) {
-		return r.observeClaimed(ctx, machineID, reconcile)
+		return reconcile(ctx)
 	}
 	if coordinator, ok := r.Store.(machineControlContextStore); ok {
 		control, done, err := coordinator.MachineControlContext(ctx, machineID, false)
@@ -412,18 +420,7 @@ func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineI
 			returnErr = diagnostic.WithRelated(returnErr, releaseErr)
 		}
 	}()
-	return r.observeClaimed(ctx, machineID, reconcile)
-}
-
-func (r machineRecovery) observeClaimed(ctx context.Context, machineID string, reconcile func(context.Context) error) error {
-	revision, err := r.Store.MachineDesiredRevision(ctx, machineID)
-	if err != nil {
-		return err
-	}
-	if err := reconcile(ctx); err != nil {
-		return err
-	}
-	return r.Store.RecordMachineReconciled(ctx, machineID, revision)
+	return reconcile(ctx)
 }
 
 func (r machineRecovery) reconcilePendingRuntime(ctx context.Context, machineID string) error {

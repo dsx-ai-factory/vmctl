@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2001,8 +2002,9 @@ func TestReconcileWakeAfterCommitAndStaleAck(t *testing.T) {
 	if len(wakes) != 2 || wakes[1] <= stale {
 		t.Fatalf("committed revisions = %v", wakes)
 	}
-	if err := store.RecordMachineReconciled(ctx, "node", stale); err != nil {
-		t.Fatal(err)
+	wantConflict := fmt.Sprintf("machine observation was superseded before completion\n  machine: node\n  observed revision: %d\n  desired revision: %d\n  pending power intent: false", stale, wakes[1])
+	if err := store.RecordMachineReconciled(ctx, "node", stale); err == nil || err.Error() != wantConflict {
+		t.Fatalf("stale ACK = %v; want %s", err, wantConflict)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)

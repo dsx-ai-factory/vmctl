@@ -138,8 +138,11 @@ VM. A guest shutdown can leave desired state running and last known state stoppe
 
 `vm inspect NAME` returns the current snapshot immediately when the machine
 has no active background job. Otherwise it joins the active worker until it
-exits or the reconciliation timeout expires (30 seconds by default). Queued work waits for the active reconcile. When the worker exits,
-inspect rereads saved state. Canceling inspect ends only the wait.
+commits an observation or the inspect timeout expires (the configured
+reconciliation timeout, 30 seconds by default). If newer intent supersedes an
+observation before commit, the waiter stays attached through the retry. A retry
+can use a longer execution budget requested by a pending BMC operation.
+Canceling inspect ends only the wait.
 Use `vm ps NAME` for an immediate snapshot during a reconcile.
 
 In a BMC terminal, `vm-bmc-virsh reset power-target` acknowledges acceptance.

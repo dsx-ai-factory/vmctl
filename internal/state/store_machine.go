@@ -49,8 +49,27 @@ func (s *Store) MachineDesiredRevision(ctx context.Context, id string) (int64, e
 // RecordMachineReconciled stamps a completed observation while its machine claim is held.
 func (s *Store) RecordMachineReconciled(ctx context.Context, id string, revision int64) error {
 	return s.write(ctx, "record machine reconciliation", func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, "UPDATE machines SET last_observed_state=state, last_reconciled_at=?, reconciled_revision=? WHERE id=? AND desired_revision=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), revision, id, revision)
-		return err
+		result, err := conn.ExecContext(ctx, "UPDATE machines SET last_observed_state=state, last_reconciled_at=?, reconciled_revision=? WHERE id=? AND desired_revision=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), revision, id, revision)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n == 1 {
+			return err
+		}
+		var current int64
+		var pending bool
+		err = conn.QueryRowContext(ctx, `SELECT desired_revision, force_stop_id IS NOT NULL OR EXISTS
+			(SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id) FROM machines WHERE id=?`, id).Scan(&current, &pending)
+		if err == sql.ErrNoRows {
+			return identifier.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine observation was superseded before completion",
+			Fields: []diagnostic.Field{{Label: "machine", Value: id}, {Label: "observed revision", Value: strconv.FormatInt(revision, 10)},
+				{Label: "desired revision", Value: strconv.FormatInt(current, 10)}, {Label: "pending power intent", Value: strconv.FormatBool(pending)}}}
 	})
 }
 
