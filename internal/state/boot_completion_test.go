@@ -109,3 +109,44 @@ func TestBootCompletionAllowsPausedCheckpointOnlyWithRestoreIntent(t *testing.T)
 		})
 	}
 }
+
+func TestMachineWatchStateSurvivesReadsAndRuntimeLoss(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx := t.Context()
+	if err := store.Add(ctx, domain.Machine{ID: "watch-target", Name: "watch-target", State: domain.MachineRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Update(ctx, "watch-target", func(m *domain.Machine) error { m.State = domain.MachineStopped; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	m, err := store.Resolve(ctx, "watch-target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DesiredState != domain.MachineRunning || m.State != domain.MachineStopped || m.LastReconciledAt != nil {
+		t.Fatalf("unexpected snapshot: %+v", m)
+	}
+	revision, err := store.MachineDesiredRevision(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordMachineReconciled(ctx, m.ID, revision); err != nil {
+		t.Fatal(err)
+	}
+	m, err = store.Resolve(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || m.LastReconciledAt == nil || rows[0].LastReconciledAt == nil || !rows[0].LastReconciledAt.Equal(*m.LastReconciledAt) {
+		t.Fatal("list did not preserve the recorded completion time")
+	}
+}

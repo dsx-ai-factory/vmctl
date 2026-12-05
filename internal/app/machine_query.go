@@ -5,6 +5,9 @@ package app
 
 import (
 	"context"
+	"time"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
@@ -53,6 +56,20 @@ func (s machineApplication) inspect(ctx context.Context, request MachineTargetRe
 	machine, err := s.config.ResolveMachine(ctx, request.Target)
 	if err != nil {
 		return MachineResponse{}, err
+	}
+	if s.config.ActiveMachineDone != nil {
+		if done := s.config.ActiveMachineDone(machine.ID); done != nil {
+			timer := time.NewTimer(s.config.VMDConfig.ReconciliationTimeout)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return MachineResponse{}, ctx.Err()
+			case <-timer.C:
+				return MachineResponse{}, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "timed out waiting for machine reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.ID}}, Hint: "use vm ps with the machine name to read its last known state", Cause: context.DeadlineExceeded}
+			case <-done:
+				return s.inspectExact(ctx, MachineTargetRequest{Target: machine.ID})
+			}
+		}
 	}
 	return MachineResponse{Machine: machine}, nil
 }

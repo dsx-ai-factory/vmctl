@@ -114,9 +114,9 @@ child or close the command connection to trigger this cancellation.
 Once a boot intent has been durably accepted, disconnecting its caller ends
 only the foreground wait. Starts and restarts continue through background
 reconciliation until execution completes or explicit stop, deletion, or a
-superseding operation cancels them. A force request can interrupt a graceful
-control wait, then acquire the usual machine claim after bounded finalization;
-see [operation ordering](operations.md#machine-operations).
+superseding operation cancels them. During graceful shutdown, `vm kill` or a BMC force request wakes the
+exit observation. The machine owner checks the process generation and handles
+the forced stop under its existing claim. See [operation ordering](operations.md#machine-operations).
 
 QEMU and passt use the shared `internal/launch.Launch(ctx, Spec)` boundary.
 Each tool daemonizes itself; Vmctl does not create a per-VM systemd service.
@@ -317,7 +317,7 @@ power-cycle requests are accepted only after their restart intent is durably
 committed; they do not wait for QEMU shutdown or replacement launch.
 
 Power inspection and synchronous actions call the typed machine application
-services directly. They share the daemon's state stores, foreground priority,
+services directly. They share the daemon's state stores,
 request deadlines, and runtime monitoring. Their error causes remain available
 to the broker, while guest responses retain the existing bounded diagnostic
 summaries.

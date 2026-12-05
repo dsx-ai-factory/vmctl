@@ -94,6 +94,7 @@ type CreateMachineResponse struct {
 // MachineServiceConfig supplies the named dependencies used to resolve and
 // execute machine intent.
 type MachineServiceConfig struct {
+	ActiveMachineDone         func(machineID string) <-chan struct{}
 	SetMachineType            func(context.Context, string, string) (domain.Machine, error)
 	VMDConfig                 vmdconfig.VMDConfig
 	ResolveImage              ResolveMachineImage

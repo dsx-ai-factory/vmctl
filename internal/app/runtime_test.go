@@ -10,11 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/guestenv"
-	"github.com/NVIDIA/vmctl/internal/reconcile"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmd"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -123,29 +121,18 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	}
 }
 
-func TestPrioritizedDaemonCommandRunnerPreemptsMaintenanceAndRefreshesWatchesAfterCompletion(t *testing.T) {
-	priority := reconcile.NewBackgroundPriority(time.Second)
-	backgroundCtx, done, _, ok := priority.BeginBackground(t.Context(), "/state/project")
-	if !ok {
-		t.Fatal("background work was unexpectedly blocked")
-	}
-	defer done()
+func TestDaemonCommandRefreshesWatchesWithoutInterruptingMaintenance(t *testing.T) {
 	cause := errors.New("command failed")
 	commandFinished := false
 	configured := false
 	requested := make(chan vmd.CommandInvocation, 1)
-	runner := prioritizedDaemonCommandRunner(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
+	runner := daemonCommandWithRuntimeWatches(func(_ context.Context, invocation vmd.CommandInvocation) (int, error) {
 		if !configured {
 			t.Fatal("command started before runtime configuration was installed")
 		}
-		select {
-		case <-backgroundCtx.Done():
-		case <-time.After(5 * time.Second):
-			t.Fatal("foreground command did not preempt maintenance")
-		}
 		commandFinished = true
 		return 23, cause
-	}, priority, func(directory string, config vmdconfig.VMDConfig) {
+	}, func(directory string, config vmdconfig.VMDConfig) {
 		if commandFinished {
 			t.Fatal("runtime configuration installed after command completion")
 		}
