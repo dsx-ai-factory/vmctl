@@ -23,6 +23,11 @@ type backgroundRequest struct {
 	config    vmdconfig.VMDConfig
 }
 
+type queuedPass struct {
+	config vmdconfig.VMDConfig
+	done   chan struct{}
+}
+
 type backgroundRequestKey struct {
 	directory string
 	machineID string
@@ -34,9 +39,9 @@ type BackgroundService struct {
 	Open StartupRuntimeFactory
 
 	mu           sync.Mutex
-	pending      map[backgroundRequestKey]vmdconfig.VMDConfig
+	pending      map[backgroundRequestKey]queuedPass
 	pendingOrder []backgroundRequestKey
-	activeExact  map[backgroundRequestKey]chan struct{}
+	active       map[backgroundRequestKey]chan struct{}
 	wake         chan struct{}
 }
 
@@ -49,7 +54,7 @@ func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
 func (s *BackgroundService) ActiveMachineDone(directory, machineID string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.activeExact[backgroundRequestKey{directory: directory, machineID: machineID}]
+	return s.active[backgroundRequestKey{directory: directory, machineID: machineID}]
 }
 
 // Request schedules one pass. Repeated requests for the same directory before
@@ -58,9 +63,8 @@ func (s *BackgroundService) Request(directory string, config vmdconfig.VMDConfig
 	s.request(directory, "", config)
 }
 
-// RequestMachine schedules one exact machine reconciliation. Exact requests
-// remain ahead of full directory sweeps so failure recovery is not delayed by
-// an already queued maintenance pass.
+// RequestMachine schedules one exact machine reconciliation. The machine claim serializes
+// side effects with foreground operations and directory maintenance.
 func (s *BackgroundService) RequestMachine(directory string, config vmdconfig.VMDConfig, machineID string) {
 	s.request(directory, strings.TrimSpace(machineID), config)
 }
@@ -70,15 +74,45 @@ func (s *BackgroundService) request(directory, machineID string, config vmdconfi
 	if directory == "" {
 		return
 	}
+	s.schedule(backgroundRequestKey{directory: directory, machineID: machineID}, config, false)
+}
+
+// CheckMachines joins or schedules one observation per listed machine, then
+// waits before dependent directory maintenance runs. Jobs outlive the waiter.
+func (s *BackgroundService) CheckMachines(ctx context.Context, directory string, config vmdconfig.VMDConfig, ids []string) error {
+	passes := make([]<-chan struct{}, 0, len(ids))
+	for _, id := range ids {
+		passes = append(passes, s.schedule(backgroundRequestKey{directory: directory, machineID: id}, config, true))
+	}
+	for _, done := range passes {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *BackgroundService) schedule(key backgroundRequestKey, config vmdconfig.VMDConfig, join bool) <-chan struct{} {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.initializeLocked()
-	s.enqueueLocked(backgroundRequestKey{directory: directory, machineID: machineID}, config)
-	wake := s.wake
-	s.mu.Unlock()
+	if join && s.active[key] != nil {
+		return s.active[key]
+	}
+	pass, exists := s.pending[key]
+	if !exists {
+		pass.done = make(chan struct{})
+		s.pendingOrder = append(s.pendingOrder, key)
+	}
+	pass.config = config
+	s.pending[key] = pass
 	select {
-	case wake <- struct{}{}:
+	case s.wake <- struct{}{}:
 	default:
 	}
+	return pass.done
 }
 
 // Run processes requests until the daemon context is canceled. A failure in
@@ -107,28 +141,20 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 			if !ok {
 				break
 			}
-			if request.machineID != "" {
-				key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
+			key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				s.runRequest(ctx, request)
 				s.mu.Lock()
-				s.activeExact[key] = make(chan struct{})
+				close(s.active[key])
+				delete(s.active, key)
 				s.mu.Unlock()
-				workers.Add(1)
-				go func() {
-					defer workers.Done()
-					s.runRequest(ctx, request)
-					s.mu.Lock()
-					// take excludes active keys until this worker releases its slot.
-					close(s.activeExact[key])
-					delete(s.activeExact, key)
-					s.mu.Unlock()
-					select {
-					case wake <- struct{}{}:
-					default:
-					}
-				}()
-				continue
-			}
-			s.runRequest(ctx, request)
+				select {
+				case wake <- struct{}{}:
+				default:
+				}
+			}()
 		}
 	}
 }
@@ -165,10 +191,10 @@ func (s *BackgroundService) runRequest(ctx context.Context, request backgroundRe
 
 func (s *BackgroundService) initializeLocked() {
 	if s.pending == nil {
-		s.pending = make(map[backgroundRequestKey]vmdconfig.VMDConfig)
+		s.pending = make(map[backgroundRequestKey]queuedPass)
 	}
-	if s.activeExact == nil {
-		s.activeExact = make(map[backgroundRequestKey]chan struct{})
+	if s.active == nil {
+		s.active = make(map[backgroundRequestKey]chan struct{})
 	}
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
@@ -181,33 +207,16 @@ func (s *BackgroundService) take() (backgroundRequest, bool) {
 	if len(s.pending) == 0 {
 		return backgroundRequest{}, false
 	}
-	// Preserve arrival order within each priority class. Exact machine work
-	// is selected before a queued directory sweep. Active jobs run to completion.
-	exactPending := false
-	exactIndex, fullIndex := -1, -1
-	for index, key := range s.pendingOrder {
-		if key.machineID != "" {
-			exactPending = true
-		}
-		if _, active := s.activeExact[key]; active {
-			continue
-		}
-		if key.machineID != "" && exactIndex < 0 {
-			exactIndex = index
-		} else if key.machineID == "" && fullIndex < 0 {
-			fullIndex = index
-		}
-	}
-	index := exactIndex
+	index := slices.IndexFunc(s.pendingOrder, func(key backgroundRequestKey) bool {
+		return s.active[key] == nil
+	})
 	if index < 0 {
-		if exactPending || len(s.activeExact) != 0 || fullIndex < 0 {
-			return backgroundRequest{}, false
-		}
-		index = fullIndex
+		return backgroundRequest{}, false
 	}
 	key := s.pendingOrder[index]
+	s.active[key] = s.pending[key].done
 	s.pendingOrder = slices.Delete(s.pendingOrder, index, index+1)
-	config := s.pending[key]
+	config := s.pending[key].config
 	delete(s.pending, key)
 	return backgroundRequest{directory: key.directory, machineID: key.machineID, config: config}, true
 }
@@ -254,12 +263,4 @@ func (s *BackgroundService) reconcile(ctx context.Context, request backgroundReq
 		closeErr = fmt.Errorf("close state directory after background reconciliation: %w", closeErr)
 	}
 	return errors.Join(reconcileErr, closeErr)
-}
-
-// enqueueLocked preserves waiting work when updates coalesce or a pass retries.
-func (s *BackgroundService) enqueueLocked(key backgroundRequestKey, config vmdconfig.VMDConfig) {
-	if _, exists := s.pending[key]; !exists {
-		s.pendingOrder = append(s.pendingOrder, key)
-	}
-	s.pending[key] = config
 }

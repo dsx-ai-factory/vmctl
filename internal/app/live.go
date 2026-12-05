@@ -56,6 +56,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
 	var monitor *reconcile.RuntimeExitMonitor
+	var background *reconcile.BackgroundService
 	openReconcileRuntime := func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
 		if err := validateStartupState(directory); err != nil {
 			return reconcile.StartupRuntime{}, err
@@ -100,7 +101,13 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 				}
 				ctx = logging.WithLogger(ctx, logger)
 				return reconcileRuntimePhases(ctx, mediaService.Reconcile, stacks.Reconcile, devices.Reconcile, func(ctx context.Context) error {
-					return reconcileMachineDependencies(ctx, resources.RecoverAll, anchors.Reconcile)
+					return reconcileMachineDependencies(ctx, func(ctx context.Context) error {
+						ids, err := store.MachineReconcileKeys(ctx)
+						if err != nil {
+							return err
+						}
+						return background.CheckMachines(ctx, store.Dir(), directoryConfig, ids)
+					}, anchors.Reconcile)
 				})
 			},
 			ReconcileMachine: func(ctx context.Context, machineID string) error {
@@ -112,7 +119,8 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			Close: release,
 		}, nil
 	}
-	background := reconcile.NewBackgroundService(openReconcileRuntime)
+	background = reconcile.NewBackgroundService(openReconcileRuntime)
+	stores.RequestMachineReconcile = background.RequestMachine
 	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request)
 	monitor.RequestMachineReconcile = background.RequestMachine
 	var factory RuntimeFactory

@@ -26,7 +26,8 @@ const (
 )
 
 type Store struct {
-	dir string
+	dir              string
+	requestReconcile func(string)
 
 	mu        sync.Mutex
 	accessMu  sync.Mutex

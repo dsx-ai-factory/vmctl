@@ -189,14 +189,14 @@ func machineListTestCommand(t *testing.T, list app.ListMachines) (*CLI, *bytes.B
 	return command, &stdout, &stderr
 }
 
-func TestNamedMachineListShowsDesiredStateAndObservationAgeWhileStopped(t *testing.T) {
+func TestNamedMachineListShowsLastCompletedObservationDuringBoot(t *testing.T) {
 	now := time.Date(2026, 12, 4, 10, 10, 0, 0, time.UTC)
 	at := now.Add(-12 * time.Second)
 	service := app.NewMachineService(app.MachineServiceConfig{ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
 		if target != "target" {
 			t.Fatalf("unexpected target %q", target)
 		}
-		return domain.Machine{Name: target, State: domain.MachineStopped, DesiredState: domain.MachineRunning, LastReconciledAt: &at}, nil
+		return domain.Machine{Name: target, State: domain.MachineRunning, LastObservedState: domain.MachineStopped, DesiredState: domain.MachineRunning, LastReconciledAt: &at}, nil
 	}})
 	cmd, stdout, stderr := machineListTestCommand(t, service.List)
 	cmd.Now = func() time.Time { return now }

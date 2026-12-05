@@ -197,6 +197,9 @@ func machineColumnValue(machine domain.Machine, column machineview.Column, now t
 	case machineview.ColumnStatus:
 		return machineStatus(machine, now)
 	case machineview.ColumnState:
+		if machine.LastObservedState != "" {
+			return string(machine.LastObservedState)
+		}
 		return string(machine.State)
 	case machineview.ColumnDesired:
 		return valueOrDash(string(machine.DesiredState))

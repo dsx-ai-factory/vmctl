@@ -131,7 +131,11 @@ func TestMachineWatchStateSurvivesReadsAndRuntimeLoss(t *testing.T) {
 	if m.DesiredState != domain.MachineRunning || m.State != domain.MachineStopped || m.LastReconciledAt != nil {
 		t.Fatalf("unexpected snapshot: %+v", m)
 	}
-	if err := store.RecordMachineReconciled(ctx, m.ID); err != nil {
+	revision, err := store.MachineDesiredRevision(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordMachineReconciled(ctx, m.ID, revision); err != nil {
 		t.Fatal(err)
 	}
 	m, err = store.Resolve(ctx, m.ID)

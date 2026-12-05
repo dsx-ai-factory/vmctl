@@ -114,7 +114,32 @@ func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn
 		return err
 	}
 	return action.Do(ctx, description, func() error {
-		return s.withDatabaseLock(ctx, db, func(current *sql.DB) error { return withImmediate(ctx, current, fn) })
+		var changed []string
+		err := s.withDatabaseLock(ctx, db, func(current *sql.DB) error {
+			return withImmediate(ctx, current, func(conn *sql.Conn) error {
+				if err := fn(conn); err != nil || s.requestReconcile == nil {
+					return err
+				}
+				rows, err := conn.QueryContext(ctx, "UPDATE machines SET reconcile_notify=0 WHERE reconcile_notify=1 RETURNING id")
+				if err != nil {
+					return err
+				}
+				for rows.Next() {
+					var id string
+					if err := rows.Scan(&id); err != nil {
+						return errors.Join(err, rows.Close())
+					}
+					changed = append(changed, id)
+				}
+				return errors.Join(rows.Err(), rows.Close())
+			})
+		})
+		if err == nil {
+			for _, id := range changed {
+				s.requestReconcile(id)
+			}
+		}
+		return err
 	})
 }
 

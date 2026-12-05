@@ -75,11 +75,15 @@ func TestBackgroundServiceCoalescesQueuedRequestsByStateDirectory(t *testing.T) 
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !reflect.DeepEqual(opened, []string{"/state/b", "/state/a"}) {
-		t.Fatalf("opened directories = %#v", opened)
+	want := map[string]vmdconfig.VMDConfig{"/state/b": first, "/state/a": second}
+	if len(opened) != len(want) {
+		t.Fatalf("opened directories = %v", opened)
 	}
-	if len(received) != 2 || received[0] != first || received[1] != second {
-		t.Fatalf("received configurations = %#v", received)
+	for i, dir := range opened {
+		if received[i] != want[dir] {
+			t.Fatalf("unexpected configuration for %s", dir)
+		}
+		delete(want, dir)
 	}
 	if closed != 2 {
 		t.Fatalf("closed runtimes = %d, want 2", closed)
@@ -228,40 +232,7 @@ func testBackgroundExactIsolation(t *testing.T, secondDirectory string) {
 	}
 }
 
-func TestBackgroundExactRequestsRunBeforeQueuedFullRequest(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	fullRuns := 0
-	var machines []string
-	var mu sync.Mutex
-	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
-		return StartupRuntime{
-			Reconcile: func(context.Context) error {
-				fullRuns++
-				cancel()
-				return nil
-			},
-			ReconcileMachine: func(_ context.Context, machineID string) error {
-				mu.Lock()
-				machines = append(machines, machineID)
-				mu.Unlock()
-				return nil
-			},
-		}, nil
-	})
-	config := vmdconfig.Default()
-	service.RequestMachine("/state/z-project", config, "machine-a")
-	service.RequestMachine("/state/z-project", config, "machine-b")
-	service.Request("/state/a-project", config)
-	if err := service.Run(ctx); err != nil {
-		t.Fatal(err)
-	}
-	sort.Strings(machines)
-	if fullRuns != 1 || !reflect.DeepEqual(machines, []string{"machine-a", "machine-b"}) {
-		t.Fatalf("reconciliation runs = full %d, machines %#v", fullRuns, machines)
-	}
-}
-
-func TestBackgroundExactRequestWaitsForRunningFullReconciliation(t *testing.T) {
+func TestBackgroundExactRequestRunsDuringDirectoryMaintenance(t *testing.T) {
 	fullStarted := make(chan context.Context, 1)
 	release := make(chan struct{})
 	exactStarted := make(chan struct{})
@@ -280,7 +251,6 @@ func TestBackgroundExactRequestWaitsForRunningFullReconciliation(t *testing.T) {
 			},
 			ReconcileMachine: func(context.Context, string) error {
 				close(exactStarted)
-				cancel()
 				return nil
 			},
 		}, nil
@@ -294,18 +264,17 @@ func TestBackgroundExactRequestWaitsForRunningFullReconciliation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("full reconciliation did not start")
 	}
-	for range 100 {
-		service.RequestMachine("/state/a-project", vmdconfig.Default(), "machine-a")
-	}
-	if active.Err() != nil {
-		t.Fatal("exact requests canceled active sweep")
-	}
-	close(release)
+	service.RequestMachine("/state/a-project", vmdconfig.Default(), "machine-a")
 	select {
 	case <-exactStarted:
 	case <-time.After(5 * time.Second):
-		t.Fatal("exact recovery did not start after full reconciliation")
+		t.Fatal("exact recovery waited behind directory maintenance")
 	}
+	if active.Err() != nil {
+		t.Fatal("exact request canceled active sweep")
+	}
+	close(release)
+	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

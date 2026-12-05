@@ -1963,3 +1963,86 @@ func TestMigration70RecoversPreviouslyAcceptedForceOff(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileWakeAfterCommitAndStaleAck(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	store := MustNew(dir)
+	defer closeTestResource(t, store)
+	var wakes []int64
+	store.requestReconcile = func(id string) {
+		revision, err := store.MachineDesiredRevision(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wakes = append(wakes, revision)
+	}
+	if err := store.Add(ctx, domain.Machine{ID: "node", Name: "node", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if len(wakes) != 1 {
+		t.Fatalf("creation wakes = %v", wakes)
+	}
+	stale := wakes[0]
+	rejected := errors.New("reject test transaction")
+	err := store.write(ctx, "test rollback", func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, "UPDATE machines SET desired_state='running' WHERE id='node'"); err != nil {
+			return err
+		}
+		return rejected
+	})
+	if !errors.Is(err, rejected) || len(wakes) != 1 {
+		t.Fatalf("rollback: err=%v wakes=%v", err, wakes)
+	}
+	_, err = store.Update(ctx, "node", func(m *domain.Machine) error { m.DesiredState = domain.MachineRunning; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wakes) != 2 || wakes[1] <= stale {
+		t.Fatalf("committed revisions = %v", wakes)
+	}
+	if err := store.RecordMachineReconciled(ctx, "node", stale); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = MustNew(dir)
+	defer closeTestResource(t, store)
+	check := func(wantAck int64, completed bool) {
+		t.Helper()
+		row, err := readStore(ctx, store, func(r sqlRunner) (int64, error) {
+			var ack int64
+			err := r.QueryRowContext(ctx, "SELECT reconciled_revision FROM machines WHERE id='node'").Scan(&ack)
+			return ack, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := store.MachineByID(ctx, "node")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row != wantAck || (m.LastReconciledAt != nil) != completed {
+			t.Fatalf("ack=%d completion=%v", row, m.LastReconciledAt)
+		}
+	}
+	check(0, false)
+	if err := store.RecordMachineReconciled(ctx, "node", wakes[1]); err != nil {
+		t.Fatal(err)
+	}
+	check(wakes[1], true)
+	if _, err := store.Update(ctx, "node", func(m *domain.Machine) error {
+		m.State = domain.MachineRunning
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := store.MachineByID(ctx, "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.LastObservedState != domain.MachineStopped || m.State != domain.MachineRunning {
+		t.Fatalf("partial update overwrote completed observation: %+v", m)
+	}
+}

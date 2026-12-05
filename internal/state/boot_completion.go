@@ -48,10 +48,11 @@ func (s *Store) CompleteBoot(ctx context.Context, id, intentID string, complete 
 		}
 		if force && owner != "" {
 			at := time.Now().UTC()
-			if _, err := conn.ExecContext(ctx, "UPDATE machines SET last_reconciled_at=? WHERE id=?", formatTime(at), id); err != nil {
+			if _, err := conn.ExecContext(ctx, "UPDATE machines SET reconciled_revision=desired_revision,last_observed_state=state,last_reconciled_at=? WHERE id=?", formatTime(at), id); err != nil {
 				return err
 			}
 			machine.LastReconciledAt = &at
+			machine.LastObservedState = machine.State
 		}
 		if owner != "" {
 			if _, err := conn.ExecContext(ctx, `UPDATE power_operations SET status='succeeded',phase=NULL,failure_code=NULL,failure_summary=NULL,recommended_action=NULL,updated_at=? WHERE id=? AND status IN ('accepted','running')`, formatTime(machine.Runtime.StartedAt), owner); err != nil {

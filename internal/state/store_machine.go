@@ -17,10 +17,39 @@ import (
 	"github.com/NVIDIA/vmctl/internal/macaddr"
 )
 
+// MachineReconcileKeys enumerates the periodic inventory. Outstanding durable
+// revisions are offered first, including on the first sweep after restart.
+func (s *Store) MachineReconcileKeys(ctx context.Context) ([]string, error) {
+	return readStore(ctx, s, func(r sqlRunner) ([]string, error) {
+		rows, err := r.QueryContext(ctx, "SELECT id FROM machines ORDER BY (desired_revision > reconciled_revision) DESC, id")
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return nil, err
+			}
+			ids = append(ids, id)
+		}
+		return ids, rows.Err()
+	})
+}
+
+func (s *Store) MachineDesiredRevision(ctx context.Context, id string) (int64, error) {
+	return readStore(ctx, s, func(r sqlRunner) (int64, error) {
+		var revision int64
+		err := r.QueryRowContext(ctx, "SELECT desired_revision FROM machines WHERE id=?", id).Scan(&revision)
+		return revision, err
+	})
+}
+
 // RecordMachineReconciled stamps a completed observation while its machine claim is held.
-func (s *Store) RecordMachineReconciled(ctx context.Context, id string) error {
+func (s *Store) RecordMachineReconciled(ctx context.Context, id string, revision int64) error {
 	return s.write(ctx, "record machine reconciliation", func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(ctx, "UPDATE machines SET last_reconciled_at=? WHERE id=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), id)
+		_, err := conn.ExecContext(ctx, "UPDATE machines SET last_observed_state=state, last_reconciled_at=?, reconciled_revision=? WHERE id=? AND desired_revision=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), revision, id, revision)
 		return err
 	})
 }
@@ -222,6 +251,7 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.State = domain.MachineStopped
 			result.DesiredState = domain.MachineStopped
 			result.LastReconciledAt = nil
+			result.LastObservedState = ""
 			result.ForceStopID = ""
 			result.Runtime = nil
 			result.BootSetting = nil

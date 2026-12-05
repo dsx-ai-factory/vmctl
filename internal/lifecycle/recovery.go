@@ -21,7 +21,8 @@ import (
 // RecoveryStore exposes the atomic state operations needed by machine recovery.
 // External effect ordering and recovery decisions belong to MachineService.
 type RecoveryStore interface {
-	RecordMachineReconciled(context.Context, string) error
+	MachineDesiredRevision(context.Context, string) (int64, error)
+	RecordMachineReconciled(context.Context, string, int64) error
 	List(context.Context) ([]domain.Machine, error)
 	MachineByID(context.Context, string) (domain.Machine, error)
 	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)
@@ -378,6 +379,9 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 }
 
 func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func(context.Context) error) (returnErr error) {
+	if machineClaimHeld(ctx, machineID) {
+		return r.observeClaimed(ctx, machineID, reconcile)
+	}
 	if coordinator, ok := r.Store.(machineControlContextStore); ok {
 		control, done, err := coordinator.MachineControlContext(ctx, machineID, false)
 		if err != nil {
@@ -408,10 +412,18 @@ func (r machineRecovery) withMachineOperationClaim(ctx context.Context, machineI
 			returnErr = diagnostic.WithRelated(returnErr, releaseErr)
 		}
 	}()
+	return r.observeClaimed(ctx, machineID, reconcile)
+}
+
+func (r machineRecovery) observeClaimed(ctx context.Context, machineID string, reconcile func(context.Context) error) error {
+	revision, err := r.Store.MachineDesiredRevision(ctx, machineID)
+	if err != nil {
+		return err
+	}
 	if err := reconcile(ctx); err != nil {
 		return err
 	}
-	return r.Store.RecordMachineReconciled(ctx, machineID)
+	return r.Store.RecordMachineReconciled(ctx, machineID, revision)
 }
 
 func (r machineRecovery) reconcilePendingRuntime(ctx context.Context, machineID string) error {
@@ -619,35 +631,12 @@ func (s MachineService) Recover(ctx context.Context, id string) error {
 	return s.recovery().ReconcileMachine(ctx, id)
 }
 
-// RecoverScheduled runs an exact daemon queue job. A BMC force restart
-// remains queued behind an ongoing physical operation until its owner releases
-// the claim. Foreground observation and directory sweeps can still skip it.
+// RecoverScheduled waits for the resource's execution lock. A busy owner
+// cannot consume the wakeup by causing a successful, skipped observation.
 func (s MachineService) RecoverScheduled(ctx context.Context, id string) error {
-	m, err := s.store.MachineByID(ctx, id)
-	if errors.Is(err, identifier.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if m.BootIntent == nil || !m.BootIntent.Force || m.BootIntent.PowerOperationID == "" {
-		return s.Recover(ctx, id)
-	}
-	_, err = withMachineOperationClaim(ctx, s.store, id, func(id string) (domain.Machine, error) {
-		current, err := s.store.MachineByID(ctx, id)
-		if err != nil {
-			return current, err
-		}
-		if current.BootIntent == nil || current.BootIntent.ID != m.BootIntent.ID {
-			return current, nil
-		}
-		current, err = s.resumeRestart(ctx, id)
-		if err != nil {
-			return current, err
-		}
-		return current, s.store.RecordMachineReconciled(ctx, id)
+	return s.WithMachineClaims(ctx, []string{id}, func(claimed context.Context) error {
+		return s.Recover(claimed, id)
 	})
-	return err
 }
 
 // RecoverAll retains restart, orphan, pending-launch and running-runtime ordering.

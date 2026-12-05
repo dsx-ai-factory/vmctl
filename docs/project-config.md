@@ -127,10 +127,11 @@ name. Without it, `vm ps` retains its compiled default columns.
 
 Use `vm ps NAME` to follow a machine through a reboot, including while stopped.
 For example, `watch -n 1 vm ps --columns name,desired,state,reconciled target`
-shows the requested state, the last known lifecycle state, and the age of the
+shows the requested state, the state observed by the last completed pass, and the age of the
 last completed machine reconcile. A machine without a recorded pass shows
 `never`. JSON exposes the timestamp in `last_reconciled_at` and uses `null`
-before the first pass. Use `vm ps --format json --no-disk` to skip per-machine
+before the first pass. The state column falls back to the saved lifecycle state until
+a pass records an observation. JSON includes `last_observed_state` when available. Use `vm ps --format json --no-disk` to skip per-machine
 disk probes. The default `status` column includes uptime. The timestamp
 advances on a completed reconcile and can stay unchanged for hours on a healthy
 VM. A guest shutdown can leave desired state running and last known state stopped.

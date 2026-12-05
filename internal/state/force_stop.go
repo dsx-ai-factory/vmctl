@@ -89,7 +89,7 @@ func (s *Store) RequestForceStop(ctx context.Context, id, request string) (strin
 func (s *Store) FinishForceStop(ctx context.Context, id, request string) error {
 	return s.write(ctx, "complete forced machine stop", func(conn *sql.Conn) error {
 		at := formatTime(time.Now().UTC())
-		res, err := conn.ExecContext(ctx, `UPDATE machines SET desired_state='stopped',force_stop_id=NULL,last_reconciled_at=?
+		res, err := conn.ExecContext(ctx, `UPDATE machines SET desired_state='stopped',force_stop_id=NULL,reconciled_revision=desired_revision,last_observed_state=state,last_reconciled_at=?
 WHERE id=? AND force_stop_id=? AND state='stopped'
 AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)
 AND NOT EXISTS (SELECT 1 FROM machine_runtimes WHERE machine_id=machines.id)`, at, id, request)
