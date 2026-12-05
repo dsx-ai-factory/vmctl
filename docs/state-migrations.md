@@ -255,3 +255,7 @@ Migration 68 adds the per-machine default boot order and snapshots that default
 in accepted boot intents. Existing machines retain the implicit disk policy;
 board type and memory-merge settings introduced by earlier migrations are
 preserved.
+
+Migration 69 adds the SMBIOS system SKU to the machine record. Existing
+machines default to an empty SKU. Databases from the stock NVOS integration
+already have this column, so the migration retains their recorded values.

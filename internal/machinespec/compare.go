@@ -58,6 +58,9 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.SMBIOSSerial != machine.SMBIOSSerial {
 		differences = append(differences, FieldSMBIOSSerial)
 	}
+	if spec.SMBIOSSKU != machine.SMBIOSSKU {
+		differences = append(differences, FieldSMBIOSSKU)
+	}
 	if spec.CPUs != machine.CPUs {
 		differences = append(differences, FieldCPUs)
 	}

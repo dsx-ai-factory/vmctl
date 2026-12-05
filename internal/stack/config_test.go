@@ -642,7 +642,7 @@ func TestLoadRejectsEmptySMBIOSMapping(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, "vms:\n  node: {image: demo/node, smbios: "+value+"}\n")
 			_, err := Load(path)
-			problem := "VM \"node\" smbios must set at least one of manufacturer, product, or serial"
+			problem := "VM \"node\" smbios must set at least one of manufacturer, product, serial, or sku"
 			want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: " + problem + "\n  system error: line 2: " + problem
 			if err == nil || err.Error() != want {
 				t.Fatalf("Load error = %q, want %q", err, want)
