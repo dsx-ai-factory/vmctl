@@ -30,12 +30,18 @@ var buildScript string
 //go:embed vmctl-pci.c
 var frontend string
 
+// aspeedI2CSlaveSlotPatch is applied to the pinned release by build.sh.
+//
+//go:embed aspeed-i2c-slave-slot.patch
+var aspeedI2CSlaveSlotPatch string
+
 // QEMUVersion is the upstream release that prepare.sh and build.sh pin.
 const QEMUVersion = "11.1.0"
 
-// BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
+// BuildID changes whenever the pinned source, frontend, carried QEMU patch,
+// recipe, or host ISA changes.
 func BuildID() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend+"\x00"+aspeedI2CSlaveSlotPatch)))
 }
 
 type Builder struct {
@@ -61,7 +67,7 @@ func (b Builder) Build(ctx context.Context, prefix, destination string) (returnE
 			returnErr = errors.Join(returnErr, failure("native QEMU build files could not be removed", "remove temporary directory", err))
 		}
 	}()
-	for _, file := range []struct{ name, data string }{{"prepare.sh", prepareScript}, {"build.sh", buildScript}, {"vmctl-pci.c", frontend}} {
+	for _, file := range []struct{ name, data string }{{"prepare.sh", prepareScript}, {"build.sh", buildScript}, {"vmctl-pci.c", frontend}, {"aspeed-i2c-slave-slot.patch", aspeedI2CSlaveSlotPatch}} {
 		if err := os.WriteFile(filepath.Join(directory, file.name), []byte(file.data), 0600); err != nil {
 			return failure("native QEMU build files could not be prepared", file.name, err)
 		}

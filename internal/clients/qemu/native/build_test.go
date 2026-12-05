@@ -34,7 +34,7 @@ func TestBuildUsesEmbeddedSourcesAndCleansUpOnFailure(t *testing.T) {
 				t.Fatalf("build invocation = %#v", spec)
 			}
 			sourceDir = filepath.Dir(spec.Arguments[0])
-			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c"} {
+			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c", "aspeed-i2c-slave-slot.patch"} {
 				if data, err := os.ReadFile(filepath.Join(sourceDir, name)); err != nil || len(data) == 0 {
 					t.Fatalf("embedded %s = %d bytes, %v", name, len(data), err)
 				}
@@ -197,5 +197,17 @@ func TestVerifyI2CFrontendRepairDiagnostic(t *testing.T) {
 				t.Fatalf("error = %v; want %s", err, want)
 			}
 		})
+	}
+}
+
+func TestBuildIDCoversCarriedQEMUPatch(t *testing.T) {
+	original, id := aspeedI2CSlaveSlotPatch, BuildID()
+	t.Cleanup(func() { aspeedI2CSlaveSlotPatch = original })
+	aspeedI2CSlaveSlotPatch += "\n"
+	if BuildID() == id {
+		t.Fatal("build ID ignores the carried QEMU patch")
+	}
+	if !strings.Contains(buildScript, `--input="$device_dir/aspeed-i2c-slave-slot.patch"`) {
+		t.Fatal("build.sh does not apply the carried QEMU patch")
 	}
 }

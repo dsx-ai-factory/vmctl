@@ -1,0 +1,84 @@
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: GPL-2.0-or-later
+
+hw/i2c/aspeed: honour every slave address slot in the new register set
+
+The AST2600 new-mode slave address register (I2CS40) holds three 7-bit
+addresses, each with its own enable bit: slot 1 in bits 6:0 with enable
+bit 7, slot 2 in bits 14:8 with enable bit 15, slot 3 in bits 22:16 with
+enable bit 23. QEMU 11.1.0 passes the whole register to
+i2c_slave_set_address(), whose uint8_t parameter keeps bits 7:0 only, and
+does so only on a write to the slave command register. A guest that
+registers its address in slot 2 or 3 (0x00a00000 for address 0x20 in
+slot 3) therefore listens on address 0x00, and a guest that sets the
+slot 1 enable bit listens on its address with bit 7 set. Either way a
+device replying to the guest as a bus controller finds no target.
+
+Answer on the first enabled slot, and update the address on a write to
+either register. The bus still models one slave: when several slots are
+enabled only the first answers. A value with no enable bit keeps the
+earlier behaviour (bits 6:0). The old register set is unchanged.
+
+--- a/hw/i2c/aspeed_i2c.c
++++ b/hw/i2c/aspeed_i2c.c
+@@ -619,7 +619,28 @@
+ 
+     if (aspeed_i2c_bus_pkt_mode_en(bus)) {
+         ARRAY_FIELD_DP32(bus->regs, I2CM_INTR_STS, PKT_CMD_DONE, 1);
++    }
++}
++
++/*
++ * The new register set has three slave address slots, each with its own
++ * enable bit. The bus models a single slave, so it answers on the first
++ * enabled slot. A value with no enable bit keeps the earlier behaviour of
++ * answering on the first slot's address.
++ */
++static void aspeed_i2c_bus_new_update_slave_addr(AspeedI2CBus *bus)
++{
++    uint32_t reg = bus->regs[R_I2CS_DEV_ADDR];
++    uint8_t addr = FIELD_EX32(reg, I2CS_DEV_ADDR, ADDR1);
++
++    if (!FIELD_EX32(reg, I2CS_DEV_ADDR, ADDR1_EN)) {
++        if (FIELD_EX32(reg, I2CS_DEV_ADDR, ADDR2_EN)) {
++            addr = FIELD_EX32(reg, I2CS_DEV_ADDR, ADDR2);
++        } else if (FIELD_EX32(reg, I2CS_DEV_ADDR, ADDR3_EN)) {
++            addr = FIELD_EX32(reg, I2CS_DEV_ADDR, ADDR3);
++        }
+     }
++    i2c_slave_set_address(bus->slave, addr);
+ }
+ 
+ static void aspeed_i2c_bus_new_write(AspeedI2CBus *bus, hwaddr offset,
+@@ -773,6 +794,7 @@
+         break;
+     case A_I2CS_DEV_ADDR:
+         bus->regs[R_I2CS_DEV_ADDR] = value;
++        aspeed_i2c_bus_new_update_slave_addr(bus);
+         break;
+     case A_I2CS_DMA_RX_ADDR:
+         bus->regs[R_I2CS_DMA_RX_ADDR] = value & aic->dma_addr_lo_mask;
+@@ -791,7 +813,7 @@
+         } else {
+             bus->regs[R_I2CS_CMD] = value;
+         }
+-        i2c_slave_set_address(bus->slave, bus->regs[R_I2CS_DEV_ADDR]);
++        aspeed_i2c_bus_new_update_slave_addr(bus);
+         break;
+     case A_I2CS_INTR_CTRL:
+         bus->regs[R_I2CS_INTR_CTRL] = value;
+--- a/include/hw/i2c/aspeed_i2c.h
++++ b/include/hw/i2c/aspeed_i2c.h
+@@ -214,6 +214,12 @@
+ REG32(I2CS_DMA_TX_ADDR, 0x38)
+ REG32(I2CS_DMA_RX_ADDR, 0x3c)
+ REG32(I2CS_DEV_ADDR, 0x40)
++    FIELD(I2CS_DEV_ADDR, ADDR3_EN, 23, 1)
++    FIELD(I2CS_DEV_ADDR, ADDR3, 16, 7)
++    FIELD(I2CS_DEV_ADDR, ADDR2_EN, 15, 1)
++    FIELD(I2CS_DEV_ADDR, ADDR2, 8, 7)
++    FIELD(I2CS_DEV_ADDR, ADDR1_EN, 7, 1)
++    FIELD(I2CS_DEV_ADDR, ADDR1, 0, 7)
+ REG32(I2CM_DMA_LEN_STS, 0x48)
+     FIELD(I2CM_DMA_LEN_STS, RX_LEN, 16, 13)
+     FIELD(I2CM_DMA_LEN_STS, TX_LEN, 0, 13)

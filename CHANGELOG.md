@@ -197,6 +197,14 @@ not part of the core compatibility promise.
 
 ### Fixed
 
+- Native I²C targets can reply to BlueField-3 BMC firmware that registers its
+  slave address in the second or third address slot of the AST2600 new
+  register set. The native QEMU build now carries a patch that answers on the
+  first enabled slot; previously such firmware listened on address 0 and never
+  received IPMB replies. The patch changes the native QEMU build ID, so the
+  next `vm host setup --apply --native-devices` rebuilds the runtime, and its
+  build dependencies now include `patch`.
+
 - `vm stack freeze` and `vm stack snapshot` accept an `--output` directory
   whose parent is a symlink to another directory or file system, and a stack
   deployed from a symlinked manifest. Before, the bundle was published and the

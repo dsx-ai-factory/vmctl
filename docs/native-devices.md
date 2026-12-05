@@ -332,6 +332,13 @@ selection and frontend build wiring without compiling QEMU. After configuring
 the release tree, run `python3 internal/clients/qemu/native/check.py /path/to/qemu-11.1.0`
 to compile and run the native frontend regression tests.
 
+Host setup also applies `internal/clients/qemu/native/aspeed-i2c-slave-slot.patch`
+to the release tree. It makes the AST2600 I²C controller answer on the first
+enabled slave address slot of the new register set, so BMC firmware that
+registers its address in the second or third slot receives controller-mode
+replies from native I²C targets. Only one slave address is modelled per bus.
+The patch is part of the native QEMU build ID.
+
 Use a disposable Vmctl test host for this workflow. The frontend is pinned to
 QEMU 11.1.0. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
 zlib, libfdt and libslirp development packages there, plus Python pip, wheel and
