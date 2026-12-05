@@ -67,6 +67,7 @@ type Machine struct {
 	SMBIOSManufacturer   string             `json:"smbios_manufacturer,omitempty"`
 	SMBIOSProduct        string             `json:"smbios_product,omitempty"`
 	SMBIOSSerial         string             `json:"smbios_serial,omitempty"`
+	SMBIOSSKU            string             `json:"smbios_sku,omitempty"`
 	NICModel             string             `json:"nic_model,omitempty"`
 	PrimaryDisk          DiskAttachment     `json:"primary_disk,omitzero"`
 	Firmware             string             `json:"firmware,omitempty"`

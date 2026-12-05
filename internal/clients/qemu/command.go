@@ -203,7 +203,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		return "", nil, err
 	}
 	args = append(args, nativeArgs...)
-	if request.SMBIOSManufacturer != "" || request.SMBIOSProduct != "" || request.SMBIOSSerial != "" {
+	if request.SMBIOSManufacturer != "" || request.SMBIOSProduct != "" || request.SMBIOSSerial != "" || request.SMBIOSSKU != "" {
 		systemSMBIOS := "type=1"
 		baseboardSMBIOS := "type=2"
 		if request.SMBIOSManufacturer != "" {
@@ -217,6 +217,9 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		if request.SMBIOSSerial != "" {
 			systemSMBIOS += ",serial=" + request.SMBIOSSerial
 			baseboardSMBIOS += ",serial=" + request.SMBIOSSerial
+		}
+		if request.SMBIOSSKU != "" {
+			systemSMBIOS += ",sku=" + request.SMBIOSSKU
 		}
 		args = append(args, "-smbios", systemSMBIOS, "-smbios", baseboardSMBIOS)
 	}

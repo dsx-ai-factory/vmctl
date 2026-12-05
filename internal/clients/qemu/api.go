@@ -117,6 +117,7 @@ type StartRequest struct {
 	SMBIOSManufacturer  string
 	SMBIOSProduct       string
 	SMBIOSSerial        string
+	SMBIOSSKU           string
 	NICModel            string
 	Disk                domain.DiskAttachment
 	Firmware            string

@@ -27,6 +27,7 @@ const (
 	FieldSMBIOSManufacturer Field = "smbios-manufacturer"
 	FieldSMBIOSProduct      Field = "smbios-product"
 	FieldSMBIOSSerial       Field = "smbios-serial"
+	FieldSMBIOSSKU          Field = "smbios-sku"
 	FieldCPUs               Field = "cpus"
 	FieldMemory             Field = "memory"
 	FieldMemoryMerge        Field = "memory-merge"
@@ -55,6 +56,7 @@ type Overrides struct {
 	SMBIOSManufacturer  string
 	SMBIOSProduct       string
 	SMBIOSSerial        string
+	SMBIOSSKU           string
 	NICModel            string
 	Disk                domain.DiskAttachment
 	Firmware            string
@@ -115,6 +117,7 @@ type ResolvedMachineSpec struct {
 	SMBIOSManufacturer  string
 	SMBIOSProduct       string
 	SMBIOSSerial        string
+	SMBIOSSKU           string
 	CPUs                int
 	MemoryMergeDisabled bool
 	HugetlbBacked       bool

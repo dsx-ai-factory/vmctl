@@ -58,7 +58,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldIdentity: intentSource, FieldStack: intentSource,
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
-				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
+				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldSMBIOSSKU: SourcePlatform, FieldCPUs: SourcePlatform,
 				FieldHugetlbBacked: SourcePlatform, FieldMemoryMerge: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform, FieldDiskController: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNetbootProtocols: SourcePlatform, FieldBootOrder: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
@@ -161,6 +161,17 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	resolved.Disk.Controller = input.Overrides.Disk.Controller
 	if resolved.Disk.Controller != "" {
 		resolved.Provenance.Fields[FieldDiskController] = overrideSource
+	}
+	if input.Overrides.SMBIOSSKU != "" {
+		if strings.ContainsAny(input.Overrides.SMBIOSSKU, ",\r\n") {
+			return ResolvedMachineSpec{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "SMBIOS sku is invalid",
+				Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "received sku", Value: input.Overrides.SMBIOSSKU}},
+				Hint:   "use a single SMBIOS sku string without commas or newlines",
+			}
+		}
+		resolved.SMBIOSSKU = input.Overrides.SMBIOSSKU
+		resolved.Provenance.Fields[FieldSMBIOSSKU] = overrideSource
 	}
 	if input.Overrides.NICModel != "" {
 		resolved.NICModel = input.Overrides.NICModel

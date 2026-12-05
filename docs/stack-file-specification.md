@@ -634,6 +634,7 @@ When `smbios` is present, at least one field must be non-empty.
 | `manufacturer` | string | no | empty | System and baseboard manufacturer. |
 | `product` | string | no | empty | System and baseboard product name. |
 | `serial` | string | no | empty | System and baseboard serial number. |
+| `sku` | string | no | empty | System SKU (SMBIOS type 1). |
 
 Commas and newlines are invalid because these values are encoded into QEMU
 SMBIOS arguments.

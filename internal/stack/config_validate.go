@@ -160,8 +160,8 @@ func (c Config) Validate() error {
 			builds[imageName] = definition
 			buildOwners[imageName] = name
 		}
-		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
-			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
+		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" && vm.SMBIOS.SKU == "" {
+			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, serial, or sku", name)
 		}
 		if len(vm.Volumes) != 0 && version != FormatVersionV4 && version != FormatVersionV5 && version != FormatVersionV6 && version != FormatVersionV7 {
 			return fmt.Errorf("VM %q volumes require stack format 0.4", name)

@@ -20,7 +20,7 @@ type sqlRunner interface {
 }
 
 const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, board_type, machine_type,
-cpu_model, smbios_manufacturer, smbios_product, smbios_serial, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
+cpu_model, smbios_manufacturer, smbios_product, smbios_serial, smbios_sku, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
 vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path`
 

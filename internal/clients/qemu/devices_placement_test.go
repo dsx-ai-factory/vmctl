@@ -96,3 +96,18 @@ func TestMultifunctionVFRanges(t *testing.T) {
 		t.Fatalf("error=%v want %s", err, want)
 	}
 }
+
+func TestStockSwitchPlacementAndSKU(t *testing.T) {
+	request := StartRequest{Architecture: "x86_64", CPUs: 1, MemoryMiB: 512, SMBIOSSKU: "HI194", Devices: multipleNativeDevices(1)}
+	request.Devices[0].PCIAddress = "0000:01:10.0"
+	_, args, err := commandForHost(request, Runtime{PIDFile: "/run/vm/test/qemu.pid"}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, match := range []string{"pci-bridge,id=vm-pci-bus-1,chassis_nr=1,shpc=off,", "vmctl-pci,id=vm-native-device,bus=vm-pci-bus-1,addr=0x10.0,", "-smbios type=1,sku=HI194"} {
+		if !strings.Contains(joined, match) {
+			t.Fatalf("missing %s: %s", match, joined)
+		}
+	}
+}

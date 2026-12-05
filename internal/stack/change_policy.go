@@ -27,6 +27,7 @@ var machineSpecStackFields = map[machinespec.Field]string{
 	machinespec.FieldSMBIOSManufacturer: "SMBIOS",
 	machinespec.FieldSMBIOSProduct:      "SMBIOS",
 	machinespec.FieldSMBIOSSerial:       "SMBIOS",
+	machinespec.FieldSMBIOSSKU:          "SMBIOS",
 	machinespec.FieldCPUs:               "CPUs",
 	machinespec.FieldHugetlbBacked:      "HugetlbBacked",
 	machinespec.FieldMemoryMerge:        "MemoryMerge",

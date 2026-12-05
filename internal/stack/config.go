@@ -207,6 +207,7 @@ type SMBIOSConfig struct {
 	Manufacturer string `yaml:"manufacturer,omitempty"`
 	Product      string `yaml:"product,omitempty"`
 	Serial       string `yaml:"serial,omitempty"`
+	SKU          string `yaml:"sku,omitempty"`
 }
 
 type PortPublicationConfig struct {
