@@ -69,6 +69,7 @@ type machineRecovery struct {
 	Discover     backend.RuntimeDiscoverer
 	ForceStop    func(context.Context, string, string) (domain.Machine, error)
 	Restart      RestartReconciler
+	Pause        func(context.Context, domain.Machine) error
 	Cleanup      bool
 	ForceCleanup bool
 }
@@ -293,7 +294,16 @@ func (r machineRecovery) adoptDiscoveredRuntime(ctx context.Context, machine dom
 		arguments = append(arguments, logging.ProcessIdentity("runtime", runtime.PID, runtime.ProcessStartTime, runtime.HostBootID)...)
 		logging.Debug(ctx, "discovered machine runtime adopted", arguments...)
 		if transport, ok := r.Observer.(RuntimeTransportReconciler); ok {
-			return transport.ReconcileTransport(ctx, machine)
+			if err := transport.ReconcileTransport(ctx, machine); err != nil {
+				return err
+			}
+		}
+		// A pause accepted on the original runtime can outlive a reboot.
+		if machine.State == domain.MachineRunning && machine.DesiredState == domain.MachineFrozen {
+			if r.Pause == nil {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine pause cannot be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+			}
+			return r.Pause(ctx, machine)
 		}
 		return nil
 	}
@@ -356,7 +366,16 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 		}
 		if machine.Runtime.Phase == domain.RuntimeRunning {
 			if transport, ok := r.Observer.(RuntimeTransportReconciler); ok {
-				return transport.ReconcileTransport(ctx, machine)
+				if err := transport.ReconcileTransport(ctx, machine); err != nil {
+					return err
+				}
+			}
+			// A pause accepted on the original runtime can outlive a reboot.
+			if machine.State == domain.MachineRunning && machine.DesiredState == domain.MachineFrozen {
+				if r.Pause == nil {
+					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine pause cannot be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+				}
+				return r.Pause(ctx, machine)
 			}
 			return nil
 		}
@@ -613,6 +632,13 @@ func (s MachineService) recovery() machineRecovery {
 	recovery := newMachineRecovery(s.store, s.transitions.Network, observers...)
 	if discoverer, ok := s.transitions.Backend.(backend.RuntimeDiscoverer); ok {
 		recovery.Discover = discoverer
+	}
+	if s.transitions.Backend != nil {
+		recovery.Pause = func(ctx context.Context, machine domain.Machine) error {
+			change := newTransition(operationFreeze, machine, domain.MachineFrozen)
+			_, err := s.transitions.executeFreeze(ctx, change, machine)
+			return err
+		}
 	}
 	recovery.ForceStop = s.ApplyForceStop
 	recovery.Restart = func(ctx context.Context, id string) error {

@@ -16,6 +16,9 @@ Individual lifecycle steps can commit before completion. After interruption,
 recovery reads the durable reservation and inspects the runtime. A successful
 effect whose completion was lost may be retried. An older freeze or unfreeze
 can record its physical result while a newer request owns the desired state.
+When a pause is accepted after a restart reservation, recovery pauses the
+replacement runtime before acknowledging the pause revision. A failed pause
+remains pending across retries and daemon restarts.
 
 The ordered per-machine intent ledger in `intent/` is an executable prototype.
 Its tests cover FIFO execution, explicit force supersession, concurrent
