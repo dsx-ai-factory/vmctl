@@ -34,7 +34,7 @@ func TestBuildUsesEmbeddedSourcesAndCleansUpOnFailure(t *testing.T) {
 				t.Fatalf("build invocation = %#v", spec)
 			}
 			sourceDir = filepath.Dir(spec.Arguments[0])
-			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c"} {
+			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c", "ast2600-i2c.patch"} {
 				if data, err := os.ReadFile(filepath.Join(sourceDir, name)); err != nil || len(data) == 0 {
 					t.Fatalf("embedded %s = %d bytes, %v", name, len(data), err)
 				}
