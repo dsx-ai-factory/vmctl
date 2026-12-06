@@ -57,6 +57,7 @@ func main() {
 | `INTx(level)` | Register the optional interrupt-level callback. |
 | `MSIX(vectors, pending)` | Declare up to 64 MSI-X vectors and their notification callback. |
 | `MSIXWords(vectors, pending)` | Declare up to 2048 MSI-X vectors with a callback per 64-vector word. |
+| `MSIXWordsWithOptions(vectors, pending, options)` | Declare MSI-X with an optional minimum VF aperture. |
 | `NoInterrupts()` | Declare a PCI function with neither INTx nor MSI-X. |
 | `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
 | `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
@@ -300,6 +301,14 @@ check them when the guest enables MSI-X, without requiring another device event.
 receives a zero-based word index, consumes notifications only for that word,
 and returns a 64-bit mask. The frontend polls each declared word; unused bits
 in the last word are masked by the SDK.
+
+An SR-IOV device can use `setup.MSIXWordsWithOptions(vectorCount, pendingWord,
+native.MSIXOptions{MinVFBarSize: 64 << 10})` to request a VF MSI-X aperture of at
+least 64 KiB. Use the same declaration for the PF and its VFs. The minimum is
+specified in bytes and must be a power of two between 4 KiB and 1 GiB. A zero
+minimum uses the frontend's existing sizing. The PF aperture and the table and
+pending-bit offsets are unaffected. A nonzero minimum requires a frontend
+that supports `vf-msix-bar-min-size`.
 
 MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
 and MSI-X together is an error. The existing INTx default is unchanged for

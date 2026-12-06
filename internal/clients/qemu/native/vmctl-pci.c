@@ -87,6 +87,7 @@ struct VMCTLPCI {
     bool dma;
     bool no_intx;
     uint32_t msix_vectors;
+    uint64_t vf_msix_bar_min_size;
     bool msix_initialized;
 
     uint32_t pci_vendor_bytes;
@@ -819,10 +820,10 @@ static uint32_t vmctl_vf_msix_pba_offset(uint32_t vectors)
     return MAX(2048U, vectors * PCI_MSIX_ENTRY_SIZE);
 }
 
-static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors)
+static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors, uint64_t minimum)
 {
     uint64_t end = vmctl_vf_msix_pba_offset(vectors) + ((vectors + 63) / 64) * 8;
-    uint64_t size = 4096;
+    uint64_t size = MAX(UINT64_C(4096), minimum);
     while (size < end) {
         size <<= 1;
     }
@@ -850,6 +851,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->checkpoint_enabled = pf->checkpoint_enabled;
         s->checkpoint_restore = pf->checkpoint_restore;
         s->msix_vectors = pf->msix_vectors;
+        s->vf_msix_bar_min_size = pf->vf_msix_bar_min_size;
         s->dma = true;
         memcpy(s->bar_sizes, pf->bar_sizes, sizeof(s->bar_sizes));
         s->bar64_mask = pf->bar64_mask;
@@ -888,6 +890,13 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     if (s->msix_vectors > 2048 || (s->msix_vectors &&
         (!s->no_intx || s->bar_sizes[5] || (s->bar64_mask & (1u << 4))))) {
         error_setg(errp, "vmctl-pci MSI-X requires 1 to 2048 vectors, no INTx and an unused BAR5");
+        return;
+    }
+    uint64_t vf_msix_min = s->vf_msix_bar_min_size;
+    if (vf_msix_min && (!s->msix_vectors || (!is_vf && !s->sriov_vfs) ||
+        vf_msix_min < 4096 || vf_msix_min > (1ULL << 30) ||
+        (vf_msix_min & (vf_msix_min - 1)))) {
+        error_setg(errp, "vmctl-pci VF MSI-X minimum aperture requires SR-IOV, MSI-X and a power of two from 4 KiB to 1 GiB");
         return;
     }
     if (s->pci_vendor_bytes && (is_vf || s->pci_vendor_bytes < 4 ||
@@ -1083,7 +1092,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         int result;
         if (is_vf) {
             memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix",
-                               vmctl_vf_msix_bar_size(s->msix_vectors));
+                               vmctl_vf_msix_bar_size(s->msix_vectors,
+                                                      s->vf_msix_bar_min_size));
             result = msix_init(pdev, s->msix_vectors,
                               &pdev->msix_exclusive_bar, 5, 0,
                               &pdev->msix_exclusive_bar, 5,
@@ -1124,7 +1134,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
                                     s->bar_sizes[i]);
         }
         pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
-                                  vmctl_vf_msix_bar_size(s->msix_vectors));
+                                  vmctl_vf_msix_bar_size(s->msix_vectors,
+                                                      s->vf_msix_bar_min_size));
     }
     if (s->coalesced_uar || (!s->events && (!s->no_intx || s->msix_vectors))) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
@@ -1166,6 +1177,7 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("deferred-ready", VMCTLPCI, deferred_ready, false),
     DEFINE_PROP_BOOL("dynamic-vfs", VMCTLPCI, dynamic_vfs, false),
     DEFINE_PROP_UINT32("msix-vectors", VMCTLPCI, msix_vectors, 0),
+    DEFINE_PROP_UINT64("vf-msix-bar-min-size", VMCTLPCI, vf_msix_bar_min_size, 0),
 
     DEFINE_PROP_UINT32("pci-vendor-bytes", VMCTLPCI, pci_vendor_bytes, 0),
     DEFINE_PROP_UINT32("pci-vpd-bytes", VMCTLPCI, pci_vpd_bytes, 0),
