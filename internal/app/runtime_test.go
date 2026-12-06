@@ -9,10 +9,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/guestenv"
+	"github.com/NVIDIA/vmctl/internal/reconcile"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmd"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -228,4 +232,61 @@ func TestBackgroundRetainsAnchorsAfterMachineRecoveryFailure(t *testing.T) {
 	if !errors.Is(err, failure) || cleaned {
 		t.Fatalf("cleanup=%t error=%v", cleaned, err)
 	}
+}
+
+func TestFailingMachineYieldsSweepAndRetriesAfterMaintenance(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		var failedAttempts, healthyPasses atomic.Int32
+		var repaired atomic.Bool
+		recovered := make(chan struct{}, 1)
+		failure := errors.New("runtime unavailable")
+		service := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+			return reconcile.StartupRuntime{ReconcileMachine: func(_ context.Context, id string) error {
+				switch id {
+				case "broken":
+					if !repaired.Load() {
+						failedAttempts.Add(1)
+						return failure
+					}
+					select {
+					case recovered <- struct{}{}:
+					default:
+					}
+				case "healthy":
+					healthyPasses.Add(1)
+				}
+				return nil
+			}}, nil
+		})
+		stopped := make(chan error, 1)
+		go func() { stopped <- service.Run(ctx) }()
+		defer func() {
+			cancel()
+			if err := <-stopped; err != nil {
+				t.Error(err)
+			}
+		}()
+
+		sweepCtx, endSweep := context.WithTimeout(ctx, time.Second)
+		defer endSweep()
+		maintained := false
+		err := reconcileMachineDependencies(sweepCtx, func(ctx context.Context) error {
+			return service.CheckMachines(ctx, "dir", vmdconfig.Default(), []string{"broken", "healthy"})
+		}, func(context.Context) error {
+			maintained = true
+			return nil
+		})
+		if err != nil || !maintained || failedAttempts.Load() == 0 || healthyPasses.Load() != 1 {
+			t.Fatalf("directory maintenance ran=%t, broken machine failures=%d, healthy passes=%d, sweep error=%v", maintained, failedAttempts.Load(), healthyPasses.Load(), err)
+		}
+
+		// Repair the dependency without submitting another job. The failed work must still be eligible.
+		repaired.Store(true)
+		select {
+		case <-recovered:
+		case <-time.After(time.Minute):
+			t.Fatal("failed machine was never retried after maintenance")
+		}
+	})
 }

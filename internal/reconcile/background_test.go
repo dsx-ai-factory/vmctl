@@ -332,6 +332,7 @@ func TestBackgroundRequestRetriesObservationWithoutAnotherNotification(t *testin
 	}
 	ctx, cancel := context.WithTimeout(logging.WithLogger(t.Context(), logger), 5*time.Second)
 	defer cancel()
+	finished := make(chan struct{})
 	attempts, closed := 0, 0
 	service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
 		return StartupRuntime{
@@ -342,10 +343,26 @@ func TestBackgroundRequestRetriesObservationWithoutAnotherNotification(t *testin
 				}
 				return nil
 			},
-			Close: func() error { closed++; return nil },
+			Close: func() error {
+				closed++
+				if closed == 3 {
+					close(finished)
+				}
+				return nil
+			},
 		}, nil
 	})
-	service.runRequest(ctx, backgroundRequest{directory: "/state/project", machineID: "target", config: vmdconfig.Default()})
+	service.RequestMachine("/state/project", vmdconfig.Default(), "target")
+	done := make(chan error, 1)
+	go func() { done <- service.Run(ctx) }()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	if attempts != 3 || closed != 3 {
 		t.Fatalf("attempts=%d closed=%d", attempts, closed)
 	}
@@ -372,7 +389,12 @@ func TestBackgroundDirectoryFailureYieldsWithoutRetry(t *testing.T) {
 			Close: func() error { closed++; return nil },
 		}, nil
 	})
-	service.runRequest(ctx, backgroundRequest{directory: "/state/old", config: vmdconfig.Default()})
+	service.Request("/state/old", vmdconfig.Default())
+	request, ok := service.take()
+	if !ok {
+		t.Fatal("directory pass missing")
+	}
+	service.runRequest(ctx, request)
 	if attempts != 1 || closed != 1 {
 		t.Fatalf("attempts=%d closed=%d; directory failure must release its pass", attempts, closed)
 	}

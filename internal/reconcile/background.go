@@ -18,14 +18,17 @@ import (
 )
 
 type backgroundRequest struct {
-	directory string
-	machineID string
-	config    vmdconfig.VMDConfig
+	retryCount int
+	directory  string
+	machineID  string
+	config     vmdconfig.VMDConfig
 }
 
 type queuedPass struct {
-	config vmdconfig.VMDConfig
-	done   chan struct{}
+	retryCount int
+	delayed    bool
+	config     vmdconfig.VMDConfig
+	done       chan struct{}
 }
 
 type backgroundRequestKey struct {
@@ -38,11 +41,12 @@ type backgroundRequestKey struct {
 type BackgroundService struct {
 	Open StartupRuntimeFactory
 
-	mu           sync.Mutex
-	pending      map[backgroundRequestKey]queuedPass
-	pendingOrder []backgroundRequestKey
-	active       map[backgroundRequestKey]chan struct{}
-	wake         chan struct{}
+	mu              sync.Mutex
+	pending         map[backgroundRequestKey]queuedPass
+	pendingOrder    []backgroundRequestKey
+	active          map[backgroundRequestKey]chan struct{}
+	observationDone map[backgroundRequestKey]chan struct{} // spans attempts until success or shutdown
+	wake            chan struct{}
 }
 
 func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
@@ -50,11 +54,11 @@ func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
 }
 
 // ActiveMachineDone returns a completion signal for the current machine job.
-// A nil signal means that no exact job is running for this machine.
+// A started job includes any pending retry until it succeeds or the daemon exits.
 func (s *BackgroundService) ActiveMachineDone(directory, machineID string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.active[backgroundRequestKey{directory: directory, machineID: machineID}]
+	return s.observationDone[backgroundRequestKey{directory: directory, machineID: machineID}]
 }
 
 // Request schedules one pass. Repeated requests for the same directory before
@@ -78,7 +82,7 @@ func (s *BackgroundService) request(directory, machineID string, config vmdconfi
 }
 
 // CheckMachines joins or schedules one observation per listed machine, then
-// waits before dependent directory maintenance runs. Jobs outlive the waiter.
+// waits for those attempts to finish. A failed attempt schedules its own retry.
 func (s *BackgroundService) CheckMachines(ctx context.Context, directory string, config vmdconfig.VMDConfig, ids []string) error {
 	passes := make([]<-chan struct{}, 0, len(ids))
 	for _, id := range ids {
@@ -114,12 +118,12 @@ func (s *BackgroundService) schedule(key backgroundRequestKey, config vmdconfig.
 			config.ReconciliationTimeout = max(config.ReconciliationTimeout, pass.config.ReconciliationTimeout)
 		}
 	}
+	if !join {
+		pass.delayed = false
+	}
 	pass.config = config
 	s.pending[key] = pass
-	select {
-	case s.wake <- struct{}{}:
-	default:
-	}
+	s.signalLocked()
 	return pass.done
 }
 
@@ -134,7 +138,15 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 	wake := s.wake
 	s.mu.Unlock()
 	var workers sync.WaitGroup
-	defer workers.Wait()
+	defer func() {
+		workers.Wait()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for key, done := range s.observationDone {
+			close(done)
+			delete(s.observationDone, key)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -149,61 +161,77 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 			if !ok {
 				break
 			}
-			key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
 				s.runRequest(ctx, request)
-				s.mu.Lock()
-				close(s.active[key])
-				delete(s.active, key)
-				s.mu.Unlock()
-				select {
-				case wake <- struct{}{}:
-				default:
-				}
 			}()
 		}
 	}
 }
 
 func (s *BackgroundService) runRequest(ctx context.Context, request backgroundRequest) {
-	for attempt := 0; ; attempt++ {
-		if attempt > 0 {
-			key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
-			s.mu.Lock()
-			if pending, ok := s.pending[key]; ok {
-				budget := max(reconciliationBudget(request.config), pending.config.ReconciliationTimeout)
-				request.config = pending.config
-				request.config.ReconciliationTimeout = budget
-			}
-			s.mu.Unlock()
-		}
-		err := s.reconcile(ctx, request)
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		// Directory sweeps must yield to other registered directories. The
-		// runtime monitor schedules accepted boots as exact machine requests.
-		if request.machineID == "" {
-			logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
-			return
-		}
-		delay := 100 * time.Millisecond
-		for n := 0; n < attempt && delay < 5*time.Second; n++ {
+	err := s.reconcile(ctx, request)
+	retry := err != nil && ctx.Err() == nil && request.machineID != ""
+	var delay time.Duration
+	if retry {
+		delay = 100 * time.Millisecond
+		for n := 0; n < request.retryCount && delay < 5*time.Second; n++ {
 			delay *= 2
 		}
-		if delay > 5*time.Second {
-			delay = 5 * time.Second
+		delay = min(delay, 5*time.Second)
+		logging.Warn(ctx, "background runtime reconciliation failed; retrying", "state_directory", request.directory, "machine_id", request.machineID, "retry_count", request.retryCount+1, "retry_after", delay, "next_action", "observe accepted runtime", "error", err)
+	} else if err != nil && ctx.Err() == nil {
+		logging.Warn(ctx, "background runtime reconciliation failed", "state_directory", request.directory, "error", err)
+	}
+	key := backgroundRequestKey{directory: request.directory, machineID: request.machineID}
+	s.mu.Lock()
+	close(s.active[key])
+	delete(s.active, key)
+	var delayed chan struct{}
+	if retry {
+		pass, exists := s.pending[key]
+		if !exists {
+			pass = queuedPass{config: request.config, done: make(chan struct{}), delayed: true}
+			delayed = pass.done
+			s.pendingOrder = append(s.pendingOrder, key)
 		}
-		logging.Warn(ctx, "background runtime reconciliation failed; retrying", "state_directory", request.directory, "machine_id", request.machineID, "retry_count", attempt+1, "retry_after", delay, "next_action", "observe accepted runtime", "error", err)
-		timer := time.NewTimer(delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
+		pass.config.ReconciliationTimeout = max(reconciliationBudget(request.config), reconciliationBudget(pass.config))
+		pass.retryCount = request.retryCount + 1
+		s.pending[key] = pass
+	} else if done := s.observationDone[key]; done != nil {
+		close(done)
+		delete(s.observationDone, key)
+	}
+	s.signalLocked()
+	s.mu.Unlock()
+	if delayed == nil {
+		return
+	}
+
+	// A fresh exact request can run immediately. An old timer may only release
+	// the pass it originally delayed.
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	case <-delayed:
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pass := s.pending[key]; pass.done == delayed && pass.delayed {
+		pass.delayed = false
+		s.pending[key] = pass
+		s.signalLocked()
+	}
+}
+
+func (s *BackgroundService) signalLocked() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -213,6 +241,9 @@ func (s *BackgroundService) initializeLocked() {
 	}
 	if s.active == nil {
 		s.active = make(map[backgroundRequestKey]chan struct{})
+	}
+	if s.observationDone == nil {
+		s.observationDone = make(map[backgroundRequestKey]chan struct{})
 	}
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
@@ -226,17 +257,20 @@ func (s *BackgroundService) take() (backgroundRequest, bool) {
 		return backgroundRequest{}, false
 	}
 	index := slices.IndexFunc(s.pendingOrder, func(key backgroundRequestKey) bool {
-		return s.active[key] == nil
+		return s.active[key] == nil && !s.pending[key].delayed
 	})
 	if index < 0 {
 		return backgroundRequest{}, false
 	}
 	key := s.pendingOrder[index]
 	s.active[key] = s.pending[key].done
+	if key.machineID != "" && s.observationDone[key] == nil {
+		s.observationDone[key] = make(chan struct{})
+	}
 	s.pendingOrder = slices.Delete(s.pendingOrder, index, index+1)
-	config := s.pending[key].config
+	pass := s.pending[key]
 	delete(s.pending, key)
-	return backgroundRequest{directory: key.directory, machineID: key.machineID, config: config}, true
+	return backgroundRequest{directory: key.directory, machineID: key.machineID, config: pass.config, retryCount: pass.retryCount}, true
 }
 
 func reconciliationBudget(config vmdconfig.VMDConfig) time.Duration {

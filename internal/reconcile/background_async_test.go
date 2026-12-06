@@ -5,7 +5,9 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -167,4 +169,43 @@ func TestRetryUsesQueuedPowerBudget(t *testing.T) {
 	service.RequestMachine("dir", short, "node")
 	close(queued)
 	await(long.ReconciliationTimeout)
+}
+
+func TestFreshRequestConsumesDelayedRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		attempts := 0
+		service := NewBackgroundService(func(string, vmdconfig.VMDConfig) (StartupRuntime, error) {
+			return StartupRuntime{ReconcileMachine: func(context.Context, string) error {
+				attempts++
+				if attempts == 1 {
+					return errors.New("runtime unavailable")
+				}
+				return nil
+			}}, nil
+		})
+		stopped := make(chan error, 1)
+		go func() { stopped <- service.Run(ctx) }()
+		defer func() {
+			cancel()
+			if err := <-stopped; err != nil {
+				t.Error(err)
+			}
+		}()
+		service.RequestMachine("dir", vmdconfig.Default(), "node")
+		synctest.Wait()
+		if attempts != 1 {
+			t.Fatal("unexpected attempt count before backoff elapsed")
+		}
+		service.RequestMachine("dir", vmdconfig.Default(), "node")
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("fresh request waited behind retry timer: attempts=%d", attempts)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if attempts != 2 {
+			t.Fatalf("stale timer duplicated completed work: attempts=%d", attempts)
+		}
+	})
 }
