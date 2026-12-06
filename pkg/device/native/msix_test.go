@@ -129,3 +129,47 @@ func TestMSIXLimitsAndMutualExclusion(t *testing.T) {
 		t.Fatalf("MSI-X after INTx: %v", err)
 	}
 }
+
+func TestMSIXWordsWithOptionsVFMinimum(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size uint64
+		ok   bool
+	}{
+		{"default", 0, true},
+		{"64 KiB", 64 << 10, true},
+		{"below 4 KiB", 2048, false},
+		{"non-power of two", 48 << 10, false},
+		{"above 1 GiB", 2 << 30, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := configure("left", metadataPeers{}, func(s *Setup) error {
+				if err := basicSetup(s); err != nil {
+					return err
+				}
+				if err := s.MSIXWordsWithOptions(228, func(uint32) uint64 { return 0 }, MSIXOptions{MinVFBarSize: tc.size}); err != nil {
+					return err
+				}
+				return s.Attach()
+			})
+			if !tc.ok {
+				if err == nil {
+					_ = m.Close()
+					t.Fatal("invalid VF MSI-X minimum accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := m.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if got := m.description().VFMSIXBARMinSize; got != tc.size {
+				t.Fatalf("VF MSI-X minimum = %d, want %d", got, tc.size)
+			}
+		})
+	}
+}
