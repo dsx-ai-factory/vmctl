@@ -406,3 +406,31 @@ func (c *CLI) setMachineType(ctx context.Context, args []string) int {
 	c.printStdoutf("%s\n", machine.MachineType)
 	return 0
 }
+
+func (c *CLI) waitMachine(ctx context.Context, args []string, observed, operation string, timeout time.Duration) int {
+	if len(args) != 1 || timeout <= 0 || (operation == "") == (observed == "") {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine wait requires one machine, one condition, and a positive timeout", Hint: "use vm wait <machine> --observed running or vm wait <machine> --operation <id>"})
+	}
+	switch observed {
+	case "", "running", "frozen", "stopped", "ready":
+	default:
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "unknown machine wait condition", Fields: []diagnostic.Field{{Label: "observed", Value: observed}}, Hint: "choose running, stopped, frozen, or ready"})
+	}
+	wait := c.machineApplicationService().Wait
+	if wait == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine wait is unavailable"})
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	result, err := wait(ctx, args[0], observed, operation)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "timed out waiting for machine", Fields: []diagnostic.Field{{Label: "machine", Value: args[0]}, {Label: "timeout", Value: timeout.String()}}, Cause: err})
+	}
+	if err != nil {
+		return c.fail(err)
+	}
+	if result.Operation != nil {
+		return c.writeJSON(result.Operation)
+	}
+	return c.writeJSON(result.Machine)
+}

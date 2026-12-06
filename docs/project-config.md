@@ -121,9 +121,33 @@ vm stack inspect --format json lab
 
 The optional `output.ps.columns` list selects and orders the human-readable
 columns printed by `vm ps`. Supported names are `id`, `name`, `image`,
-`created`, `status`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
+`created`, `status`, `desired`, `state`, `reconciled`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
 `networks`, and `ips`. The setting must contain at least one unique supported
 name. Without it, `vm ps` retains its compiled default columns.
+
+Use `vm ps NAME` to follow a machine through a reboot, including while stopped.
+For example, `watch -n 1 vm ps --columns name,desired,state,reconciled target`
+shows the requested state, the state observed by the last completed pass, and the age of the
+last completed machine reconcile. A machine without a recorded pass shows
+`never`. JSON exposes the timestamp in `last_reconciled_at` and uses `null`
+before the first pass. The state column falls back to the saved lifecycle state until
+a pass records an observation. JSON includes `last_observed_state` when available. Use `vm ps --format json --no-disk` to skip per-machine
+disk probes. The default `status` column includes uptime. The timestamp
+advances on a completed reconcile and can stay unchanged for hours on a healthy
+VM. A guest shutdown can leave desired state running and last known state stopped.
+
+`vm inspect NAME` returns the current snapshot immediately when the machine
+has no active background job. Otherwise it joins the active worker until it
+commits an observation or the inspect timeout expires (the configured
+reconciliation timeout, 30 seconds by default). If newer intent supersedes an
+observation before commit, the waiter stays attached through the retry. A retry
+can use a longer execution budget requested by a pending BMC operation.
+Canceling inspect ends only the wait.
+Use `vm ps NAME` for an immediate snapshot during a reconcile.
+
+In a BMC terminal, `vm-bmc-virsh reset power-target` acknowledges acceptance.
+Use `reset --verbose power-target` to print the acknowledgement when redirecting
+output. Use `power-query power-target` to inspect the latest power operation.
 
 An explicit command option overrides the project setting:
 
