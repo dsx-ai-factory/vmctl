@@ -83,14 +83,14 @@ func TestInvalidPortDiagnosticIsDeterministic(t *testing.T) {
 }
 
 func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
-	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem", "dma", "events", "no_intx", "msix", "pci_vendor", "pci_vpd", "ready", "sriov", "vf_count", "vf_id", "vf_dynamic"} {
+	for _, field := range []string{"vendor", "device", "class", "revision", "size", "count", "port", "filesystem", "dma", "events", "no_intx", "msix", "pci_vendor", "pci_vpd", "ready", "sriov", "vf_count", "vf_id", "vf_dynamic", "vf_msix_bar_min_size"} {
 		t.Run(field, func(t *testing.T) {
 			a, b := fixture(t).Metadata, fixture(t).Metadata
 			b.Platform.Architecture, b.Platform.Variant = "arm64", "v8"
 			if !deviceartifact.CompatibleRelease(a, b) {
 				t.Fatal("equivalent interfaces rejected")
 			}
-			if field == "vf_count" || field == "vf_id" || field == "vf_dynamic" {
+			if field == "vf_count" || field == "vf_id" || field == "vf_dynamic" || field == "vf_msix_bar_min_size" {
 				for _, metadata := range []*deviceartifact.Metadata{&a, &b} {
 					iface := metadata.Device.Ports["left"]
 					iface.DMA, iface.NoINTx, iface.MSIXVectors = true, true, 2
@@ -126,6 +126,8 @@ func TestReleaseRequiresMatchingPortInterfaces(t *testing.T) {
 				p.SRIOV.DeviceID++
 			case "vf_dynamic":
 				p.SRIOV.Dynamic = true
+			case "vf_msix_bar_min_size":
+				p.VFMSIXBARMinSize = 64 << 10
 			case "dma":
 				p.DMA = true
 			case "events":
