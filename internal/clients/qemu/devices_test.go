@@ -177,6 +177,25 @@ func TestNativeSRIOVArguments(t *testing.T) {
 	}
 }
 
+func TestNativeVFMSIXMinimumArgument(t *testing.T) {
+	for _, minimum := range []uint64{0, 65536} {
+		p := device.PCIInterface{
+			PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096},
+			DMA: true, NoINTx: true, MSIXVectors: 4, VFMSIXBARMinSize: minimum,
+			SRIOV: &device.SRIOV{TotalVFs: 2, DeviceID: 3},
+		}
+		args, err := nativeDeviceArguments(StartRequest{Devices: []NativeDevice{{Library: "/devices/model.so", Interface: p}}}, Runtime{PIDFile: "/run/vm/qemu.pid"}, "aarch64", "virt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(args, " ")
+		if strings.Contains(got, ",vf-msix-bar-min-size=") != (minimum != 0) ||
+			(minimum != 0 && !strings.Contains(got, ",vf-msix-bar-min-size=65536")) {
+			t.Fatalf("incorrect VF MSI-X aperture for %d: %s", minimum, got)
+		}
+	}
+}
+
 func TestNativeEventsRequirePortOptIn(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		p := device.PCIInterface{PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{4096}, Events: enabled}

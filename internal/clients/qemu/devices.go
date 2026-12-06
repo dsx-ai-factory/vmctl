@@ -170,6 +170,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 			frontend += ",deferred-ready=on"
 		}
 		if v := d.Interface.SRIOV; v != nil {
+			if d.Interface.VFMSIXBARMinSize != 0 {
+				frontend += fmt.Sprintf(",vf-msix-bar-min-size=%d", d.Interface.VFMSIXBARMinSize)
+			}
 			frontend += fmt.Sprintf(",sriov-vfs=%d,vf-device-id=%d", v.TotalVFs, v.DeviceID)
 			frontend += fmt.Sprintf(",vf-offset=%d", placement.VFFirst-placement.Address.Devfn())
 			if v.Dynamic {

@@ -130,7 +130,7 @@ func ValidatePort(p PCIInterface) error {
 		}
 		return ValidatePCIInterface(p)
 	}
-	if p.USBEndpoint || p.Checkpoint || p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.BAR64Mask != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
+	if p.USBEndpoint || p.Checkpoint || p.Network || p.PCI != (PCIIdentity{}) || len(p.BARs) != 0 || p.BAR64Mask != 0 || p.DMA || p.NoINTx || p.MSIXVectors != 0 || p.VFMSIXBARMinSize != 0 || p.DeferredReady || p.SRIOV != nil || p.PCIVendorBytes != 0 || p.PCIVPDBytes != 0 || p.PCIROMBytes != 0 {
 		return invalid("chip power port cannot declare a PCI interface")
 	}
 	return nil
@@ -146,6 +146,9 @@ func ValidatePCIInterface(p PCIInterface) error {
 	}
 	if p.MSIXVectors > 2048 || (p.MSIXVectors != 0 && (!p.NoINTx || len(p.BARs) > 5)) {
 		return invalid("device MSI-X requires 1 to 2048 vectors, no INTx and BAR5 reserved for its table")
+	}
+	if n := p.VFMSIXBARMinSize; n != 0 && (p.MSIXVectors == 0 || n < 4096 || n > 1<<30 || n&(n-1) != 0) {
+		return invalid("device VF MSI-X minimum aperture requires MSI-X and a power of two from 4 KiB to 1 GiB")
 	}
 	if n := p.PCIVendorBytes; n != 0 && (n < 4 || n > 32 || n%4 != 0) {
 		return invalid("device PCI vendor capability requires 4 to 32 bytes in whole dwords")

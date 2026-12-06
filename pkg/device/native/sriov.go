@@ -115,6 +115,7 @@ func vfGeometryError(port string, index uint16, expected, actual device.PCIInter
 	difference("event dispatch", state(expected.Events), state(actual.Events))
 	difference("INTx", state(!expected.NoINTx), state(!actual.NoINTx))
 	difference("MSI-X vector count", fmt.Sprint(expected.MSIXVectors), fmt.Sprint(actual.MSIXVectors))
+	difference("VF MSI-X minimum aperture", fmt.Sprint(expected.VFMSIXBARMinSize), fmt.Sprint(actual.VFMSIXBARMinSize))
 	difference("deferred readiness", state(expected.DeferredReady), state(actual.DeferredReady))
 	difference("nested SR-IOV", state(expected.SRIOV != nil), state(actual.SRIOV != nil))
 	difference("PCI vendor capability size", fmt.Sprintf("%d bytes", expected.PCIVendorBytes), fmt.Sprintf("%d bytes", actual.PCIVendorBytes))
