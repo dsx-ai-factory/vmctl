@@ -109,6 +109,10 @@ func databaseRecoveryHint(err error) string {
 }
 
 func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn) error) error {
+	return s.writeWithEvents(ctx, "", false, description, fn)
+}
+
+func (s *Store) writeWithEvents(ctx context.Context, machineID string, powerChanged bool, description string, fn func(*sql.Conn) error) error {
 	db, err := s.database(ctx)
 	if err != nil {
 		return err
@@ -116,7 +120,7 @@ func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn
 	return action.Do(ctx, description, func() error {
 		var changed []string
 		err := s.withDatabaseLock(ctx, db, func(current *sql.DB) error {
-			return withImmediate(ctx, current, func(conn *sql.Conn) error {
+			err := withImmediate(ctx, current, func(conn *sql.Conn) error {
 				if err := fn(conn); err != nil || s.requestReconcile == nil {
 					return err
 				}
@@ -133,6 +137,10 @@ func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn
 				}
 				return errors.Join(rows.Err(), rows.Close())
 			})
+			if err == nil && len(s.waiters) > 0 && (machineID != "" || powerChanged) {
+				s.notifyWaiters(context.WithoutCancel(ctx), current, machineID, powerChanged)
+			}
+			return err
 		})
 		if err == nil {
 			for _, id := range changed {

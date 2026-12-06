@@ -160,6 +160,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			VMDConfig:         config,
 			ResolveImage:      store.ResolveImage,
 			ResolveMachine:    store.Resolve,
+			Wait:              store.WaitMachine,
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},

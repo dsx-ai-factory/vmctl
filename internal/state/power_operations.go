@@ -47,7 +47,7 @@ retry_of_operation_id, created_at, updated_at, initial_runtime_generation
 }
 
 func (s *Store) ReplacePowerOperation(ctx context.Context, previousID string, operation domain.PowerOperation) error {
-	err := s.write(ctx, "supersede BMC power operation", func(conn *sql.Conn) error {
+	err := s.writeWithEvents(ctx, "", true, "supersede BMC power operation", func(conn *sql.Conn) error {
 		formatted := formatTime(operation.CreatedAt.UTC())
 		result, err := conn.ExecContext(ctx, `UPDATE power_operations SET
 status = 'superseded', phase = NULL, superseded_by_operation_id = NULL,
@@ -190,7 +190,7 @@ WHERE id = ? AND status IN ('accepted', 'running')`,
 // request result is terminal, but the accepted boot remains armed until execution
 // completes or an explicit stop/delete/supersession cancels it.
 func (s *Store) FailPowerRestart(ctx context.Context, id, code, summary string, recommended domain.PowerAction, updatedAt string) error {
-	return s.write(ctx, "record BMC request failure", func(conn *sql.Conn) error {
+	return s.writeWithEvents(ctx, "", true, "record BMC request failure", func(conn *sql.Conn) error {
 		operation, err := readPowerOperation(ctx, conn, `WHERE id = ?`, id)
 		if err != nil {
 			return err
@@ -212,7 +212,7 @@ recommended_action = NULL, updated_at = ? WHERE id = ? AND status IN ('accepted'
 }
 
 func (s *Store) updatePowerOperation(ctx context.Context, id, statement string, arguments ...any) error {
-	return s.write(ctx, "update BMC power operation", func(conn *sql.Conn) error {
+	return s.writeWithEvents(ctx, "", true, "update BMC power operation", func(conn *sql.Conn) error {
 		arguments = append(arguments, id)
 		result, err := conn.ExecContext(ctx, statement, arguments...)
 		if err != nil {

@@ -389,3 +389,18 @@ daemon so BMC power control and virtual media remain available.
 
 Only one daemon can hold a user's runtime lock. A second foreground instance
 fails without replacing the active socket.
+
+### Waiting for a machine
+
+`vm wait node --observed stopped --timeout 30s` attaches to the daemon and
+prints the first matching machine snapshot committed by a reconciliation after
+the wait registers. The observed state can be `running`, `stopped`, or
+`frozen`. Use `--observed ready` to require a running snapshot with a
+healthy readiness observation from the same boot. Start the guest with its
+readiness probe enabled (for example, a stack with `wait_ready: true`).
+Attaching a waiter neither runs a probe nor schedules a reconcile.
+
+For a specific reboot, `vm wait node --operation <power-operation-id>`
+prints the terminal power operation, including its status and any failure.
+An already terminal operation returns immediately. Both forms produce JSON,
+default to a two-minute timeout, and end when the client disconnects.

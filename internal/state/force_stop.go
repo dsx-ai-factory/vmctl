@@ -65,7 +65,7 @@ func saveForceStop(ctx context.Context, conn *sql.Conn, id, request string) erro
 }
 
 func (s *Store) RequestForceStop(ctx context.Context, id, request string) (string, error) {
-	err := s.write(ctx, "request forced machine stop", func(conn *sql.Conn) error {
+	err := s.writeWithEvents(ctx, "", true, "request forced machine stop", func(conn *sql.Conn) error {
 		// A replay of the displaced BMC restart must not rearm the boot.
 		if _, err := conn.ExecContext(ctx, `UPDATE power_operations SET status='failed',phase=NULL,failure_code='superseded_by_kill',failure_summary='machine was explicitly killed',recommended_action=NULL,updated_at=? WHERE target_machine_id=? AND status IN ('accepted','running') AND action != 'ForceOff'`, formatTime(time.Now().UTC()), id); err != nil {
 			return err
@@ -87,7 +87,7 @@ func (s *Store) RequestForceStop(ctx context.Context, id, request string) (strin
 }
 
 func (s *Store) FinishForceStop(ctx context.Context, id, request string) error {
-	return s.write(ctx, "complete forced machine stop", func(conn *sql.Conn) error {
+	return s.writeWithEvents(ctx, id, true, "complete forced machine stop", func(conn *sql.Conn) error {
 		at := formatTime(time.Now().UTC())
 		res, err := conn.ExecContext(ctx, `UPDATE machines SET desired_state='stopped',force_stop_id=NULL,reconciled_revision=desired_revision,last_observed_state=state,last_reconciled_at=?
 WHERE id=? AND force_stop_id=? AND state='stopped'

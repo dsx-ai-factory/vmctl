@@ -18,7 +18,7 @@ import (
 // if the guest shuts down before the request worker observes completion.
 func (s *Store) CompleteBoot(ctx context.Context, id, intentID string, complete func(*domain.Machine) error) (domain.Machine, error) {
 	var result domain.Machine
-	err := s.write(ctx, "complete accepted boot", func(conn *sql.Conn) error {
+	err := s.writeWithEvents(ctx, id, true, "complete accepted boot", func(conn *sql.Conn) error {
 		machines, err := queryMachines(ctx, conn, `SELECT `+machineColumns+` FROM machines WHERE id=?`, id)
 		if err != nil {
 			return err

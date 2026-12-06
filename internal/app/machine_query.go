@@ -13,6 +13,8 @@ import (
 	"github.com/NVIDIA/vmctl/internal/lifecycle"
 )
 
+type WaitMachine func(ctx context.Context, target, observed, operation string) (domain.MachineWaitResult, error)
+
 type InspectMachine func(context.Context, MachineTargetRequest) (MachineResponse, error)
 type PublishMachinePort func(context.Context, PublishMachinePortRequest) (MachinePublicationResponse, error)
 type UnpublishMachinePort func(context.Context, UnpublishMachinePortRequest) (MachinePublicationResponse, error)

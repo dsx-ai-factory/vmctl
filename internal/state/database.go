@@ -28,6 +28,7 @@ const (
 type Store struct {
 	dir              string
 	requestReconcile func(string)
+	waiters          map[*machineWait]struct{} // protected by accessMu
 
 	mu        sync.Mutex
 	accessMu  sync.Mutex

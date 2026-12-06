@@ -48,7 +48,7 @@ func (s *Store) MachineDesiredRevision(ctx context.Context, id string) (int64, e
 
 // RecordMachineReconciled stamps a completed observation while its machine claim is held.
 func (s *Store) RecordMachineReconciled(ctx context.Context, id string, revision int64) error {
-	return s.write(ctx, "record machine reconciliation", func(conn *sql.Conn) error {
+	return s.writeWithEvents(ctx, id, false, "record machine reconciliation", func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, "UPDATE machines SET last_observed_state=state, last_reconciled_at=?, reconciled_revision=? WHERE id=? AND desired_revision=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), revision, id, revision)
 		if err != nil {
 			return err
@@ -369,36 +369,39 @@ func (s *Store) updateMachineIntent(ctx context.Context, target, owner string, u
 
 func (s *Store) Resolve(ctx context.Context, target string) (domain.Machine, error) {
 	return readStore(ctx, s, func(r sqlRunner) (domain.Machine, error) {
-		// Resolve names and ID prefixes from identities alone. Device peer/TLS
-		// hydration belongs only to the selected machine, not every candidate.
-		rows, err := r.QueryContext(ctx, `SELECT id, name FROM machines ORDER BY created_at, id`)
-		if err != nil {
-			return domain.Machine{}, fmt.Errorf("query machine identities: %w", err)
-		}
-		var identities []identifier.Candidate
-		for rows.Next() {
-			var item identifier.Candidate
-			if err := rows.Scan(&item.ID, &item.Name); err != nil {
-				return domain.Machine{}, closeRows(fmt.Errorf("read machine identity: %w", err), rows)
-			}
-			identities = append(identities, item)
-		}
-		if err := closeRows(rows.Err(), rows); err != nil {
-			return domain.Machine{}, fmt.Errorf("read machine identities: %w", err)
-		}
-		candidate, err := identifier.Resolve(target, identities)
-		if err != nil {
-			return domain.Machine{}, resourceLookupError("machine", target, "ID", "ps -a", err)
-		}
-		machines, err := queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, candidate.ID)
-		if err != nil {
-			return domain.Machine{}, err
-		}
-		if len(machines) == 0 {
-			return domain.Machine{}, resourceLookupError("machine", target, "ID", "ps -a", identifier.ErrNotFound)
-		}
-		return machines[0], nil
+		return resolveMachine(ctx, r, target)
 	})
+}
+func resolveMachine(ctx context.Context, r sqlRunner, target string) (domain.Machine, error) {
+	// Resolve names and ID prefixes from identities alone. Device peer/TLS
+	// hydration belongs only to the selected machine, not every candidate.
+	rows, err := r.QueryContext(ctx, `SELECT id, name FROM machines ORDER BY created_at, id`)
+	if err != nil {
+		return domain.Machine{}, fmt.Errorf("query machine identities: %w", err)
+	}
+	var identities []identifier.Candidate
+	for rows.Next() {
+		var item identifier.Candidate
+		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+			return domain.Machine{}, closeRows(fmt.Errorf("read machine identity: %w", err), rows)
+		}
+		identities = append(identities, item)
+	}
+	if err := closeRows(rows.Err(), rows); err != nil {
+		return domain.Machine{}, fmt.Errorf("read machine identities: %w", err)
+	}
+	candidate, err := identifier.Resolve(target, identities)
+	if err != nil {
+		return domain.Machine{}, resourceLookupError("machine", target, "ID", "ps -a", err)
+	}
+	machines, err := queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, candidate.ID)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if len(machines) == 0 {
+		return domain.Machine{}, resourceLookupError("machine", target, "ID", "ps -a", identifier.ErrNotFound)
+	}
+	return machines[0], nil
 }
 
 // MachinesByStack hydrates only members of the selected stack for recovery.

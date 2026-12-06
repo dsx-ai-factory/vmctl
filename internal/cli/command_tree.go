@@ -498,6 +498,9 @@ func (c *CLI) machineCommands(listName string) []*urfavecli.Command {
 		}, boolOption("follow", "follow new serial console output", "f"))),
 		c.daemonActions(c.healthCommand()),
 		c.daemonActions(leaf("machine-type", "select a versioned machine type for a stopped VM", "<machine> <type>", c.setMachineType)),
+		c.daemonActions(commandLeaf("wait", "wait for a machine observation or terminal power operation", "<machine>", func(ctx context.Context, cmd *urfavecli.Command) int {
+			return c.waitMachine(ctx, cmd.Args().Slice(), cmd.String("observed"), cmd.String("operation"), cmd.Duration("timeout"))
+		}, stringOption("observed", "", "next reconciled state: running, stopped, frozen, or ready"), stringOption("operation", "", "wait for this power operation ID"), durationOption("timeout", 2*time.Minute, "maximum wait"))),
 		c.daemonActions(outputCommand("inspect", "show machine diagnostics", "<machine> [machine...]", "json", c.inspect)),
 	}
 }

@@ -17,6 +17,11 @@ import (
 	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
+type MachineWaitResult struct {
+	Machine   *Machine        `json:"machine,omitempty"`
+	Operation *PowerOperation `json:"operation,omitempty"`
+}
+
 type MachineState string
 
 const (

@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+package state
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/NVIDIA/vmctl/internal/domain"
+)
+
+func TestWaitRetainsFirstMatchingCommit(t *testing.T) {
+	s := MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx := t.Context()
+	for _, id := range []string{"vm", "other"} {
+		if err := s.Add(ctx, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp := func(id string) time.Time {
+		rev, err := s.MachineDesiredRevision(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RecordMachineReconciled(ctx, id, rev); err != nil {
+			t.Fatal(err)
+		}
+		m, err := s.Resolve(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *m.LastReconciledAt
+	}
+	stamp("vm")
+	w, err := s.registerWait(ctx, "vm", "stopped", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp("other")
+	if err := s.RecordMachineReconciled(ctx, "vm", -1); err == nil {
+		t.Fatal("superseded observation committed")
+	}
+	select {
+	case <-w.done:
+		t.Fatal("matched before a new successful observation")
+	default:
+	}
+	first := stamp("vm")
+	if _, err := s.Update(ctx, "vm", func(m *domain.Machine) error { m.State = domain.MachineRunning; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	stamp("vm")
+	select {
+	case <-w.done:
+	default:
+		t.Fatal("missed stopped observation")
+	}
+	if w.err != nil || w.result.Machine.LastObservedState != domain.MachineStopped || !first.Equal(*w.result.Machine.LastReconciledAt) {
+		t.Fatalf("result %+v, err %v", w.result, w.err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := s.WaitMachine(ctx, "vm", "frozen", ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if len(s.waiters) != 0 {
+		t.Fatal("leaked watcher")
+	}
+}
+
+func TestWaitPowerOperationMatchesOwnerAndTerminalResult(t *testing.T) {
+	s := MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx := t.Context()
+	for _, id := range []string{"bmc", "target"} {
+		if err := s.Add(ctx, domain.Machine{ID: id, Name: id, State: domain.MachineStopped}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	op := domain.PowerOperation{ID: "request", SourceBMCMachineID: "bmc", TargetMachineID: "target", Action: domain.PowerActionOn, Status: domain.PowerOperationAccepted, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	if err := s.AddPowerOperation(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WaitMachine(ctx, "bmc", "", op.ID); err == nil {
+		t.Fatal("accepted wrong target")
+	}
+	w, err := s.registerWait(ctx, "target", "", op.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailPowerOperation(ctx, op.ID, "test", "test failure", "", formatTime(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.done:
+	default:
+		t.Fatal("missed failure")
+	}
+	if w.err != nil || w.result.Operation.Status != domain.PowerOperationFailed {
+		t.Fatalf("result %+v, err %v", w.result, w.err)
+	}
+	result, err := s.WaitMachine(ctx, "target", "", op.ID)
+	if err != nil || result.Operation.Status != domain.PowerOperationFailed {
+		t.Fatalf("terminal result %+v, err %v", result, err)
+	}
+}
+
+func TestWaitReadyRequiresHealthyObservationFromCurrentBoot(t *testing.T) {
+	w := machineWait{observed: "ready"}
+	m := domain.Machine{LastObservedState: domain.MachineRunning, Runtime: &domain.Runtime{BootID: "current"}, ReadinessObservation: &domain.ProbeObservation{BootID: "previous", Status: domain.ProbeHealthy}}
+	if w.matches(&m) {
+		t.Fatal("matched previous boot")
+	}
+	m.ReadinessObservation.BootID = "current"
+	m.ReadinessObservation.Status = domain.ProbeUnavailable
+	if w.matches(&m) {
+		t.Fatal("matched unavailable probe")
+	}
+	m.ReadinessObservation.Status = domain.ProbeHealthy
+	if !w.matches(&m) {
+		t.Fatal("missed healthy probe")
+	}
+}

@@ -280,7 +280,7 @@ func isMachineQuery(arguments []string) bool {
 		case strings.HasPrefix(arguments[0], "--state-dir=") || strings.HasPrefix(arguments[0], "-state-dir="):
 			arguments = arguments[1:]
 		default:
-			return arg == "ps" || arg == "inspect" || (arg == "machine" && len(arguments) > 1 && (arguments[1] == "list" || arguments[1] == "ls" || arguments[1] == "inspect"))
+			return arg == "wait" || arg == "ps" || arg == "inspect" || (arg == "machine" && len(arguments) > 1 && (arguments[1] == "wait" || arguments[1] == "list" || arguments[1] == "ls" || arguments[1] == "inspect"))
 		}
 	}
 	return false
