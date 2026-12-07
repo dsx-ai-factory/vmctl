@@ -51,9 +51,9 @@ func (s *Store) registerWait(ctx context.Context, target, observed, operation st
 				return w.err
 			}
 		} else if machine.LastReconciledAt != nil && machine.BootIntent == nil && machine.ForceStopID == "" && w.matches(&machine) {
-			var settled bool
-			if err := current.QueryRowContext(ctx, "SELECT reconciled_revision = desired_revision FROM machines WHERE id=?", machine.ID).Scan(&settled); err != nil {
-				return stateReadError("check machine reconciliation revision for wait", err)
+			settled, err := waitRevisionSettled(ctx, current, machine.ID)
+			if err != nil {
+				return err
 			}
 			if settled {
 				w.result.Machine = &machine
@@ -72,6 +72,14 @@ func (s *Store) registerWait(ctx context.Context, target, observed, operation st
 		return nil, err
 	}
 	return w, nil
+}
+
+func waitRevisionSettled(ctx context.Context, db *sql.DB, id string) (bool, error) {
+	var settled bool
+	if err := db.QueryRowContext(ctx, "SELECT reconciled_revision = desired_revision FROM machines WHERE id=?", id).Scan(&settled); err != nil {
+		return false, stateReadError("check machine reconciliation revision for wait", err)
+	}
+	return settled, nil
 }
 
 func (s *Store) removeWait(w *machineWait) {
@@ -99,27 +107,31 @@ func (w *machineWait) checkOperation(ctx context.Context, r sqlRunner) bool {
 }
 
 // Called under the database lock, after COMMIT, before another writer can replace the snapshot.
-func (s *Store) notifyWaiters(ctx context.Context, db *sql.DB, id string, powerChanged bool) {
+func (s *Store) notifyWaiters(ctx context.Context, db *sql.DB, events machineEvents) {
 	var snapshot *domain.Machine
 	var readErr error
 	for w := range s.waiters {
 		if w.operation != "" {
-			if powerChanged && w.checkOperation(ctx, db) {
+			if events.powerChanged && w.checkOperation(ctx, db) {
 				delete(s.waiters, w)
 			}
 			continue
 		}
-		if w.id != id {
+		if w.id != events.id || (events.readinessOnly && w.observed != "ready") {
 			continue
 		}
 		if snapshot == nil && readErr == nil {
-			var rows []domain.Machine
-			rows, readErr = queryMachines(ctx, db, "SELECT "+machineColumns+" FROM machines WHERE id=?", id)
-			if readErr == nil {
-				if len(rows) == 0 {
-					readErr = identifier.ErrNotFound
-				} else {
-					snapshot = &rows[0]
+			var m domain.Machine
+			m, readErr = readMachineByID(ctx, db, events.id)
+			snapshot = &m
+			if readErr == nil && events.readinessOnly {
+				if m.LastReconciledAt == nil || m.BootIntent != nil || m.ForceStopID != "" {
+					return
+				}
+				var settled bool
+				settled, readErr = waitRevisionSettled(ctx, db, events.id)
+				if readErr == nil && !settled {
+					return
 				}
 			}
 		}

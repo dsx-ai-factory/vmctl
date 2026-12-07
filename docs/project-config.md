@@ -127,8 +127,8 @@ name. Without it, `vm ps` retains its compiled default columns.
 
 Use `vm ps NAME` to follow a machine through a reboot, including while stopped.
 For example, `watch -n 1 vm ps --columns name,desired,state,reconciled target`
-shows the requested state, the state observed by the last completed pass, and the age of the
-last completed machine reconcile. A machine without a recorded pass shows
+shows the desired state, last committed observation, and its age. A reconcile
+acknowledgement, boot completion, or completed force stop records an observation. A machine without a recorded pass shows
 `never`. JSON exposes the timestamp in `last_reconciled_at` and uses `null`
 before the first pass. The state column falls back to the saved lifecycle state until
 a pass records an observation. JSON includes `last_observed_state` when available. Use `vm ps --format json --no-disk` to skip per-machine
@@ -142,8 +142,12 @@ commits an observation or the inspect timeout expires (the configured
 reconciliation timeout, 30 seconds by default). If newer intent supersedes an
 observation before commit, the waiter stays attached through the retry. A retry
 can use a longer execution budget requested by a pending BMC operation.
-Canceling inspect ends only the wait.
-Use `vm ps NAME` for an immediate snapshot during a reconcile.
+Worker shutdown also releases the wait and inspect rereads saved state.
+Canceling inspect ends only the wait. Use `vm inspect NAME --no-wait` or
+`vm ps NAME` for an immediate snapshot during a reconcile. While a machine
+is retrying, the RECONCILED column shows its consecutive failure count beside
+the observation age. JSON exposes this as `reconcile_failures`. This count
+belongs to the running daemon and clears after success or daemon restart.
 
 In a BMC terminal, `vm-bmc-virsh reset power-target` acknowledges acceptance.
 Use `reset --verbose power-target` to print the acknowledgement when redirecting

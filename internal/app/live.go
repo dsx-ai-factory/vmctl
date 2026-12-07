@@ -126,6 +126,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	var factory RuntimeFactory
 	factory = NewRuntimeFactory(RuntimeDependencies{
 		ActiveMachineDone:       background.ActiveMachineDone,
+		MachineRetryCounts:      background.MachineRetryCounts,
 		RequestMachineReconcile: background.RequestMachine,
 		OpenStore:               stores.Open,
 		ValidateNetworkAnchor: func(store *state.Store) func(context.Context, string) error {

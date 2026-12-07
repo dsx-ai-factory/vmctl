@@ -401,7 +401,11 @@ wait immediately. The observed state can be `running`, `stopped`, or
 `frozen`. Use `--observed ready` to require a running snapshot with a
 healthy readiness observation from the same boot. Start the guest with its
 readiness probe enabled (for example, a stack with `wait_ready: true`).
-Attaching a waiter neither runs a probe nor schedules a reconcile.
+A successful readiness-probe write wakes matching waiters on a settled boot.
+Attaching a waiter neither runs a probe nor schedules a reconcile. Notifications
+are local to the daemon serving the state directory. Ordinary CLI commands use
+that daemon; changes through an independent store have no immediate wakeup
+guarantee. A later daemon reconciliation reads the persisted state.
 
 For a specific reboot, `vm wait node --operation <power-operation-id>`
 prints the terminal power operation, including its status and any failure.

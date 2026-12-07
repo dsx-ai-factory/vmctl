@@ -265,3 +265,14 @@ Migration 70 records the pending force-stop request identity. It carries active
 BMC ForceOff requests forward so the daemon can finish them after restarting.
 Completing the matching request clears it and records the reconcile timestamp
 in the same transaction.
+
+Migration 71 tracks desired and reconciled revisions and the last observed
+machine state. Migration 72 records which revision an accepted boot owns so
+its completion cannot acknowledge a later request. Pending boots upgraded
+from version 71 have no known admission revision; the next reconcile
+acknowledges outstanding work after the boot finishes.
+
+Migration 73 clears a conflicting boot intent when a stopped target still has
+a matching active BMC ForceOff request. This also repairs databases that
+already applied migrations 70 through 72. The force-stop request stays pending
+for the daemon to complete.

@@ -227,17 +227,24 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 	return 0
 }
 
-func (c *CLI) inspect(ctx context.Context, args []string, format string) int {
+func (c *CLI) inspect(ctx context.Context, args []string, format string, noWait bool) int {
+	if err := validateOutputFormat(c.command, format); err != nil {
+		return c.usageFail(err)
+	}
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("machine", c.command, c.command+" <machine> [machine...]"))
 	}
 	service := c.machineApplicationService()
-	if service.Inspect == nil {
+	inspect := service.Inspect
+	if noWait {
+		inspect = service.InspectExact
+	}
+	if inspect == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine inspect capability is unavailable"})
 	}
 	machines := make([]domain.Machine, 0, len(args))
 	for _, target := range args {
-		response, err := service.Inspect(ctx, app.MachineTargetRequest{Target: target})
+		response, err := inspect(ctx, app.MachineTargetRequest{Target: target})
 		if err != nil {
 			return c.fail(err)
 		}

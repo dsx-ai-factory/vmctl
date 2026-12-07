@@ -194,6 +194,9 @@ func TestFreshRequestConsumesDelayedRetry(t *testing.T) {
 		}()
 		service.RequestMachine("dir", vmdconfig.Default(), "node")
 		synctest.Wait()
+		if retries := service.MachineRetryCounts("dir"); retries["node"] != 1 || len(service.MachineRetryCounts("other")) != 0 {
+			t.Fatalf("retry counts during backoff: %v", retries)
+		}
 		if attempts != 1 {
 			t.Fatal("unexpected attempt count before backoff elapsed")
 		}
@@ -201,6 +204,9 @@ func TestFreshRequestConsumesDelayedRetry(t *testing.T) {
 		synctest.Wait()
 		if attempts != 2 {
 			t.Fatalf("fresh request waited behind retry timer: attempts=%d", attempts)
+		}
+		if retries := service.MachineRetryCounts("dir"); len(retries) != 0 {
+			t.Fatalf("successful retry retained failures: %v", retries)
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()

@@ -219,3 +219,19 @@ func TestMachineListJSONCanSkipDiskObservation(t *testing.T) {
 		t.Fatalf("ps: %d, %s", code, stderr)
 	}
 }
+
+func TestNamedMachineListShowsFailedReconcileCount(t *testing.T) {
+	service := app.NewMachineService(app.MachineServiceConfig{
+		ResolveMachine: func(ctx context.Context, target string) (domain.Machine, error) {
+			return domain.Machine{ID: "target-id", Name: target}, nil
+		},
+		MachineRetryCounts: func() map[string]int { return map[string]int{"target-id": 3} },
+	})
+	cmd, out, errs := machineListTestCommand(t, service.List)
+	if code := cmd.Run(t.Context(), []string{"ps", "--columns", "name,reconciled", "target"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs)
+	}
+	if !strings.Contains(out.String(), "never (retrying, failures=3)") {
+		t.Fatalf("missing retry count: %s", out)
+	}
+}

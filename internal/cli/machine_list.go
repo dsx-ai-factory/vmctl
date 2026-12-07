@@ -204,10 +204,14 @@ func machineColumnValue(machine domain.Machine, column machineview.Column, now t
 	case machineview.ColumnDesired:
 		return valueOrDash(string(machine.DesiredState))
 	case machineview.ColumnReconciled:
-		if machine.LastReconciledAt == nil {
-			return "never"
+		age := "never"
+		if machine.LastReconciledAt != nil {
+			age = conciseDuration(now.Sub(*machine.LastReconciledAt)) + " ago"
 		}
-		return conciseDuration(now.Sub(*machine.LastReconciledAt)) + " ago"
+		if machine.ReconcileFailures > 0 {
+			return fmt.Sprintf("%s (retrying, failures=%d)", age, machine.ReconcileFailures)
+		}
+		return age
 	case machineview.ColumnHealth:
 		if machine.HealthObservation == nil {
 			return "unknown"

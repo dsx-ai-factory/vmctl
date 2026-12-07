@@ -147,6 +147,10 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Copy != nil {
 			copyFiles = dependencies.Copy(store, scope)
 		}
+		var retryCounts func() map[string]int
+		if scope.DaemonRequest && dependencies.MachineRetryCounts != nil {
+			retryCounts = func() map[string]int { return dependencies.MachineRetryCounts(store.Dir()) }
+		}
 		var activeMachineDone func(string) <-chan struct{}
 		if scope.DaemonRequest && dependencies.ActiveMachineDone != nil {
 			activeMachineDone = func(id string) <-chan struct{} { return dependencies.ActiveMachineDone(store.Dir(), id) }
@@ -156,11 +160,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			requestReconcile = func(id string) { dependencies.RequestMachineReconcile(store.Dir(), config, id) }
 		}
 		machines := NewMachineService(MachineServiceConfig{
-			ActiveMachineDone: activeMachineDone,
-			VMDConfig:         config,
-			ResolveImage:      store.ResolveImage,
-			ResolveMachine:    store.Resolve,
-			Wait:              store.WaitMachine,
+			ActiveMachineDone:  activeMachineDone,
+			MachineRetryCounts: retryCounts,
+			VMDConfig:          config,
+			ResolveImage:       store.ResolveImage,
+			ResolveMachine:     store.Resolve,
+			Wait:               store.WaitMachine,
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},

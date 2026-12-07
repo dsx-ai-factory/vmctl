@@ -109,10 +109,16 @@ func databaseRecoveryHint(err error) string {
 }
 
 func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn) error) error {
-	return s.writeWithEvents(ctx, "", false, description, fn)
+	return s.writeWithEvents(ctx, machineEvents{}, description, fn)
 }
 
-func (s *Store) writeWithEvents(ctx context.Context, machineID string, powerChanged bool, description string, fn func(*sql.Conn) error) error {
+type machineEvents struct {
+	id            string
+	powerChanged  bool
+	readinessOnly bool
+}
+
+func (s *Store) writeWithEvents(ctx context.Context, events machineEvents, description string, fn func(*sql.Conn) error) error {
 	db, err := s.database(ctx)
 	if err != nil {
 		return err
@@ -137,8 +143,8 @@ func (s *Store) writeWithEvents(ctx context.Context, machineID string, powerChan
 				}
 				return errors.Join(rows.Err(), rows.Close())
 			})
-			if err == nil && len(s.waiters) > 0 && (machineID != "" || powerChanged) {
-				s.notifyWaiters(context.WithoutCancel(ctx), current, machineID, powerChanged)
+			if err == nil && len(s.waiters) > 0 && (events.id != "" || events.powerChanged) {
+				s.notifyWaiters(context.WithoutCancel(ctx), current, events)
 			}
 			return err
 		})

@@ -24,6 +24,11 @@ type backgroundRequest struct {
 	config     vmdconfig.VMDConfig
 }
 
+type observationJob struct {
+	done     chan struct{}
+	failures int
+}
+
 type queuedPass struct {
 	retryCount int
 	delayed    bool
@@ -41,12 +46,12 @@ type backgroundRequestKey struct {
 type BackgroundService struct {
 	Open StartupRuntimeFactory
 
-	mu              sync.Mutex
-	pending         map[backgroundRequestKey]queuedPass
-	pendingOrder    []backgroundRequestKey
-	active          map[backgroundRequestKey]chan struct{}
-	observationDone map[backgroundRequestKey]chan struct{} // spans attempts until success or shutdown
-	wake            chan struct{}
+	mu           sync.Mutex
+	pending      map[backgroundRequestKey]queuedPass
+	pendingOrder []backgroundRequestKey
+	active       map[backgroundRequestKey]chan struct{}
+	observations map[backgroundRequestKey]observationJob // spans attempts until success or shutdown
+	wake         chan struct{}
 }
 
 func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
@@ -58,7 +63,20 @@ func NewBackgroundService(open StartupRuntimeFactory) *BackgroundService {
 func (s *BackgroundService) ActiveMachineDone(directory, machineID string) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.observationDone[backgroundRequestKey{directory: directory, machineID: machineID}]
+	return s.observations[backgroundRequestKey{directory: directory, machineID: machineID}].done
+}
+
+// MachineRetryCounts reports consecutive failed attempts for outstanding machine jobs.
+func (s *BackgroundService) MachineRetryCounts(directory string) map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	counts := make(map[string]int)
+	for key, job := range s.observations {
+		if key.directory == directory && job.failures > 0 {
+			counts[key.machineID] = job.failures
+		}
+	}
+	return counts
 }
 
 // Request schedules one pass. Repeated requests for the same directory before
@@ -142,9 +160,9 @@ func (s *BackgroundService) Run(ctx context.Context) error {
 		workers.Wait()
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		for key, done := range s.observationDone {
-			close(done)
-			delete(s.observationDone, key)
+		for key, job := range s.observations {
+			close(job.done)
+			delete(s.observations, key)
 		}
 	}()
 	for {
@@ -199,9 +217,12 @@ func (s *BackgroundService) runRequest(ctx context.Context, request backgroundRe
 		pass.config.ReconciliationTimeout = max(reconciliationBudget(request.config), reconciliationBudget(pass.config))
 		pass.retryCount = request.retryCount + 1
 		s.pending[key] = pass
-	} else if done := s.observationDone[key]; done != nil {
-		close(done)
-		delete(s.observationDone, key)
+		job := s.observations[key]
+		job.failures = pass.retryCount
+		s.observations[key] = job
+	} else if job := s.observations[key]; job.done != nil {
+		close(job.done)
+		delete(s.observations, key)
 	}
 	s.signalLocked()
 	s.mu.Unlock()
@@ -242,8 +263,8 @@ func (s *BackgroundService) initializeLocked() {
 	if s.active == nil {
 		s.active = make(map[backgroundRequestKey]chan struct{})
 	}
-	if s.observationDone == nil {
-		s.observationDone = make(map[backgroundRequestKey]chan struct{})
+	if s.observations == nil {
+		s.observations = make(map[backgroundRequestKey]observationJob)
 	}
 	if s.wake == nil {
 		s.wake = make(chan struct{}, 1)
@@ -264,8 +285,8 @@ func (s *BackgroundService) take() (backgroundRequest, bool) {
 	}
 	key := s.pendingOrder[index]
 	s.active[key] = s.pending[key].done
-	if key.machineID != "" && s.observationDone[key] == nil {
-		s.observationDone[key] = make(chan struct{})
+	if key.machineID != "" && s.observations[key].done == nil {
+		s.observations[key] = observationJob{done: make(chan struct{})}
 	}
 	s.pendingOrder = slices.Delete(s.pendingOrder, index, index+1)
 	pass := s.pending[key]

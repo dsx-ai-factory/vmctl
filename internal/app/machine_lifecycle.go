@@ -119,6 +119,12 @@ func (s machineApplication) list(ctx context.Context, request ListMachinesReques
 			machines[index].Disk = &observation
 		}
 	}
+	if s.config.MachineRetryCounts != nil {
+		counts := s.config.MachineRetryCounts()
+		for i := range machines {
+			machines[i].ReconcileFailures = counts[machines[i].ID]
+		}
+	}
 	return ListMachinesResponse{Machines: machines}, nil
 }
 

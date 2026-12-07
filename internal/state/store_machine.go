@@ -48,7 +48,7 @@ func (s *Store) MachineDesiredRevision(ctx context.Context, id string) (int64, e
 
 // RecordMachineReconciled stamps a completed observation while its machine claim is held.
 func (s *Store) RecordMachineReconciled(ctx context.Context, id string, revision int64) error {
-	return s.writeWithEvents(ctx, id, false, "record machine reconciliation", func(conn *sql.Conn) error {
+	return s.writeWithEvents(ctx, machineEvents{id: id}, "record machine reconciliation", func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, "UPDATE machines SET last_observed_state=state, last_reconciled_at=?, reconciled_revision=? WHERE id=? AND desired_revision=? AND force_stop_id IS NULL AND NOT EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)", formatTime(time.Now().UTC()), revision, id, revision)
 		if err != nil {
 			return err
@@ -293,6 +293,29 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 	return result, err
 }
 
+// SaveProbeObservation checks boot identity in the same transaction as the saved result.
+func (s *Store) SaveProbeObservation(ctx context.Context, id string, obs domain.ProbeObservation) error {
+	events := machineEvents{}
+	if obs.Kind == "readiness" {
+		events = machineEvents{id: id, readinessOnly: true}
+	}
+	return s.writeWithEvents(ctx, events, "record machine probe observation", func(conn *sql.Conn) error {
+		m, err := readMachineByID(ctx, conn, id)
+		if err != nil {
+			return err
+		}
+		if m.Runtime == nil || m.Runtime.BootID != obs.BootID {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "probe result is stale", Fields: []diagnostic.Field{{Label: "machine", Value: m.Name}, {Label: "probe", Value: obs.Kind}, {Label: "reason", Value: "machine runtime changed during the probe"}}, Hint: "run the probe again"}
+		}
+		if obs.Kind == "health" {
+			m.HealthObservation = &obs
+		} else {
+			m.ReadinessObservation = &obs
+		}
+		return syncMachineObservations(ctx, conn, m)
+	})
+}
+
 func (s *Store) Update(ctx context.Context, target string, update func(*domain.Machine) error) (domain.Machine, error) {
 	return s.updateMachineIntent(ctx, target, "", update)
 }
@@ -421,16 +444,20 @@ func (s *Store) MachinesByPublicationEndpoint(ctx context.Context, endpoint doma
 
 // MachineByID reads one exact machine without resolving names or ID prefixes.
 // Callers that already hold a canonical ID avoid hydrating the whole catalog.
+func readMachineByID(ctx context.Context, r sqlRunner, id string) (domain.Machine, error) {
+	machines, err := queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, id)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if len(machines) == 0 {
+		return domain.Machine{}, identifier.ErrNotFound
+	}
+	return machines[0], nil
+}
+
 func (s *Store) MachineByID(ctx context.Context, id string) (domain.Machine, error) {
 	machine, err := readStore(ctx, s, func(r sqlRunner) (domain.Machine, error) {
-		machines, err := queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, id)
-		if err != nil {
-			return domain.Machine{}, err
-		}
-		if len(machines) == 0 {
-			return domain.Machine{}, identifier.ErrNotFound
-		}
-		return machines[0], nil
+		return readMachineByID(ctx, r, id)
 	})
 	if err != nil {
 		return domain.Machine{}, resourceLookupError("machine", id, "ID", "ps -a", err)

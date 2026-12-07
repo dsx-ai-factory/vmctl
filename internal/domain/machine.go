@@ -55,6 +55,7 @@ func CanonicalNetbootProtocols(protocols []string) []string {
 }
 
 type Machine struct {
+	ReconcileFailures    int                `json:"reconcile_failures,omitempty"` // Daemon-local consecutive failures, populated by machine list.
 	QEMU                 *QEMURuntime       `json:"qemu,omitempty"`
 	Hardware             *pciplan.Layout    `json:"hardware,omitempty"`
 	ID                   string             `json:"id"`

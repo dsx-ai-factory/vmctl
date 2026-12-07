@@ -194,3 +194,51 @@ func TestWaitIgnoresMatchingSnapshotWithPendingWork(t *testing.T) {
 		})
 	}
 }
+
+func TestReadyWaitWakesOnCommittedProbeWithoutSweep(t *testing.T) {
+	s := MustNew(t.TempDir())
+	defer closeTestResource(t, s)
+	ctx := t.Context()
+	const id = "node"
+	if err := s.Add(ctx, domain.Machine{ID: id, Name: id, State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "gen", BootID: "current", Phase: domain.RuntimeRunning}}); err != nil {
+		t.Fatal(err)
+	}
+	revision, err := s.MachineDesiredRevision(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordMachineReconciled(ctx, id, revision); err != nil {
+		t.Fatal(err)
+	}
+	w, err := s.registerWait(ctx, id, "ready", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.removeWait(w)
+	probe := domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, BootID: "old", ObservedAt: time.Now().UTC()}
+	if err := s.SaveProbeObservation(ctx, id, probe); err == nil {
+		t.Fatal("accepted previous boot probe")
+	}
+	probe.BootID = "current"
+	probe.Kind = "health"
+	if err := s.SaveProbeObservation(ctx, id, probe); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.done:
+		t.Fatal("health or stale probe woke readiness waiter")
+	default:
+	}
+	probe.Kind = "readiness"
+	if err := s.SaveProbeObservation(ctx, id, probe); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.done:
+		if w.err != nil || w.result.Machine.ReadinessObservation.BootID != "current" {
+			t.Fatalf("unexpected readiness result: %+v %v", w.result, w.err)
+		}
+	default:
+		t.Fatal("committed readiness probe did not wake waiter")
+	}
+}

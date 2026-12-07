@@ -95,6 +95,7 @@ type CreateMachineResponse struct {
 // MachineServiceConfig supplies the named dependencies used to resolve and
 // execute machine intent.
 type MachineServiceConfig struct {
+	MachineRetryCounts        func() map[string]int
 	Wait                      WaitMachine
 	ActiveMachineDone         func(machineID string) <-chan struct{}
 	SetMachineType            func(context.Context, string, string) (domain.Machine, error)
