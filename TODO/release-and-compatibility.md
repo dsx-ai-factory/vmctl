@@ -11,7 +11,7 @@ Priority: HIGH
 
 ## Motivation
 
-The repository source reports `1.0.0-dev`, is licensed under MIT, defines
+The repository source reports `0.1.0-dev`, is licensed under MIT, defines
 the intended 1.x compatibility lifetime, embeds deterministic build identity,
 and can build checksummed amd64/arm64 archives with GitHub/Sigstore provenance
 attestations.

@@ -27,9 +27,18 @@ Read [AGENTS.md](../../../AGENTS.md) for Git and resource authorization,
    Read PR descriptions and relevant diffs to summarize user-visible changes,
    including upgrade instructions, deprecations, security fixes, and known
    limitations. Account for any direct commits that affect users.
+   For an initial release, prioritize setup, migration, and API status. Link
+   to the reference docs for individual features.
 3. Update [CHANGELOG.md](../../../CHANGELOG.md) for the requested version.
    Open the next Unreleased section above the version entry for both
    prereleases and final releases. Date the entry for a final release.
+4. Match the checkout development marker to the release's base version.
+   For example, `v0.1.0-alpha.1` uses `0.1.0-dev` for checkout builds.
+   Update `developmentVersion` in [buildinfo](../../../internal/buildinfo/info.go),
+   its [test](../../../internal/buildinfo/info_test.go), and any documentation
+   that quotes the previous marker. Release builds still report the exact
+   version from the tag without the leading `v`.
+5. Include the changelog and any marker updates in the release PR.
    Record the previous tag and reviewed commit in the changelog PR body so
    reviewers can verify the range. With authorization, open the PR and wait
    for it to merge.
