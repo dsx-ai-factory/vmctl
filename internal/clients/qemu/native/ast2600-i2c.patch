@@ -2,6 +2,10 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 QEMU 11.1.0 AST2600 I2C target receive support and regression test.
 This patch applies to QEMU source and retains its license.
+The receive path covers packet-buffer mode with RX DMA disabled. A parked
+receiver must arm the RX buffer before clearing packet done to acknowledge
+the sender. Raw byte-mode receive and inactive timeout recovery are outside
+the scope of this patch.
 
 --- a/hw/i2c/aspeed_i2c.c
 +++ b/hw/i2c/aspeed_i2c.c
@@ -228,7 +232,7 @@ This patch applies to QEMU source and retains its license.
     'ast2700-smc-test']
 --- /dev/null
 +++ b/tests/qtest/aspeed_i2c-target-test.c
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,84 @@
 +/*
 + * AST2600 multi-address target reception using the QEMU I2C echo device.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -238,6 +242,7 @@ This patch applies to QEMU source and retains its license.
 +
 +#define GLOBAL 0x1e78a000
 +#define BUS9   (GLOBAL + 0x500)
++#define BUS9_IRQ (110 + 9) /* AST2600 I2C SPI base plus bus index */
 +#define POOL9  (GLOBAL + 0xc00 + 9 * 32)
 +#define PKT_DONE (1U << 16)
 +#define SLOT3 (2U << 30)
@@ -259,9 +264,11 @@ This patch applies to QEMU source and retains its license.
 +{
 +    QTestState *s = qtest_init("-machine ast2600-evb "
 +                               "-device i2c-echo,bus=aspeed.i2c.bus.9,address=0x42");
++    qtest_irq_intercept_in(s, "/machine/soc/a7mpcore/gic");
 +    qtest_writel(s, GLOBAL + 0xc, 6);
 +    qtest_writel(s, BUS9, 3);
 +    qtest_writel(s, BUS9 + 0x40, 0xa00000);
++    qtest_writel(s, BUS9 + 0x10, PKT_DONE);
 +    qtest_writel(s, BUS9 + 0x20, PKT_DONE);
 +    qtest_writel(s, BUS9 + 0x28, TRIGGER);
 +
@@ -282,6 +289,23 @@ This patch applies to QEMU source and retains its license.
 +    qtest_writel(s, BUS9 + 0x28, TRIGGER | (1 << 7));
 +    qtest_writel(s, BUS9 + 0x24, PKT_DONE);
 +    wait_status(s, PKT_DONE | (1 << 4));
++    g_assert_cmphex(qtest_readl(s, BUS9 + 0x14) & PKT_DONE, ==, PKT_DONE);
++    g_assert_true(qtest_get_irq(s, BUS9_IRQ));
++
++    /* Mask both pending completions, then enable each without new traffic. */
++    qtest_writel(s, BUS9 + 0x10, 0);
++    g_assert_true(qtest_get_irq(s, BUS9_IRQ));
++    qtest_writel(s, BUS9 + 0x20, 0);
++    g_assert_false(qtest_get_irq(s, BUS9_IRQ));
++    qtest_writel(s, BUS9 + 0x10, PKT_DONE);
++    g_assert_true(qtest_get_irq(s, BUS9_IRQ));
++    qtest_writel(s, BUS9 + 0x20, PKT_DONE);
++
++    /* Acknowledge the controller first. The target still owns the line. */
++    qtest_writel(s, BUS9 + 0x14, PKT_DONE);
++    g_assert_true(qtest_get_irq(s, BUS9_IRQ));
++    qtest_writel(s, BUS9 + 0x24, PKT_DONE);
++    g_assert_false(qtest_get_irq(s, BUS9_IRQ));
 +    qtest_quit(s);
 +}
 +

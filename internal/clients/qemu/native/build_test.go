@@ -16,6 +16,16 @@ import (
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
+func TestBuildIDChangesWithAST2600Patch(t *testing.T) {
+	original := ast2600I2CPatch
+	t.Cleanup(func() { ast2600I2CPatch = original })
+	before := (Builder{}).BuildID()
+	ast2600I2CPatch += "\nchanged patch contents\n"
+	if (Builder{}).BuildID() == before {
+		t.Fatal("changing the AST2600 patch reused the native runtime build ID")
+	}
+}
+
 func TestQEMUVersionMatchesPinnedRecipes(t *testing.T) {
 	for name, script := range map[string]string{"prepare.sh": prepareScript, "build.sh": buildScript} {
 		if !strings.Contains(script, "qemu-"+QEMUVersion+".tar.xz") && !strings.Contains(script, "== "+QEMUVersion+" ]]") {
