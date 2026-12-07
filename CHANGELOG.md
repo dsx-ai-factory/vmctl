@@ -8,18 +8,42 @@ SPDX-License-Identifier: MIT
 All notable core product changes are recorded here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Examples demonstrate ways to build on `vm`; they are
-not part of the core compatibility promise.
+Examples demonstrate ways to build on `vm`. The
+[compatibility policy](docs/compatibility.md) defines the planned Version 1
+support contract.
 
-## [1.0.0] - Unreleased
+## [0.1.0-alpha.1] - Unreleased
+
+Initial alpha of the vmctl core CLI for evaluation and development. CLI
+behavior, file formats, and persisted state may change before 1.0.
 
 ### Added
 
+- [Portable stack checkpoints](docs/stack-checkpoints.md) capture VM execution,
+  writable disks, and supported device state for restore after teardown.
+  Checkpoints can be encrypted and transferred through OCI registries. Restore
+  requires the captured QEMU runtime and exact base image and device package
+  identities on the destination.
+- [Managed QEMU runtimes](docs/host-setup.md) can be built with
+  `vm host qemu-build` and activated from a verified runtime directory with
+  `vm host qemu-use`. The bundled build recipe pins QEMU 11.1.0, supports
+  USB redirection, and enables running-state checkpoints for NVMe disks.
+- A BlueField-3 BMC board profile for running AST2600 firmware under QEMU
+  software emulation, with configurable flash backing and onboard USB
+  attachments. Native device ports can also declare USB-only transport or
+  select between USB and PCI on supported boards.
 - Device packages can declare I²C targets on BlueField-3 BMC buses 0–15 and
   handle synchronous transfers, including repeated START reads. Stack planning
   and direct launches reject unsupported boards, invalid placement, and address
   conflicts with other targets or onboard peripherals.
-
+- Per-machine `boot_order` sets a default disk and network boot sequence.
+  BMC selections take precedence, and consuming a one-time selection restores
+  the default. Changes to the default apply on the next VM launch.
+- Root and named data volumes can select a Virtio or NVMe controller per
+  attachment. Omitting the controller keeps the Virtio default.
+- Stack format 1.0 preview. `vm stack validate` checks the schema and local
+  semantics, and `vm stack config` emits normalized YAML. Deploy with stack
+  formats 0.1 through 0.7.
 - `vm-bmc-virsh tpm-clear-on-reset power-target` stages a clear for the BMC's
   bound virtual TPM. The next cold start re-enables clearing with platform
   authorization, clears owner data, and preserves endorsement identity.
@@ -80,6 +104,8 @@ not part of the core compatibility promise.
 - Direct QEMU and network-anchor processes with strong persisted identities,
   daemon-start reconciliation, validated stale-worker pruning, and exact owned
   process teardown.
+- `reconciliation.interval` controls the daemon's background recovery
+  schedule and defaults to 30 seconds.
 - Crash-recoverable QEMU launch preparation that durably records pending
   runtime ownership before process creation and prunes incomplete launches
   after an interrupted worker.
@@ -122,6 +148,9 @@ not part of the core compatibility promise.
   checksum-verified Go toolchain matching `vm` for native device builds.
   `vm doctor` reports optional `cc` and `go` checks with the expected Go
   version.
+- Native firmware storage in the device SDK and authenticated BMC requests
+  to inspect, stage, and activate firmware for the bound host. Activation
+  requires the target to be stopped.
 - Optional guest host key verification: `ssh.strict-host-key-checking: true`
   in `.vm.cfg` makes `vm shell`, `vm cp`, and SSH command readiness probes
   verify guest host keys strictly against `ssh/identity.known_hosts` in the
@@ -185,18 +214,26 @@ not part of the core compatibility promise.
 
 ### Upgrade and compatibility
 
-- This is the first supported release, so no earlier stable version requires a
-  migration. State created by unreleased development revisions is not a
-  supported upgrade source.
+- This is the initial 0.x release. Start with a fresh state directory when
+  moving from a development build. Upgrades from development state are
+  unsupported.
 - For scripts that used `vm list` or `vm ls` to list every VM, use `vm ps -a`.
   Replace `vm destroy` with `vm rm`, `vm freeze`/`unfreeze` with
   `vm pause`/`unpause`, and `vm image delete` with `vm image rm` or `vm rmi`.
-- Later 1.x state upgrades are forward-only and create a verified owner-only
+- State schema upgrades are forward-only and create a verified owner-only
   SQLite rollback point before migration. Whole-state-directory recovery
   remains operator managed.
+- Restore checkpoints with the recorded QEMU version and build ID. Older
+  checkpoints with embedded device libraries must be recaptured. Existing
+  checkpoint-v1 OCI artifacts remain readable. Snapshots that span multiple
+  registry blobs use checkpoint-v2, with up to 4 GiB per blob.
 
 ### Fixed
 
+- Checkpoint restore resolves captured boot firmware by digest in the
+  destination cache, including when the original registry tag has moved.
+- Daemon-served CLI and BMC requests avoid synchronous recovery sweeps.
+  Startup, process-exit, and periodic recovery continue in the background.
 - `vm stack freeze` and `vm stack snapshot` accept an `--output` directory
   whose parent is a symlink to another directory or file system, and a stack
   deployed from a symlinked manifest. Before, the bundle was published and the
@@ -252,15 +289,15 @@ not part of the core compatibility promise.
 
 ### Security
 
-- No security fixes are carried from an earlier published version because
-  1.0.0 is the initial release. Vulnerability reporting follows `SECURITY.md`.
+- Security fixes for the alpha land on `main`. Report vulnerabilities through
+  NVIDIA Product Security. [Security policy](SECURITY.md)
 
 ### Known limitations
 
-- Automatic host dependency installation supports Debian and Ubuntu on amd64.
-- State upgrades are automatic and forward-only; 1.0 has no built-in backup or
-  restore command.
+- Automatic host dependency installation supports Debian and Ubuntu on amd64
+  and arm64. Arm64 runtime support is best effort.
+- Operators manage whole-state backups and restores outside `vm`.
 - Direct VM and network runtime processes stop on user-manager teardown and
   host reboot and are not restarted automatically; lingering preserves them
   only across ordinary logout.
-- Crash-safe replay of multi-effect BMC power requests is post-1.0 work.
+- Multi-effect BMC power requests lack crash-safe replay.
