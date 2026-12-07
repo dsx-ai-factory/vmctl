@@ -393,8 +393,11 @@ fails without replacing the active socket.
 ### Waiting for a machine
 
 `vm wait node --observed stopped --timeout 30s` attaches to the daemon and
-returns immediately if the last committed observation matches. Otherwise it
-waits for the first matching reconcile and prints that snapshot. The observed state can be `running`, `stopped`, or
+returns immediately if the last committed observation matches, the desired
+revision is acknowledged, and no boot or forced stop is pending. Otherwise it
+waits for the first matching reconcile and prints that snapshot. For example,
+a running observation from before an accepted reboot cannot satisfy a new
+wait immediately. The observed state can be `running`, `stopped`, or
 `frozen`. Use `--observed ready` to require a running snapshot with a
 healthy readiness observation from the same boot. Start the guest with its
 readiness probe enabled (for example, a stack with `wait_ready: true`).

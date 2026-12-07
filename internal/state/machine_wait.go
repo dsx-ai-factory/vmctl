@@ -50,10 +50,16 @@ func (s *Store) registerWait(ctx context.Context, target, observed, operation st
 			if w.checkOperation(ctx, current) {
 				return w.err
 			}
-		} else if machine.LastReconciledAt != nil && w.matches(&machine) {
-			w.result.Machine = &machine
-			close(w.done)
-			return nil
+		} else if machine.LastReconciledAt != nil && machine.BootIntent == nil && machine.ForceStopID == "" && w.matches(&machine) {
+			var settled bool
+			if err := current.QueryRowContext(ctx, "SELECT reconciled_revision = desired_revision FROM machines WHERE id=?", machine.ID).Scan(&settled); err != nil {
+				return stateReadError("check machine reconciliation revision for wait", err)
+			}
+			if settled {
+				w.result.Machine = &machine
+				close(w.done)
+				return nil
+			}
 		}
 		if s.waiters == nil {
 			s.waiters = make(map[*machineWait]struct{})

@@ -142,3 +142,55 @@ func TestWaitReadyRequiresHealthyObservationFromCurrentBoot(t *testing.T) {
 		t.Fatal("missed healthy probe")
 	}
 }
+
+func TestWaitIgnoresMatchingSnapshotWithPendingWork(t *testing.T) {
+	for _, pending := range []string{"none", "restart", "force-stop", "revision"} {
+		t.Run(pending, func(t *testing.T) {
+			ctx := t.Context()
+			s := MustNew(t.TempDir())
+			defer closeTestResource(t, s)
+			m := domain.Machine{ID: "node", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "gen", BootID: "boot", Phase: domain.RuntimeRunning}, ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", BootID: "boot", Status: domain.ProbeHealthy, ObservedAt: time.Now().UTC()}}
+			if err := s.Add(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+			revision, err := s.MachineDesiredRevision(ctx, m.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.RecordMachineReconciled(ctx, m.ID, revision); err != nil {
+				t.Fatal(err)
+			}
+			switch pending {
+			case "restart":
+				_, err = s.Update(ctx, m.ID, func(m *domain.Machine) error {
+					m.BootIntent = &domain.BootIntent{ID: "restart", Lifetime: domain.BootOnce, Option: domain.BootOption{Source: domain.BootDisk}, Force: true}
+					return nil
+				})
+			case "force-stop":
+				_, err = s.RequestForceStop(ctx, m.ID, "off")
+			case "revision":
+				_, err = s.Update(ctx, m.ID, func(m *domain.Machine) error { m.DesiredState = domain.MachineFrozen; return nil })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, observed := range []string{"running", "ready"} {
+				w, err := s.registerWait(ctx, m.ID, observed, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer s.removeWait(w)
+				select {
+				case <-w.done:
+					if pending != "none" || w.result.Machine == nil {
+						t.Errorf("%s returned a snapshot with %s pending", observed, pending)
+					}
+				default:
+					if pending == "none" {
+						t.Errorf("%s did not return settled snapshot", observed)
+					}
+				}
+			}
+		})
+	}
+}
