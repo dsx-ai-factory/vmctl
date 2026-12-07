@@ -9,9 +9,9 @@ Build and run local VM labs from YAML.
 
 Use the archive matching your Linux host architecture (`amd64` or `arm64`).
 Automatic installation supports Debian and Ubuntu on both architectures.
-The supported core runtime tier is amd64 with a systemd user manager; arm64
-runtime qualification remains best effort. Other Linux distributions require
-manual dependency setup. See the [host support policy](https://github.com/dsx-ai-factory/vmctl/blob/main/docs/compatibility.md#host-support).
+The supported core runtime tier is Debian or Ubuntu on amd64 with a systemd
+user manager. Arm64 runtime qualification remains best effort. Other Linux
+distributions require manual dependency setup. See the [host support policy](https://github.com/dsx-ai-factory/vmctl/blob/main/docs/compatibility.md#host-support).
 
 From the extracted archive directory, install the included binary and prepare
 your host. Run the user-service commands without `sudo`:

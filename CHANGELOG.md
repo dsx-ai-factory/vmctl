@@ -23,9 +23,10 @@ for native devices.
 ### Before running the alpha
 
 - **Start with fresh state.** Upgrades from development state are unsupported.
-  Keep your existing state directory for recovery. When `vm` migrates a recognized
-  database, it creates a SQLite rollback point. Back up the full state directory
-  separately to preserve images, disks, and keys. [State migrations](docs/state-migrations.md)
+  This alpha adds forward-only SQLite migrations for machine reconciliation and
+  power requests. Back up the full state directory before opening an existing
+  database. The automatic SQLite rollback point covers the database. A full
+  backup also preserves images, disks, and keys. [State migrations](docs/state-migrations.md)
 - **Refresh managed QEMU.** Rerun `sudo vm host setup --apply --native-devices`
   to rebuild a source-installed runtime. The AST2600 IPMB receive fix changes
   the QEMU build ID. If you use a prebuilt runtime, select one built from this
@@ -37,7 +38,8 @@ for native devices.
   embedded device libraries require recapture. [Checkpoint restore](docs/stack-checkpoints.md)
 - **Check host support.** Linux amd64 and arm64 archives are available. Automatic
   setup supports Debian and Ubuntu on both architectures. The supported runtime
-  tier is amd64 with a systemd user manager. Arm64 runtime support is best effort.
+  tier is Debian or Ubuntu on amd64 with a systemd user manager. Arm64 runtime
+  support is best effort.
   [Host support](docs/compatibility.md#host-support)
 
 ### API and format status
@@ -50,6 +52,9 @@ for native devices.
 - If you have development scripts, use `vm ps -a` for `vm list` or `vm ls`,
   `vm rm` for `vm destroy`, `vm pause` and `vm unpause` for `vm freeze` and
   `vm unfreeze`, and `vm image rm` for `vm image delete`.
+- Review scripts that read machine state. `vm wait` can wait for a committed
+  observation or a specific power operation. `vm inspect --no-wait` reads
+  the last committed snapshot immediately. [Daemon reconciliation](docs/runtime-daemon.md)
 
 ### Security
 
