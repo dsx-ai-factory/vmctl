@@ -18,10 +18,13 @@ state.
 
 ## Before tagging
 
-- Confirm `CHANGELOG.md` has a complete entry for the intended final version
-  with migrations, deprecations, security changes, and known limitations. A
-  prerelease may retain that entry as `Unreleased`; before the final tag, date
-  the entry and open a new `Unreleased` section above it.
+- Review the pull requests merged since the previous release tag and put the
+  user-visible changes, migrations, deprecations, security changes, and known
+  limitations in `CHANGELOG.md`. For a first release, review the history
+  through the proposed revision. Open an `Unreleased` section above the new
+  version entry for both prereleases and final releases. Date the entry for a
+  final release. Merge the changelog PR and confirm the resulting commit is
+  covered by the review before tagging it.
 - Confirm the [compatibility policy](docs/compatibility.md), supported host
   table, [security policy](SECURITY.md), README release status, and installation
   documentation are current.
@@ -52,11 +55,12 @@ The builder accepts all source identity as explicit input and never derives it
 from a mutable checkout:
 
 ```sh
+version=0.1.0-alpha.1
 revision=$(git rev-parse HEAD)
 source_epoch=$(git show -s --format=%ct "$revision")
 build_time=$(date -u -d "@$source_epoch" +%Y-%m-%dT%H:%M:%SZ)
-just release-build 1.0.0 "$revision" "$build_time" "$source_epoch"
-just release-check 1.0.0 "$revision"
+just release-build "$version" "$revision" "$build_time" "$source_epoch"
+just release-check "$version" "$revision"
 ```
 
 The output is two deterministic Linux archives and `SHA256SUMS` in `dist/`.
@@ -70,14 +74,16 @@ same bytes.
 Push an annotated `v<version>` tag only after the checklist passes. The release
 workflow repeats every core gate, derives build time from the tagged commit,
 builds amd64 and arm64 archives, verifies them, creates a signed GitHub/Sigstore
-provenance attestation from `SHA256SUMS`, and publishes the assets with generated
-release notes. No long-lived signing key is stored in this repository.
+provenance attestation from `SHA256SUMS`, and publishes the assets. The release
+page links to the changelog at the tag. No long-lived signing key is stored in
+this repository.
 
 Verify a downloaded archive with both mechanisms:
 
 ```sh
 sha256sum --check SHA256SUMS
-gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R nvidia-dev/vmctl
+version=0.1.0-alpha.1
+gh attestation verify "vm-${version}-linux-amd64.tar.gz" -R dsx-ai-factory/vmctl
 ```
 
 ## After publishing
@@ -86,13 +92,13 @@ gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R nvidia-dev/vmctl
   `vm version --format json`, `vm doctor`, daemon setup, image import, and a
   basic machine lifecycle. A physical host and a capability-faithful VM are
   equivalent for this check. Smoke-test the arm64 binary on a clean arm64
-  environment when available; that manual/best-effort host tier does not gate
-  1.0.
+  environment when available. That manual/best-effort host tier is
+  supplemental.
 - Confirm the GitHub release, tag, changelog, archive names, checksum, binary
   metadata, and attestation all identify the same version and revision.
-- For a final release, confirm the tagged changelog entry carries the release
-  date and a new `Unreleased` section is already open for subsequent
-  development.
+- Confirm the tagged changelog has an open `Unreleased` section for subsequent
+  development. For a final release, confirm the version entry carries the
+  release date.
 - Retain the required workflow results and release attestation. Manual L0
   functional and main-push L1 compatibility manifests remain useful supplemental
   evidence, not a release requirement.

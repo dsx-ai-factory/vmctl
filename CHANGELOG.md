@@ -12,7 +12,9 @@ Examples demonstrate ways to build on `vm`. The
 [compatibility policy](docs/compatibility.md) defines the planned Version 1
 support contract.
 
-## [0.1.0-alpha.1] - Unreleased
+## [Unreleased]
+
+## [0.1.0-alpha.1]
 
 Initial alpha of the vmctl core CLI for evaluation and development. CLI
 behavior, file formats, and persisted state may change before 1.0.
@@ -21,9 +23,10 @@ behavior, file formats, and persisted state may change before 1.0.
 
 - [Portable stack checkpoints](docs/stack-checkpoints.md) capture VM execution,
   writable disks, and supported device state for restore after teardown.
-  Checkpoints can be encrypted and transferred through OCI registries. Restore
-  requires the captured QEMU runtime and exact base image and device package
-  identities on the destination.
+  Checkpoints can be encrypted and transferred through OCI registries.
+  Transfers that span multiple blobs use checkpoint-v2, with up to 4 GiB per
+  blob. Restore requires the captured QEMU runtime and exact base image and
+  device package identities on the destination.
 - [Managed QEMU runtimes](docs/host-setup.md) can be built with
   `vm host qemu-build` and activated from a verified runtime directory with
   `vm host qemu-use`. The bundled build recipe pins QEMU 11.1.0, supports
@@ -41,6 +44,9 @@ behavior, file formats, and persisted state may change before 1.0.
   the default. Changes to the default apply on the next VM launch.
 - Root and named data volumes can select a Virtio or NVMe controller per
   attachment. Omitting the controller keeps the Virtio default.
+- Guest platform options include KVM or TCG acceleration, HugeTLB-backed
+  memory, primary-disk I/O tuning, and configurable SMBIOS identity. Stacks
+  can pass literal values and host environment references to guests.
 - Stack format 1.0 preview. `vm stack validate` checks the schema and local
   semantics, and `vm stack config` emits normalized YAML. Deploy with stack
   formats 0.1 through 0.7.
@@ -78,8 +84,8 @@ behavior, file formats, and persisted state may change before 1.0.
 - Managed passt egress and TCP or UDP port forwarding from a selected host
   address through the per-user daemon. The default listener uses loopback TCP.
 - Rootless flat L2 networks, explicit host exports, port publication, dynamic
-  NIC attachment, and guest-transparent two-host WireGuard/VXLAN pairing for
-  architecture-native lab placement.
+  NIC attachment, optional LLDP forwarding, and guest-transparent two-host
+  WireGuard/VXLAN pairing for architecture-native lab placement.
 - Versioned `.vmi` image artifacts with four-way OCI registry transfer,
   automatic 4-GiB payload chunking for large logical layers, and pull
   compatibility for retained registry-v1 and registry-v2 objects.
@@ -98,9 +104,6 @@ behavior, file formats, and persisted state may change before 1.0.
   across first-party source and documentation.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped
   HashiCorp APT repository for required Packer.
-- Host-safe unit, recovery, example-contract, race, vet, and build gates plus
-  direct-host L0 functional, main-push L1 host-compatibility, and manual
-  reusable-library acceptance suites.
 - Direct QEMU and network-anchor processes with strong persisted identities,
   daemon-start reconciliation, validated stale-worker pruning, and exact owned
   process teardown.
@@ -148,6 +151,8 @@ behavior, file formats, and persisted state may change before 1.0.
   checksum-verified Go toolchain matching `vm` for native device builds.
   `vm doctor` reports optional `cc` and `go` checks with the expected Go
   version.
+- Native PCIe device models can use Function Level Reset, 64-bit memory BARs,
+  MSI-X interrupts, Vital Product Data, and SR-IOV. [Device SDK interfaces](docs/device-interfaces.md)
 - Native firmware storage in the device SDK and authenticated BMC requests
   to inspect, stage, and activate firmware for the bound host. Activation
   requires the target to be stopped.
@@ -169,12 +174,6 @@ behavior, file formats, and persisted state may change before 1.0.
   such as a configuration image: they follow the primary disk in the boot
   order for that boot only, so a later guest reset does not fall through to
   them. Normal boots keep media out of the boot order.
-- Library test `bmc/companion-media` boots an inserted UEFI Shell CD once
-  through Redfish and checks, before any operating system starts, that
-  firmware connected the inserted configuration CD.
-- Library test `bmc/media-container-recreation` recreates the bmc-mock
-  container with both CDs inserted and checks that listing, replacing and
-  ejecting `ConfigCd` leave the `Cd` medium in place.
 
 ### CLI changes
 
@@ -207,10 +206,6 @@ behavior, file formats, and persisted state may change before 1.0.
 - **Use short or long flags.** Select a stack manifest with `--file` or `-f`.
   Image build, capture, pull, and import accept `--tag` or `-t`.
   Registry login accepts `--username` or `-u`.
-- **Test the CLI on AMD64 or ARM64.** The `deploy-vmctl-vm` skill selects
-  the development image for the host architecture. It configures the ARM64
-  guest for nested virtualization and checks guest access to KVM on both
-  architectures.
 
 ### Upgrade and compatibility
 
@@ -223,13 +218,20 @@ behavior, file formats, and persisted state may change before 1.0.
 - State schema upgrades are forward-only and create a verified owner-only
   SQLite rollback point before migration. Whole-state-directory recovery
   remains operator managed.
-- Restore checkpoints with the recorded QEMU version and build ID. Older
-  checkpoints with embedded device libraries must be recaptured. Existing
-  checkpoint-v1 OCI artifacts remain readable. Snapshots that span multiple
-  registry blobs use checkpoint-v2, with up to 4 GiB per blob.
+- Legacy checkpoints without a QEMU build ID can use a unique installed
+  build matching their recorded version. For device-less bundles without a
+  build ID, the `--allow-legacy-qemu-version` restore flag can try the active
+  runtime if its version differs. QEMU must still be able to load the saved
+  state. Checkpoints with embedded device libraries require recapture.
+  [Checkpoint compatibility](docs/host-setup.md#native-pci-device-runtime)
+- The AST2600 IPMB fix changes the native QEMU runtime build ID. Hosts using
+  the managed source build rebuild it on their next
+  `vm host setup --apply --native-devices`.
 
 ### Fixed
 
+- The native AST2600 I²C controller receives IPMB replies in packet-buffer
+  mode with RX DMA disabled, including replies to secondary target addresses.
 - Checkpoint restore resolves captured boot firmware by digest in the
   destination cache, including when the original registry tag has moved.
 - Daemon-served CLI and BMC requests avoid synchronous recovery sweeps.
@@ -265,8 +267,6 @@ behavior, file formats, and persisted state may change before 1.0.
   model instead of the synthetic `max` model, while images and stacks can opt
   into `max` or another required CPU expression. The Ubuntu 26.04 integration
   image pins `qemu64` for boot readiness.
-- Failed L1 compatibility runs retain bounded machine, console, cloud-init,
-  and network diagnostics before teardown.
 - QEMU no longer refuses to start a machine with a config drive, a NIC, and an
   inserted medium or data volume: volumes now follow every explicitly
   addressed PCI device, so automatic placement cannot take the NIC's slot.
