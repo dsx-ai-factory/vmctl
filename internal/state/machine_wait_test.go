@@ -230,6 +230,16 @@ func TestReadyWaitWakesOnCommittedProbeWithoutSweep(t *testing.T) {
 	default:
 	}
 	probe.Kind = "readiness"
+	probe.Status = domain.ProbeUnhealthy
+	if err := s.SaveProbeObservation(ctx, id, probe); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-w.done:
+		t.Fatal("unhealthy readiness woke waiter")
+	default:
+	}
+	probe.Status = domain.ProbeHealthy
 	if err := s.SaveProbeObservation(ctx, id, probe); err != nil {
 		t.Fatal(err)
 	}
@@ -240,5 +250,50 @@ func TestReadyWaitWakesOnCommittedProbeWithoutSweep(t *testing.T) {
 		}
 	default:
 		t.Fatal("committed readiness probe did not wake waiter")
+	}
+}
+
+func TestWaitHoldsHealthyProbeUntilDesiredRevisionAcknowledged(t *testing.T) {
+	s := MustNew(t.TempDir())
+	defer closeTestResource(t, s)
+	ctx := t.Context()
+	const id = "node"
+	if err := s.Add(ctx, domain.Machine{ID: id, Name: id, State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "gen", BootID: "current", Phase: domain.RuntimeRunning}}); err != nil {
+		t.Fatal(err)
+	}
+	var waits []*machineWait
+	for _, state := range []string{"running", "ready"} {
+		w, err := s.registerWait(ctx, id, state, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waits = append(waits, w)
+	}
+	if err := s.SaveProbeObservation(ctx, id, domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, BootID: "current", ObservedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range waits {
+		select {
+		case <-w.done:
+			t.Fatalf("probe woke %s before reconcile", w.observed)
+		default:
+		}
+	}
+	rev, err := s.MachineDesiredRevision(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RecordMachineReconciled(ctx, id, rev); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range waits {
+		select {
+		case <-w.done:
+			if w.err != nil || w.result.Machine.ID != id {
+				t.Fatalf("wait %s: %+v, %v", w.observed, w.result, w.err)
+			}
+		default:
+			t.Fatalf("ack did not wake %s", w.observed)
+		}
 	}
 }

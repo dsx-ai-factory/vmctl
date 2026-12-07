@@ -67,7 +67,7 @@ func (s machineApplication) inspect(ctx context.Context, request MachineTargetRe
 			case <-ctx.Done():
 				return MachineResponse{}, ctx.Err()
 			case <-timer.C:
-				return MachineResponse{}, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "timed out waiting for machine reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.ID}}, Hint: "use vm ps with the machine name to read its last known state", Cause: context.DeadlineExceeded}
+				return MachineResponse{}, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "timed out waiting for machine reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.ID}}, Hint: "use vm inspect --no-wait to read the last committed snapshot", Cause: context.DeadlineExceeded}
 			case <-done:
 				return s.inspectExact(ctx, MachineTargetRequest{Target: machine.ID})
 			}

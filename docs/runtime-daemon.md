@@ -395,7 +395,10 @@ fails without replacing the active socket.
 `vm wait node --observed stopped --timeout 30s` attaches to the daemon and
 returns immediately if the last committed observation matches, the desired
 revision is acknowledged, and no boot or forced stop is pending. Otherwise it
-waits for the first matching reconcile and prints that snapshot. For example,
+waits for a matching observation that meets the same conditions and prints
+that snapshot. If a boot completes while a newer desired revision is pending,
+an attached observer continues waiting. A waiter for the completed power
+operation ID can return at that commit. For example,
 a running observation from before an accepted reboot cannot satisfy a new
 wait immediately. The observed state can be `running`, `stopped`, or
 `frozen`. Use `--observed ready` to require a running snapshot with a

@@ -52,8 +52,16 @@ func (s transitionService) gracefulShutdown(ctx context.Context, m domain.Machin
 	default:
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime cannot be observed before forced shutdown", Fields: []diagnostic.Field{{Label: "machine", Value: m.ID}}}
 	}
-	if err != nil || !alive {
+	if err != nil {
 		return err
+	}
+	if !alive {
+		if cleaner, ok := s.Backend.(interface {
+			CleanupExitedRuntime(context.Context, domain.Machine) error
+		}); ok {
+			return cleaner.CleanupExitedRuntime(ctx, current)
+		}
+		return nil
 	}
 	killCtx, cancel := context.WithTimeout(ctx, s.config().ForcedShutdownTimeout)
 	defer cancel()

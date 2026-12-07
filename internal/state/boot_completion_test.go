@@ -72,6 +72,14 @@ func TestBootCompletionCommitsRequestAndSelectionAtomically(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			running, err := store.registerWait(t.Context(), "target", "running", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			operationWait, err := store.registerWait(t.Context(), "target", "", operation.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			_, err = store.CompleteBoot(t.Context(), "target", "intent", func(m *domain.Machine) error {
 				m.State = domain.MachineRunning
 				m.Runtime.Phase = domain.RuntimeRunning
@@ -105,6 +113,19 @@ func TestBootCompletionCommitsRequestAndSelectionAtomically(t *testing.T) {
 					t.Fatalf("partial commit: machine=%+v operation=%+v", m, op)
 				}
 			} else {
+				select {
+				case <-running.done:
+					t.Fatal("older boot woke a waiter with a newer revision pending")
+				default:
+				}
+				select {
+				case <-operationWait.done:
+					if operationWait.err != nil {
+						t.Fatal(operationWait.err)
+					}
+				default:
+					t.Fatal("completed operation failed to wake its waiter")
+				}
 				if ack != revision || m.LastReconciledAt == nil || m.DesiredState != domain.MachineFrozen {
 					t.Fatalf("completion ack=%d, want %d, machine=%+v", ack, revision, m)
 				}

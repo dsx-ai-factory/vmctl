@@ -5,6 +5,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/backend"
@@ -47,30 +48,42 @@ type PowerFailure struct {
 // Decide against the current runtime and its BMC owner in one transaction.
 // Shutdown may finish between broker admission and reserving the reboot.
 func (s MachineService) acceptForcedPowerRestart(ctx context.Context, target, generation, owner string) (domain.Machine, error) {
-	machine, err := s.store.UpdatePowerIntent(ctx, target, owner, func(m *domain.Machine) error {
-		if generation != "" && m.Runtime != nil && m.Runtime.Generation != generation && (m.BootIntent == nil || m.BootIntent.PowerOperationID != owner) {
-			return nil
-		}
-		if m.BootIntent != nil {
-			return applyBoot(m, bootEvent{Kind: bootIntentJoined, IntentID: m.BootIntent.ID, OperationID: owner, Force: true, Operation: "force restart"})
-		}
-		event := bootEvent{Kind: bootAcceptRestart, IntentID: owner, OperationID: owner, Force: true, ExpectedState: m.State, ExpectedRuntime: m.Runtime}
-		var options backend.StartOptions
-		if m.Runtime != nil {
-			options.Accelerator = m.Runtime.Accelerator
-		} else if generation != "" && m.State == domain.MachineStopped {
-			event.Kind = bootAcceptStart
-			event.Generation = generation
-		} else {
-			return invalid("restart", m, "running or frozen with a running runtime")
-		}
-		normalized, err := normalizedStartOptions(options)
-		if err != nil {
-			return err
-		}
-		event.Accelerator = normalized.Accelerator
-		return applyBoot(m, event)
-	})
+	claimNeeded := errors.New("pending force stop requires the machine claim")
+	reserve := func(target string, claimed bool) (domain.Machine, error) {
+		return s.store.UpdatePowerIntent(ctx, target, owner, func(m *domain.Machine) error {
+			// A pending stop can be superseded until its worker owns the claim.
+			// Never take the machine claim while holding this database transaction.
+			if m.ForceStopID != "" && !claimed {
+				return claimNeeded
+			}
+			if generation != "" && m.Runtime != nil && m.Runtime.Generation != generation && (m.BootIntent == nil || m.BootIntent.PowerOperationID != owner) {
+				return nil
+			}
+			if m.BootIntent != nil {
+				return applyBoot(m, bootEvent{Kind: bootIntentJoined, IntentID: m.BootIntent.ID, OperationID: owner, Force: true, Operation: "force restart"})
+			}
+			event := bootEvent{Kind: bootAcceptRestart, IntentID: owner, OperationID: owner, Force: true, ExpectedState: m.State, ExpectedRuntime: m.Runtime}
+			var options backend.StartOptions
+			if m.Runtime != nil {
+				options.Accelerator = m.Runtime.Accelerator
+			} else if generation != "" && m.State == domain.MachineStopped {
+				event.Kind = bootAcceptStart
+				event.Generation = generation
+			} else {
+				return invalid("restart", m, "running or frozen with a running runtime")
+			}
+			normalized, err := normalizedStartOptions(options)
+			if err != nil {
+				return err
+			}
+			event.Accelerator = normalized.Accelerator
+			return applyBoot(m, event)
+		})
+	}
+	machine, err := reserve(target, false)
+	if errors.Is(err, claimNeeded) {
+		machine, err = withExistingMachineOperationClaim(ctx, s.store, target, func(id string) (domain.Machine, error) { return reserve(id, true) })
+	}
 	if diagnostic.IsCode(err, diagnostic.CodeConflict) {
 		// The replacement boot may already have committed this operation.
 		op, readErr := s.store.PowerOperation(ctx, owner)

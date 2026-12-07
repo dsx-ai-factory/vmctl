@@ -17,9 +17,15 @@ import (
 // Hold the QMP command response and the guest-exit observation independently.
 type blockedShutdown struct {
 	*waitingControlBackend
+	cleaned      string
 	commandSent  chan struct{}
 	commandReply chan struct{}
 	waiting      chan struct{}
+}
+
+func (b *blockedShutdown) CleanupExitedRuntime(_ context.Context, m domain.Machine) error {
+	b.cleaned = m.Runtime.Generation
+	return nil
 }
 
 func (b *blockedShutdown) Stop(ctx context.Context, m domain.Machine) error {
@@ -124,6 +130,9 @@ func TestForceIntentWakesOnlyExitObservation(t *testing.T) {
 			kills := int32(1)
 			if test.exited {
 				kills = 0
+				if runtime.cleaned != "original" {
+					t.Fatalf("exited generation cleanup = %q", runtime.cleaned)
+				}
 			}
 			if m.State != want || m.DesiredState != want || m.ForceStopID != "" || m.BootIntent != nil || backend.kills.Load() != kills || backend.starts.Load() != starts {
 				t.Fatalf("after force: state=%s desired=%s stop=%q boot=%+v kills=%d starts=%d", m.State, m.DesiredState, m.ForceStopID, m.BootIntent, backend.kills.Load(), backend.starts.Load())
@@ -232,5 +241,53 @@ func TestBMCForceRestartReservesBootAfterOriginalExits(t *testing.T) {
 		if m.BootIntent == nil || m.BootIntent.ID != op.ID || m.BootIntent.OriginalGeneration != "original" || m.DesiredState != domain.MachineRunning {
 			t.Fatalf("reserved restart = %+v", m)
 		}
+	}
+}
+
+type blockedForceKill struct {
+	*waitingControlBackend
+	entered, release chan struct{}
+}
+
+func (b *blockedForceKill) Kill(ctx context.Context, m domain.Machine) error {
+	close(b.entered)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-b.release:
+		return b.waitingControlBackend.Kill(ctx, m)
+	}
+}
+
+func TestForceRestartWaitsForInFlightForceStop(t *testing.T) {
+	store, backend, _ := newWaitingControlService(t)
+	control := &blockedForceKill{backend, make(chan struct{}), make(chan struct{})}
+	service := NewMachineService(store, nil, control, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stop, err := store.RequestForceStop(ctx, "machine-id", "stop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := service.ApplyForceStop(ctx, "machine-id", stop); done <- err }()
+	waitControlEntered(t, control.entered)
+	op := domain.PowerOperation{ID: "restart", SourceBMCMachineID: "machine-id", TargetMachineID: "machine-id", Action: domain.PowerActionForceRestart, Status: domain.PowerOperationAccepted, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := store.AddPowerOperation(ctx, op); err != nil {
+		t.Fatal(err)
+	}
+	short, stopWait := context.WithTimeout(ctx, 100*time.Millisecond)
+	_, err = service.RequestPowerRestart(short, "node", true, "original", op.ID)
+	stopWait()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("restart while stop was executing = %v", err)
+	}
+	close(control.release)
+	if err := waitControlResult(t, done); err != nil {
+		t.Fatal(err)
+	}
+	m, err := service.RequestPowerRestart(ctx, "node", true, "original", op.ID)
+	if err != nil || m.BootIntent == nil || m.BootIntent.PowerOperationID != op.ID {
+		t.Fatalf("restart after stop = %+v, %v", m.BootIntent, err)
 	}
 }

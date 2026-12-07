@@ -50,8 +50,8 @@ func (s *Store) registerWait(ctx context.Context, target, observed, operation st
 			if w.checkOperation(ctx, current) {
 				return w.err
 			}
-		} else if machine.LastReconciledAt != nil && machine.BootIntent == nil && machine.ForceStopID == "" && w.matches(&machine) {
-			settled, err := waitRevisionSettled(ctx, current, machine.ID)
+		} else if w.matches(&machine) {
+			settled, err := waitSnapshotSettled(ctx, current, &machine)
 			if err != nil {
 				return err
 			}
@@ -74,9 +74,12 @@ func (s *Store) registerWait(ctx context.Context, target, observed, operation st
 	return w, nil
 }
 
-func waitRevisionSettled(ctx context.Context, db *sql.DB, id string) (bool, error) {
+func waitSnapshotSettled(ctx context.Context, db *sql.DB, m *domain.Machine) (bool, error) {
+	if m.LastReconciledAt == nil || m.BootIntent != nil || m.ForceStopID != "" {
+		return false, nil
+	}
 	var settled bool
-	if err := db.QueryRowContext(ctx, "SELECT reconciled_revision = desired_revision FROM machines WHERE id=?", id).Scan(&settled); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT reconciled_revision = desired_revision FROM machines WHERE id=?", m.ID).Scan(&settled); err != nil {
 		return false, stateReadError("check machine reconciliation revision for wait", err)
 	}
 	return settled, nil
@@ -109,6 +112,7 @@ func (w *machineWait) checkOperation(ctx context.Context, r sqlRunner) bool {
 // Called under the database lock, after COMMIT, before another writer can replace the snapshot.
 func (s *Store) notifyWaiters(ctx context.Context, db *sql.DB, events machineEvents) {
 	var snapshot *domain.Machine
+	var settled bool
 	var readErr error
 	for w := range s.waiters {
 		if w.operation != "" {
@@ -124,18 +128,11 @@ func (s *Store) notifyWaiters(ctx context.Context, db *sql.DB, events machineEve
 			var m domain.Machine
 			m, readErr = readMachineByID(ctx, db, events.id)
 			snapshot = &m
-			if readErr == nil && events.readinessOnly {
-				if m.LastReconciledAt == nil || m.BootIntent != nil || m.ForceStopID != "" {
-					return
-				}
-				var settled bool
-				settled, readErr = waitRevisionSettled(ctx, db, events.id)
-				if readErr == nil && !settled {
-					return
-				}
+			if readErr == nil {
+				settled, readErr = waitSnapshotSettled(ctx, db, snapshot)
 			}
 		}
-		if readErr == nil && !w.matches(snapshot) {
+		if readErr == nil && (!settled || !w.matches(snapshot)) {
 			continue
 		}
 		w.err = readErr

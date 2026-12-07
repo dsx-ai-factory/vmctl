@@ -192,7 +192,7 @@ func TestInspectBoundsWaitForUnfinishedJob(t *testing.T) {
 		ActiveMachineDone: func(string) <-chan struct{} { return active },
 	})
 	_, err := service.Inspect(t.Context(), MachineTargetRequest{Target: "node"})
-	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "timed out waiting for machine reconciliation\n  machine: node\n  hint: use vm ps with the machine name to read its last known state" {
+	if !errors.Is(err, context.DeadlineExceeded) || err.Error() != "timed out waiting for machine reconciliation\n  machine: node\n  hint: use vm inspect --no-wait to read the last committed snapshot" {
 		t.Fatalf("inspect error = %v", err)
 	}
 }

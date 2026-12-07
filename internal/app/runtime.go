@@ -429,13 +429,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stacks.Inspect = withRequestRecoveryPolicy(requestRecovery, stacks.Inspect, true)
 		system.Prune = withRequestRecovery(requestRecovery, system.Prune)
 
-		inspectExact := machines.InspectExact
-		machines.InspectExact = func(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
-			if err := requestRecovery.before(ctx, recoveryTargets{machines: []string{request.Target}, exact: true, skipTargetRecovery: true}); err != nil {
-				return MachineResponse{}, err
-			}
-			return inspectExact(ctx, request)
-		}
 		copyFilesRequest := machines.CopyFiles
 		machines.CopyFiles = func(ctx context.Context, request CopyMachineFilesRequest) error {
 			if err := requestRecovery.before(ctx, requestTargets(request)); err != nil {

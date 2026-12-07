@@ -500,7 +500,7 @@ func (c *CLI) machineCommands(listName string) []*urfavecli.Command {
 		c.daemonActions(leaf("machine-type", "select a versioned machine type for a stopped VM", "<machine> <type>", c.setMachineType)),
 		c.daemonActions(commandLeaf("wait", "wait for a machine observation or terminal power operation", "<machine>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.waitMachine(ctx, cmd.Args().Slice(), cmd.String("observed"), cmd.String("operation"), cmd.Duration("timeout"))
-		}, stringOption("observed", "", "match the current or next observation: running, stopped, frozen, or ready"), stringOption("operation", "", "wait for this power operation ID"), durationOption("timeout", 2*time.Minute, "maximum wait"))),
+		}, stringOption("observed", "", "wait for a settled machine observation: running, stopped, frozen, or ready"), stringOption("operation", "", "wait for this power operation ID"), durationOption("timeout", 2*time.Minute, "maximum wait"))),
 		c.daemonActions(commandLeaf("inspect", "show machine diagnostics", "<machine> [machine...]", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.inspect(ctx, cmd.Args().Slice(), cmd.String("format"), cmd.Bool("no-wait"))
 		}, outputFormatFlag("json"), boolOption("no-wait", "return the saved machine snapshot immediately"))),
