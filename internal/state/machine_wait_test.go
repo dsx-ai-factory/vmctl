@@ -39,7 +39,6 @@ func TestWaitRetainsFirstMatchingCommit(t *testing.T) {
 		}
 		return *m.LastReconciledAt
 	}
-	stamp("vm")
 	w, err := s.registerWait(ctx, "vm", "stopped", "")
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +56,7 @@ func TestWaitRetainsFirstMatchingCommit(t *testing.T) {
 	if _, err := s.Update(ctx, "vm", func(m *domain.Machine) error { m.State = domain.MachineRunning; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	stamp("vm")
+	runningAt := stamp("vm")
 	select {
 	case <-w.done:
 	default:
@@ -65,6 +64,16 @@ func TestWaitRetainsFirstMatchingCommit(t *testing.T) {
 	}
 	if w.err != nil || w.result.Machine.LastObservedState != domain.MachineStopped || !first.Equal(*w.result.Machine.LastReconciledAt) {
 		t.Fatalf("result %+v, err %v", w.result, w.err)
+	}
+	// No further reconciliation runs. The public wait must return this commit.
+	waitCtx, stopWait := context.WithTimeout(ctx, time.Second)
+	defer stopWait()
+	result, err := s.WaitMachine(waitCtx, "vm", "running", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Machine.LastObservedState != domain.MachineRunning || !runningAt.Equal(*result.Machine.LastReconciledAt) {
+		t.Fatalf("wrong existing observation: %+v", result.Machine)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()

@@ -46,8 +46,14 @@ func (s *Store) registerWait(ctx context.Context, target, observed, operation st
 			return stateReadError("resolve machine for wait", err)
 		}
 		w.id = machine.ID
-		if operation != "" && w.checkOperation(ctx, current) {
-			return w.err
+		if operation != "" {
+			if w.checkOperation(ctx, current) {
+				return w.err
+			}
+		} else if machine.LastReconciledAt != nil && w.matches(&machine) {
+			w.result.Machine = &machine
+			close(w.done)
+			return nil
 		}
 		if s.waiters == nil {
 			s.waiters = make(map[*machineWait]struct{})
