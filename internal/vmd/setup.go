@@ -6,19 +6,28 @@ package vmd
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"text/template"
 
 	"github.com/NVIDIA/vmctl/internal/action"
 	toolloginctl "github.com/NVIDIA/vmctl/internal/clients/loginctl"
 	toolsystemd "github.com/NVIDIA/vmctl/internal/clients/systemd"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/memlock"
 )
+
+//go:embed service.unit.tmpl
+var serviceUnitTemplate string
+
+var memlockUnitLine = regexp.MustCompile(`(?m)^StateDirectoryMode=0700\nLimitMEMLOCK=(infinity|[1-9][0-9]*[KMGT])\nKillMode=process\n`)
 
 const ServiceName = "vm-daemon.service"
 
@@ -73,12 +82,14 @@ type UninstallResult struct {
 }
 
 type SetupManager struct {
-	Systemd       toolsystemd.Client
-	Executable    func() (string, error)
-	UserConfigDir func() (string, error)
-	EffectiveUID  func() int
-	CurrentUser   func() (*user.User, error)
-	Loginctl      toolloginctl.Client
+	// SystemConfigRoot redirects host-managed configuration in isolated tests.
+	SystemConfigRoot string
+	Systemd          toolsystemd.Client
+	Executable       func() (string, error)
+	UserConfigDir    func() (string, error)
+	EffectiveUID     func() int
+	CurrentUser      func() (*user.User, error)
+	Loginctl         toolloginctl.Client
 }
 
 func NewSetupManager(systemd toolsystemd.Client) *SetupManager {
@@ -135,7 +146,13 @@ func (m *SetupManager) Install(ctx context.Context) (SetupResult, error) {
 	}); err != nil {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "user service directory cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: unitDirectory}}, Cause: err}
 	}
-	content, err := serviceUnit(path)
+	limitPath := filepath.Join(m.SystemConfigRoot, memlock.ConfigPath(m.effectiveUID()))
+	limitData, err := os.ReadFile(limitPath) // #nosec G304 -- fixed system configuration path keyed by numeric effective UID; SystemConfigRoot is an internal test seam, not user input
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "daemon locked-memory configuration cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: limitPath}}, Cause: err}
+	}
+	limit := strings.TrimSuffix(string(limitData), "\n")
+	content, err := serviceUnitWithMemlock(path, limit)
 	if err != nil {
 		return SetupResult{}, err
 	}
@@ -247,16 +264,33 @@ func (m *SetupManager) unitPath() (string, error) {
 	return filepath.Join(base, "systemd", "user", ServiceName), nil
 }
 
-func serviceUnit(executable string) (string, error) {
+func serviceUnit(executable string) (string, error) { return serviceUnitWithMemlock(executable, "") }
+
+func serviceUnitWithMemlock(executable, limit string) (string, error) {
+	canonical, _, err := memlock.Parse(limit)
+	if err != nil {
+		return "", err
+	}
 	quoted, err := quoteSystemdArgument(executable)
 	if err != nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm executable path cannot be represented in a user service", Fields: []diagnostic.Field{{Label: "received path", Value: executable}}, Cause: err}
 	}
-	return managedUnitMarker + serviceUnitPrefix + quoted + serviceUnitSuffix, nil
+	tmpl, err := template.New("vm-daemon.service").Parse(serviceUnitTemplate)
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "daemon service template cannot be parsed", Cause: err}
+	}
+	var output bytes.Buffer
+	if err := tmpl.Execute(&output, struct{ Executable, Memlock string }{quoted, canonical}); err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "daemon service template cannot be rendered", Cause: err}
+	}
+	return output.String(), nil
 }
 
 func isManagedUnit(content []byte) bool {
 	unit := string(content)
+	if len(memlockUnitLine.FindAllStringIndex(unit, -1)) == 1 {
+		unit = memlockUnitLine.ReplaceAllString(unit, "StateDirectoryMode=0700\nKillMode=process\n")
+	}
 	unit = strings.TrimPrefix(unit, managedUnitMarker)
 	return isManagedUnitShape(unit, serviceUnitPrefix, serviceUnitSuffix) ||
 		isManagedUnitShape(unit, serviceUnitPrefix, legacyServiceUnitSuffix) ||

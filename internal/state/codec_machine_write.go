@@ -149,6 +149,9 @@ func saveMachineTPM(ctx context.Context, r sqlRunner, machine domain.Machine, re
 }
 
 func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if err := syncPhysicalDevices(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := savePrimaryDiskAttachment(ctx, r, machine); err != nil {
 		return err
 	}

@@ -21,6 +21,7 @@ type HostDependenciesResponse struct{}
 type ConfigureHostDependencies func(context.Context, HostDependenciesRequest) (HostDependenciesResponse, error)
 
 type HostSetupRequest struct {
+	Memlock       string
 	Apply         bool
 	Development   bool
 	SkipDeps      bool
@@ -82,7 +83,7 @@ func NewHostService(config HostServiceConfig) HostService {
 	if config.SetupResolved != nil {
 		setup = func(ctx context.Context, request HostSetupRequest) (HostSetupResponse, error) {
 			options := host.SetupOptions{
-				Apply: request.Apply, Development: request.Development,
+				Apply: request.Apply, Development: request.Development, Memlock: request.Memlock,
 				SkipDeps: request.SkipDeps, BuildTools: request.BuildTools, UserID: request.UserID, NativeDevices: request.NativeDevices,
 				DeviceBuilds: request.DeviceBuilds, AcceptAll: request.AcceptAll,
 			}

@@ -508,3 +508,21 @@ func TestExplicitLegacyOverrideAcceptsMislabeledDeviceLessBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFreezeRejectsPassthroughBeforePause(t *testing.T) {
+	s, path, runtime := fixture(t)
+	if _, err := s.Store.Update(t.Context(), "one", func(m *domain.Machine) error {
+		m.PhysicalDevices = []domain.PhysicalDeviceAttachment{{Name: "gpu", HostPCIAddress: "0000:41:00.0"}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Freeze(t.Context(), "cluster", path)
+	want := "passthrough devices cannot be checkpointed\n  machine: one\n  hint: recreate the machine without passthrough attachments before taking a checkpoint"
+	if err == nil || err.Error() != want {
+		t.Fatalf("got %v; want %s", err, want)
+	}
+	if runtime.paused {
+		t.Fatal("paused before rejecting passthrough")
+	}
+}

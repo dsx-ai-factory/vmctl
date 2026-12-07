@@ -25,6 +25,14 @@ not part of the core compatibility promise.
   authorization, clears owner data, and preserves endorsement identity.
   Failures block startup with retry diagnostics. Stack snapshots preserve
   pending requests; restoring saved execution defers clearing until cold boot.
+
+- Stack PCI passthrough with scalar or grouped host functions, per-function guest
+  PCI placement, exclusive reservations, and reversible VFIO binding. The public
+  type is `passthrough` in legacy device formats and the 1.0 schema. Passthrough
+  checkpoints are rejected before pausing guests; live launches check the daemon's
+  memlock allowance against guest RAM. Host setup can configure per-user memlock.
+  State migrations 69–70 persist reservations and boot-scoped cleanup records.
+
 - `vm stack identity <stack> [--path | --public]` prints a known stack's guest
   SSH identity: the private key path, materialized from the state database
   when missing, and the OpenSSH public key. Key material is never printed.

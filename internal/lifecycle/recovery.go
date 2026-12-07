@@ -56,6 +56,7 @@ type RuntimeCleaner interface {
 type RestartReconciler func(context.Context, string) error
 
 type machineRecovery struct {
+	PCI          physicalPCIHost
 	Store        RecoveryStore
 	Network      network.Manager
 	Alive        RuntimeAlive
@@ -401,6 +402,9 @@ func (r machineRecovery) reconcileRunningRuntime(ctx context.Context, machineID 
 		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
+	if err := releasePhysicalDevices(ctx, r.Store, machine, r.PCI); err != nil {
+		return err
+	}
 	if r.Network != nil {
 		if err := r.Network.Release(ctx, recoveryRuntimeAttachment(machine.Runtime)); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "stage", Value: "release machine networking"}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: "inspect the machine and its network interfaces before retrying", Cause: err}
@@ -580,6 +584,9 @@ func (r machineRecovery) reconcilePendingRuntime(ctx context.Context, machineID 
 		}
 	}
 
+	if err := releasePhysicalDevices(ctx, r.Store, machine, r.PCI); err != nil {
+		return err
+	}
 	if r.Network != nil {
 		if err := r.Network.Release(ctx, recoveryRuntimeAttachment(machine.Runtime)); err != nil {
 			return &diagnostic.Error{
@@ -646,6 +653,7 @@ func (s MachineService) recovery() machineRecovery {
 	if discoverer, ok := s.transitions.Backend.(backend.RuntimeDiscoverer); ok {
 		recovery.Discover = discoverer
 	}
+	recovery.PCI = s.transitions.PCI
 	recovery.Restart = func(ctx context.Context, id string) error {
 		_, err := s.ReconcileRestart(ctx, id)
 		return err

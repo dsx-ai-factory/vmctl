@@ -425,3 +425,27 @@ examples:
       _lan:
         external: true
         name: shared-lan
+
+  - version: "1.0"
+    name: _passthrough_lab
+    devices:
+      _gpu:
+        type: passthrough
+        functions:
+          _graphics: {host_pci_address: "0000:41:00.0"}
+          _audio: {host_pci_address: "0000:41:00.1"}
+    machines:
+      _worker:
+        image: library/ubuntu-26.04-amd64:latest
+        accelerator: kvm
+        devices:
+          _gpu:
+            source: _gpu
+            functions:
+              _graphics: {pci_address: "0000:03:00.0"}
+              _audio: {pci_address: "0000:03:00.1"}
+          _nic:
+            device:
+              type: passthrough
+              host_pci_address: "0000:61:00.0"
+            pci_address: "0000:04:00.0"

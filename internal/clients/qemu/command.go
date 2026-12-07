@@ -198,11 +198,19 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-object", fmt.Sprintf("memory-backend-memfd,id=vm-ram,size=%dM,hugetlb=on,prealloc=on", request.MemoryMiB))
 	}
 	args = append(args, pciBusArguments(request.Hardware)...)
+	if len(request.PhysicalDevices) != 0 && selectedAcceleration != "kvm" {
+		return "", nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "physical PCI devices require KVM acceleration", Hint: "use the host architecture and accelerator: kvm on a host with usable KVM"}
+	}
 	nativeArgs, err := nativeDeviceArguments(request, qemuRuntime, guestISA, machineType)
 	if err != nil {
 		return "", nil, err
 	}
 	args = append(args, nativeArgs...)
+	physicalArgs, err := physicalDeviceArguments(request)
+	if err != nil {
+		return "", nil, err
+	}
+	args = append(args, physicalArgs...)
 	if request.SMBIOSManufacturer != "" || request.SMBIOSProduct != "" || request.SMBIOSSerial != "" {
 		systemSMBIOS := "type=1"
 		baseboardSMBIOS := "type=2"

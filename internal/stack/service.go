@@ -163,13 +163,14 @@ func (t UpTargets) Volume(name string) (domain.Volume, bool) {
 }
 
 type ResolvedMachine struct {
-	Spec         machinespec.ResolvedMachineSpec
-	Image        domain.Image
-	Accelerator  acceleration.Policy
-	WaitReady    bool
-	ReadyTimeout string
-	Devices      []domain.DeviceAttachment
-	Volumes      []domain.VolumeAttachment
+	Spec            machinespec.ResolvedMachineSpec
+	Image           domain.Image
+	Accelerator     acceleration.Policy
+	WaitReady       bool
+	ReadyTimeout    string
+	PhysicalDevices []domain.PhysicalDeviceAttachment
+	Devices         []domain.DeviceAttachment
+	Volumes         []domain.VolumeAttachment
 }
 
 type MachineResources struct {

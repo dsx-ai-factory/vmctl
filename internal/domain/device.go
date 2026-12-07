@@ -5,6 +5,7 @@ package domain
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
 	"github.com/NVIDIA/vmctl/pkg/device"
@@ -87,4 +88,26 @@ func (d VirtualDevice) AllowsOperation(port DevicePort, operation string) bool {
 	default:
 		return false
 	}
+}
+
+// PhysicalDeviceAttachment reserves one host PCI function for a machine.
+// RestoreUnbound and DriverOverride are a write-ahead record for VFIO cleanup.
+type PhysicalDeviceAttachment struct {
+	Name           string `json:"name"`
+	Source         string `json:"source"`
+	HostPCIAddress string `json:"host_pci_address"`
+	PCIAddress     string `json:"pci_address,omitempty"`
+	RestoreUnbound bool   `json:"-"`
+	RestoreBootID  string `json:"-"`
+	DriverOverride string `json:"-"`
+}
+
+// PCIGroup identifies the logical bundle encoded in a grouped attachment name.
+// Scalar attachments retain their existing independent placement behavior.
+func (d PhysicalDeviceAttachment) PCIGroup() string {
+	binding, _, grouped := strings.Cut(d.Name, "/")
+	if !grouped {
+		return ""
+	}
+	return "physical:" + binding
 }
