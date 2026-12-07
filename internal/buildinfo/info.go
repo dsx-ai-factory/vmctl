@@ -5,7 +5,7 @@ package buildinfo
 
 import "strings"
 
-const developmentVersion = "1.0.0-dev"
+const developmentVersion = "0.1.0-dev"
 
 var (
 	Version   = developmentVersion

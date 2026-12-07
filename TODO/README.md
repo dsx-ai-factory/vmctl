@@ -13,7 +13,7 @@ status, priority, dependencies, and the next decision.
 Completed work does not remain in this index. Its lasting behavior and
 verification requirements belong in the relevant contract under `docs/`.
 
-Checkout builds report `1.0.0-dev`, and release preparation is still active.
+Checkout builds report `0.1.0-dev`, and release preparation is still active.
 Do not create a release tag until the release row's acceptance criteria are
 satisfied; tagged builds replace the development marker with the exact release
 version.

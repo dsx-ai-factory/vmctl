@@ -9,11 +9,11 @@ This directory contains accepted product and engineering contracts. Runnable
 example-specific instructions stay beside their examples; active planning is
 tracked in project issues.
 
-Checkout builds print version `1.0.0-dev`, are MIT licensed, and have
-defined compatibility, artifact, and provenance contracts. Release builds
-replace that marker with the exact tag version. One prerelease revision must
-still complete clean-host qualification before publication; the remaining
-gates are tracked in project issues.
+Checkout builds report `0.1.0-dev`. Release builds report the exact tag
+version, including any prerelease suffix. The repository is MIT licensed and
+documents compatibility, artifacts, and provenance. One prerelease revision
+must still complete clean-host qualification before publication. The
+remaining gates are tracked in project issues.
 
 ## User documentation site
 
