@@ -9,11 +9,11 @@ This directory contains accepted product and engineering contracts. Runnable
 example-specific instructions stay beside their examples; active planning is
 tracked in project issues.
 
-Checkout builds print version `1.0.0-dev`, are MIT licensed, and have
-defined compatibility, artifact, and provenance contracts. Release builds
-replace that marker with the exact tag version. One prerelease revision must
-still complete clean-host qualification before publication; the remaining
-gates are tracked in project issues.
+Checkout builds report `0.1.0-dev`. Release builds report the exact tag
+version, including any prerelease suffix. The repository is MIT licensed and
+documents compatibility, artifacts, and provenance. One prerelease revision
+must still complete clean-host qualification before publication. The
+remaining gates are tracked in project issues.
 
 ## User documentation site
 
@@ -56,6 +56,8 @@ core checkout; the combined site and Fern integration live separately.
   device artifacts; [firmware packages](firmware-packages.md) covers boot firmware.
 - [Virtual media](virtual-media.md) and [BMC media boot once](bmc-media-boot-once.md)
   cover removable media and target-scoped boot selection.
+- [BMC TPM clear](bmc-tpm-clear.md) covers bound-host clear requests, cold-start
+  execution, retry diagnostics, and checkpoint preservation.
 - [Native devices prototype](native-devices.md) covers Go PCI models,
   VM-owned bindings, and authorized cross-host peers.
 - [Device interfaces](device-interfaces.md) covers declared register regions,

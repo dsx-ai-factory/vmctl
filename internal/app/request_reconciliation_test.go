@@ -67,8 +67,16 @@ func TestRequestsIsolateUnrelatedReconciliationFailures(t *testing.T) {
 					return err
 				},
 				"inspect exact machine": func() error {
-					_, err := runtime.Machines.InspectExact(t.Context(), MachineTargetRequest{Target: machine.ID})
-					return err
+					for _, target := range []string{machine.Name, machine.ID} {
+						response, err := runtime.Machines.InspectExact(t.Context(), MachineTargetRequest{Target: target})
+						if err != nil {
+							return err
+						}
+						if response.Machine.ID != machine.ID {
+							return fmt.Errorf("inspect %s returned %s", target, response.Machine.ID)
+						}
+					}
+					return nil
 				},
 				"list images":   func() error { _, err := runtime.Images.List(t.Context(), ListImagesRequest{}); return err },
 				"list networks": func() error { _, err := runtime.Networks.List(t.Context(), ListNetworksRequest{}); return err },
@@ -80,12 +88,12 @@ func TestRequestsIsolateUnrelatedReconciliationFailures(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					runtimeBackend.observations = 0
 					err := request()
-					targeted := name == "start machine" || name == "list stack"
+					targeted := name == "start machine" || !daemonRequest && name == "list stack"
 					if (err != nil) != targeted {
 						t.Fatalf("targeted=%t error=%v", targeted, err)
 					}
 					wantObservations := 1
-					if name == "inspect machine" || name == "inspect exact machine" {
+					if daemonRequest && name != "start machine" || name == "inspect machine" || name == "inspect exact machine" {
 						wantObservations = 0
 					}
 					if runtimeBackend.observations != wantObservations {

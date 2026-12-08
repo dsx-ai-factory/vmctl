@@ -52,7 +52,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	var state, createdAt string
 	err := row.Scan(
 		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
-		&machine.DiskPath, &machine.Arch,
+		&machine.DiskPath, &machine.Arch, &machine.BoardType,
 		&machine.MachineType, &machine.CPUModel, &machine.SMBIOSManufacturer, &machine.SMBIOSProduct, &machine.SMBIOSSerial, &machine.NICModel,
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
 		&allowEgress, &bootOnce, &machine.VsockCID,
@@ -76,9 +76,16 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	var identity sql.NullString
-	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime FROM machines WHERE id = ?`, machine.ID).Scan(&identity); err != nil {
+	var identity, reconciled sql.NullString
+	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime, CASE WHEN force_stop_id IS NOT NULL THEN 'stopped' ELSE COALESCE(desired_state,state) END, last_reconciled_at, COALESCE(last_observed_state,''), COALESCE(force_stop_id,''), desired_revision FROM machines WHERE id = ?`, machine.ID).Scan(&identity, &machine.DesiredState, &reconciled, &machine.LastObservedState, &machine.ForceStopID, &machine.DesiredRevision); err != nil {
 		return err
+	}
+	if reconciled.Valid {
+		at, err := parseTime(reconciled.String)
+		if err != nil {
+			return stateDecodeError(err)
+		}
+		machine.LastReconciledAt = &at
 	}
 	if err := decodeOptionalJSON(identity, &machine.QEMU); err != nil {
 		return stateDecodeError(fmt.Errorf("decode machine QEMU runtime: %w", err))
@@ -91,6 +98,12 @@ func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) e
 	}
 	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_hugetlb WHERE machine_id = ?)", machine.ID).Scan(&machine.HugetlbBacked); err != nil {
 		return fmt.Errorf("load machine HugeTLB setting: %w", err)
+	}
+	if err := loadMachineBootOrder(ctx, r, machine); err != nil {
+		return err
+	}
+	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_memory_merge_disabled WHERE machine_id = ?)", machine.ID).Scan(&machine.MemoryMergeDisabled); err != nil {
+		return fmt.Errorf("load machine memory merge setting: %w", err)
 	}
 	if err := loadMachineNetbootProtocols(ctx, r, machine); err != nil {
 		return err

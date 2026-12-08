@@ -114,9 +114,9 @@ child or close the command connection to trigger this cancellation.
 Once a boot intent has been durably accepted, disconnecting its caller ends
 only the foreground wait. Starts and restarts continue through background
 reconciliation until execution completes or explicit stop, deletion, or a
-superseding operation cancels them. A force request can interrupt a graceful
-control wait, then acquire the usual machine claim after bounded finalization;
-see [operation ordering](operations.md#machine-operations).
+superseding operation cancels them. During graceful shutdown, `vm kill` or a BMC force request wakes the
+exit observation. The machine owner checks the process generation and handles
+the forced stop under its existing claim. See [operation ordering](operations.md#machine-operations).
 
 QEMU and passt use the shared `internal/launch.Launch(ctx, Spec)` boundary.
 Each tool daemonizes itself; Vmctl does not create a per-VM systemd service.
@@ -162,21 +162,36 @@ unavailable state directory is reported as a recoverable warning and does not
 block unrelated directories. Startup reconciliation inventories saved
 resources and owner-controlled runtime generations for registered machines.
 
-Requests reconcile resources serially before executing their operation. Each pass
-first attempts unrelated resources, continuing after failures. It then reconciles
-the selected machine, stack, network, or media resource; failure in this stage
-stops the requested operation. Collection reads such as `vm image list` have no
-individual recovery target, so a broken stack cannot fail those commands.
-Each resource attempt uses the configured reconciliation timeout. Failed attempts
-are left for a later pass; requests do not run an indefinite retry loop.
+Daemon-served lifecycle requests recover their selected targets before executing
+the operation, without constructing an unrelated-resource inventory. A failure
+recovering a selected target stops the requested operation. Machine list and
+inspection requests, including `vm ps`, read saved state without synchronous
+recovery. A recently exited guest may therefore still be listed as running.
+Fresh disk observations requested by disk columns or JSON output do not perform
+lifecycle recovery or validate process liveness.
 
-Targeted `stack stop` treats its selected machines and their dependencies as fatal
-recovery targets. All anchor maintenance follows machine recovery, with attached
-networks treated as target dependencies. Anchor cleanup is
-skipped when machine recovery fails; selected anchors still receive fatal,
-read-only identity validation. Anchors referenced by configured or
+Daemon commands queue asynchronous process-watch refreshes before execution and
+after completion. A refresh checks saved process identities and requests machine
+recovery when it detects a missed exit, even if pidfd registration previously
+failed. A later `vm ps` can show the result before the periodic sweep runs; the
+current command does not wait for the refresh or recovery to finish. Repeating
+reads does not guarantee that the next response is current.
+
+Targeted `stack stop` recovers the selected machines and their owned media.
+Focused preflight validates network anchor identity for explicitly selected
+networks and links; selecting a machine does not automatically select its NIC
+networks for that validation. It does not reclaim network namespaces, since
+unrelated consumers may still be uncertain. Background recovery performs global
+machine discovery before anchor cleanup. Anchors referenced by configured or
 saved runtime NICs are retained while those machines exist, even if saved state
-says stopped.
+says stopped. Each recovery attempt uses the configured reconciliation timeout;
+requests do not run an indefinite retry loop.
+
+In-process callers outside daemon mode retain the broader synchronous recovery
+pass. It first attempts unrelated resources, continuing after failures, then
+recovers selected targets. Unrelated failures are logged at debug level;
+selected-target failures stop the operation. Diagnostic and repair operations
+retain their recovery exceptions.
 
 Machine inspection and logs skip target recovery so broken intent remains
 inspectable. Kill, force restart, machine deletion, and stack teardown also skip
@@ -188,16 +203,18 @@ before termination. Discovery or termination failures preserve storage. Stack
 teardown accepts `--force` before retrying its plan and uses these same machine
 cleanup paths. Teardown failures remain fatal.
 
-Unrelated request-reconciliation failures are recorded at debug level rather than
-shown as command warnings. Target recovery errors and operation errors are returned
-to the caller. Cancellation interrupts the pass. Recovery and requested mutations
-retain their resource claims and state validation, and never clear uncertain
-process identities merely to complete a pass.
+Target recovery errors and operation errors are returned to the caller.
+Cancellation interrupts recovery. Recovery and requested mutations retain their
+resource claims and state validation, and never clear uncertain process
+identities merely to complete a pass.
 
 Daemon maintenance also runs independently: startup queues registered state
 directories, process exits queue exact-machine recovery, and the runtime monitor
-schedules a full sweep every 30 seconds. Command completion queues another pass.
-Background failures are reported in daemon logs and do not become command errors.
+schedules full sweeps using each directory's `reconciliation.interval` (default
+`30s`). Command completion refreshes process watches without unconditionally
+queuing another full sweep. Background failures are reported in daemon logs and
+do not become command errors. See
+[Daemon reconciliation interval](project-config.md#daemon-reconciliation-interval).
 
 If a stopped machine has no saved runtime but its owner-controlled runtime
 directory contains exactly one matching live QEMU process with a complete
@@ -300,7 +317,7 @@ power-cycle requests are accepted only after their restart intent is durably
 committed; they do not wait for QEMU shutdown or replacement launch.
 
 Power inspection and synchronous actions call the typed machine application
-services directly. They share the daemon's state stores, foreground priority,
+services directly. They share the daemon's state stores,
 request deadlines, and runtime monitoring. Their error causes remain available
 to the broker, while guest responses retain the existing bounded diagnostic
 summaries.
@@ -313,8 +330,10 @@ fails and consumed only after a successful launch. When a restart is accepted,
 its current override is snapshotted in the durable boot intent. A later definition
 changes the following boot without changing the accepted restart. It is
 independent of the image's declarative `boot-once-network` setting and is not
-stack desired state. General libvirt definitions, persistent network boot,
-virtual media, and arbitrary boot devices remain outside this protocol.
+stack desired state. General libvirt definitions, persistent boot changes through
+this legacy protocol, virtual media, and arbitrary boot devices remain outside
+this protocol. The separate stack `boot_order` field supplies the default when
+no override applies; the legacy disk definition clears the override.
 
 Starts and restarts share durable boot recovery. Restarts first shut down the
 original runtime; their replacement follows the same launch path as a start.
@@ -323,6 +342,19 @@ accepted reservations, and `machine_runtimes` stores attempt identity and phase.
 The runtime monitor queues accepted work even before a process exists, and daemon
 startup resumes it after a crash. Request deadlines do not delete boot intent.
 See [boot-source protocol and migration](bmc-media-boot-once.md).
+
+### Declarative boot defaults
+
+A stack machine's optional `boot_order` supplies persistent device priority
+when no BMC selection applies. A BMC's one-time or persistent selection wins.
+The accepted boot intent snapshots the machine default independently of the
+BMC setting. Completion consumes only a matching one-time BMC selection, never
+the declarative default. For one-time boots, QEMU's initial firmware snapshot
+uses the selection, and boot indexes are restored before execution so subsequent
+guest resets use the default. Omitted defaults preserve existing boot behavior.
+Changing the stack default saves it for the next VM launch without restarting or
+recreating the guest. Current runtime boot indexes and accepted boot snapshots
+remain unchanged.
 
 ## Recovery
 
@@ -357,3 +389,28 @@ daemon so BMC power control and virtual media remain available.
 
 Only one daemon can hold a user's runtime lock. A second foreground instance
 fails without replacing the active socket.
+
+### Waiting for a machine
+
+`vm wait node --observed stopped --timeout 30s` attaches to the daemon and
+returns immediately if the last committed observation matches, the desired
+revision is acknowledged, and no boot or forced stop is pending. Otherwise it
+waits for a matching observation that meets the same conditions and prints
+that snapshot. If a boot completes while a newer desired revision is pending,
+an attached observer continues waiting. A waiter for the completed power
+operation ID can return at that commit. For example,
+a running observation from before an accepted reboot cannot satisfy a new
+wait immediately. The observed state can be `running`, `stopped`, or
+`frozen`. Use `--observed ready` to require a running snapshot with a
+healthy readiness observation from the same boot. Start the guest with its
+readiness probe enabled (for example, a stack with `wait_ready: true`).
+A successful readiness-probe write wakes matching waiters on a settled boot.
+Attaching a waiter neither runs a probe nor schedules a reconcile. Notifications
+are local to the daemon serving the state directory. Ordinary CLI commands use
+that daemon; changes through an independent store have no immediate wakeup
+guarantee. A later daemon reconciliation reads the persisted state.
+
+For a specific reboot, `vm wait node --operation <power-operation-id>`
+prints the terminal power operation, including its status and any failure.
+An already terminal operation returns immediately. Both forms produce JSON,
+default to a two-minute timeout, and end when the client disconnects.

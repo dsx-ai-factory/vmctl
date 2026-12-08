@@ -16,6 +16,16 @@ import (
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
+func TestBuildIDChangesWithAST2600Patch(t *testing.T) {
+	original := ast2600I2CPatch
+	t.Cleanup(func() { ast2600I2CPatch = original })
+	before := (Builder{}).BuildID()
+	ast2600I2CPatch += "\nchanged patch contents\n"
+	if (Builder{}).BuildID() == before {
+		t.Fatal("changing the AST2600 patch reused the native runtime build ID")
+	}
+}
+
 func TestQEMUVersionMatchesPinnedRecipes(t *testing.T) {
 	for name, script := range map[string]string{"prepare.sh": prepareScript, "build.sh": buildScript} {
 		if !strings.Contains(script, "qemu-"+QEMUVersion+".tar.xz") && !strings.Contains(script, "== "+QEMUVersion+" ]]") {
@@ -34,7 +44,7 @@ func TestBuildUsesEmbeddedSourcesAndCleansUpOnFailure(t *testing.T) {
 				t.Fatalf("build invocation = %#v", spec)
 			}
 			sourceDir = filepath.Dir(spec.Arguments[0])
-			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c"} {
+			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c", "ast2600-i2c.patch"} {
 				if data, err := os.ReadFile(filepath.Join(sourceDir, name)); err != nil || len(data) == 0 {
 					t.Fatalf("embedded %s = %d bytes, %v", name, len(data), err)
 				}
@@ -64,6 +74,12 @@ func TestVerifyBothGuestArchitecturesWithoutStartingGuests(t *testing.T) {
 	builder := Builder{Output: func(ctx context.Context, spec subprocess.Spec) ([]byte, error) {
 		if _, ok := ctx.Deadline(); !ok {
 			t.Fatal("missing deadline")
+		}
+		if reflect.DeepEqual(spec.Arguments, []string{"-machine", "none", "-device", "vmctl-i2c-target,help"}) {
+			return []byte("vmctl-i2c-target options: library config"), nil
+		}
+		if reflect.DeepEqual(spec.Arguments, []string{"-machine", "none", "-device", "vmctl-usb-endpoint,help"}) {
+			return []byte("vmctl-usb-endpoint options: library config socket"), nil
 		}
 		if !reflect.DeepEqual(spec.Arguments, []string{"-machine", "none", "-device", "vmctl-pci,help"}) {
 			t.Fatalf("probe = %#v", spec)
@@ -169,5 +185,27 @@ func TestManifestVersionIsCheckedForBothEmulators(t *testing.T) {
 	want := "QEMU runtime version does not match its manifest\n  executable: /runtime/bin/qemu-system-x86_64\n  expected version: 10.2.4\n  received version output: QEMU emulator version 11.1.0"
 	if err == nil || err.Error() != want {
 		t.Fatalf("version mismatch: %v", err)
+	}
+}
+
+func TestVerifyI2CFrontendRepairDiagnostic(t *testing.T) {
+	for _, output := range []string{"stock QEMU", "vmctl-i2c-target options: library", "config library"} {
+		t.Run(output, func(t *testing.T) {
+			builder := Builder{Output: func(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+				switch spec.Arguments[len(spec.Arguments)-1] {
+				case "vmctl-pci,help":
+					return []byte("vmctl-pci options: library config bar0-size"), nil
+				case "vmctl-usb-endpoint,help":
+					return []byte("vmctl-usb-endpoint options: socket"), nil
+				default:
+					return []byte(output), nil
+				}
+			}}
+			err := builder.Verify(t.Context(), "/runtime")
+			want := "native I2C frontend is unavailable\n  executable: /runtime/bin/qemu-system-x86_64\n  hint: rerun 'sudo vm host setup --apply --native-devices'"
+			if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("error = %v; want %s", err, want)
+			}
+		})
 	}
 }

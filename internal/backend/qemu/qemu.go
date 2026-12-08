@@ -304,6 +304,7 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 }
 
 func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) toolqemu.StartRequest {
+	boot := bootReservation(machine)
 	domain.NormalizeMachineNICs(&machine)
 	diskPath := machine.DiskPath
 	if diskPath == "" {
@@ -312,13 +313,15 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	request := toolqemu.StartRequest{
 		QEMU:     machine.QEMU,
 		Hardware: machine.Hardware,
-		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
+		ID:       machine.ID, Name: machine.Name, Architecture: machine.Arch, BoardType: machine.BoardType, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Disk: domain.DiskAttachment{Controller: machine.PrimaryDisk.Controller}, Firmware: machine.Firmware, NetbootProtocols: append([]string(nil), machine.NetbootProtocols...),
 		RestoreExecution: options.RestoreExecution, LeavePaused: options.LeavePaused,
-		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
+		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		// Lifecycle selects the request for this launch, including a reserved
 		// restart. The image default was already seeded at machine creation.
-		BootOnceNetwork: bootOption(machine).Source == domain.BootNetwork, BootPersistent: machine.BootIntent != nil && machine.BootIntent.Lifetime == domain.BootPersistent, VsockCID: machine.VsockCID,
+		BootOnceNetwork: boot.Option.Source == domain.BootNetwork,
+		BootPersistent:  boot.Lifetime == domain.BootPersistent,
+		BootOrder:       effectiveBootOrder(boot), ResetBootOrder: resetBootOrder(boot), VsockCID: machine.VsockCID,
 		GuestAgent: registeredProvider(machine, "guest-agent"), WaitForCloudInit: options.WaitForCloudInit,
 		Accelerator: options.Accelerator,
 		AllowEgress: attachment.AllowEgress,
@@ -327,8 +330,8 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		request.TPMStateDir = options.TPM.StateDirectory
 		request.TPMCADir = options.TPM.CertificateAuthorityDirectory
 	}
-	if bootOption(machine).Media != nil {
-		request.BootOnceVolumeID = bootOption(machine).Media.MediaID
+	if boot.Option.Media != nil {
+		request.BootOnceVolumeID = boot.Option.Media.MediaID
 		request.BootOnceNetwork = false
 	}
 	if machine.Runtime != nil {
@@ -603,6 +606,9 @@ func (b *Backend) transition(ctx context.Context, machine domain.Machine, desire
 	defer cancelObserve()
 	observed, observeErr := observedRuntimeState(observeCtx, client, target)
 	if observeErr == nil && observed == desired {
+		if desired == toolqemu.RuntimeStopped {
+			return b.CleanupExitedRuntime(observeCtx, machine)
+		}
 		return nil
 	}
 	primary := controlDiagnostic(machine, mutationErr, ctx)
@@ -610,6 +616,20 @@ func (b *Backend) transition(ctx context.Context, machine domain.Machine, desire
 		return diagnostic.WithRelated(primary, observeErr)
 	}
 	return primary
+}
+
+func (b *Backend) CleanupExitedRuntime(ctx context.Context, machine domain.Machine) error {
+	cleaner, ok := b.tool().(interface {
+		CleanupExitedRuntime(context.Context, toolqemu.Target) error
+	})
+	if !ok {
+		return nil
+	}
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return err
+	}
+	return cleaner.CleanupExitedRuntime(ctx, target)
 }
 
 func observedRuntimeState(ctx context.Context, client toolqemu.Client, target toolqemu.Target) (toolqemu.RuntimeState, error) {
@@ -1013,14 +1033,29 @@ func (b *Backend) ResumeBoot(ctx context.Context, machine domain.Machine, option
 	return nil
 }
 
-func bootOption(machine domain.Machine) domain.BootOption {
+func bootReservation(machine domain.Machine) domain.BootIntent {
 	if machine.BootIntent != nil {
-		return machine.BootIntent.Option
+		return *machine.BootIntent
 	}
-	if machine.BootSetting != nil {
-		return machine.BootSetting.Option
+	return bootselection.Reserve(machine, "")
+}
+
+func bootOption(machine domain.Machine) domain.BootOption {
+	return bootReservation(machine).Option
+}
+
+func effectiveBootOrder(intent domain.BootIntent) []string {
+	if intent.SettingID != "" {
+		return nil
 	}
-	return domain.BootOption{Source: domain.BootDisk}
+	return append([]string(nil), intent.DefaultBootOrder...)
+}
+
+func resetBootOrder(intent domain.BootIntent) []string {
+	if intent.Lifetime != domain.BootOnce {
+		return nil
+	}
+	return append([]string(nil), intent.DefaultBootOrder...)
 }
 
 // ReconcileTransport runs under the machine claim after process observation.

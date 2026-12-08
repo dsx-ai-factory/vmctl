@@ -283,6 +283,9 @@ examples:
           serial: LAB001
           x-metadata: {_asset: _server}
         firmware: ./firmware.fd
+        boot_order:
+          - source: network
+          - source: disk
         netboot:
           protocols: [http]
           x-metadata: {_purpose: http-boot}
@@ -291,6 +294,7 @@ examples:
         cpus: 2
         memory_mib: 2048
         hugetlb_backed: false
+        memory_merge: true
         max_nic_slots: 8
         nics:
           _primary:
@@ -358,6 +362,22 @@ examples:
       _db:
         image: demo/database:latest
     x-metadata: {_owner: _lab_team, _tags: [demo, frontend]}
+
+  - version: "1.0"
+    devices:
+      board-fru:
+        image: registry.example/devices/board-fru:1
+        parameters: {serial: "LAB-001"}
+    machines:
+      bmc:
+        devices:
+          inventory: {source: board-fru, port: eeprom}
+        board:
+          type: bluefield3-bmc
+          options:
+            fmc-model: mx66u51235f
+        image: demo/bmc-writable-flash:latest
+        firmware: ./bluefield3.mtd
 
   - version: "1.0"
     machines:

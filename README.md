@@ -17,7 +17,7 @@ Start with one Ubuntu VM running nginx. [Host setup](docs/user/installation.md)
 walks through installation and checks readiness with `vm doctor`.
 
 ```sh
-git clone https://github.com/nvidia-dev/vmctl.git
+git clone https://github.com/dsx-ai-factory/vmctl.git
 cd vmctl
 mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/vm" ./cmd/vm

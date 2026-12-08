@@ -14,7 +14,7 @@ If `vm` is already installed, proceed to host setup. To build from source,
 install Git and Go 1.26 or newer, then run:
 
 ```sh
-git clone https://github.com/NVIDIA-dev/vmctl.git
+git clone https://github.com/dsx-ai-factory/vmctl.git
 cd vmctl
 mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/vm" ./cmd/vm

@@ -26,15 +26,19 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 
 // insertMachineRow writes only the machines row; child tables hold the rest.
 func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
-	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	desired := machine.DesiredState
+	if desired == "" {
+		desired = machine.State
+	}
+	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`, desired_state) VALUES (
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
-		machine.DiskPath, machine.Arch,
+		machine.DiskPath, machine.Arch, machine.BoardType,
 		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath,
+		machine.ConfigDrivePath, nullString(string(desired)),
 	)
 	if err != nil {
 		return err
@@ -43,6 +47,12 @@ func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 		return err
 	}
 	if err := saveMachineNetbootProtocols(ctx, r, machine, false); err != nil {
+		return err
+	}
+	if err := saveMachineBootOrder(ctx, r, machine, false); err != nil {
+		return err
+	}
+	if err := saveMachineMemoryMerge(ctx, r, machine, false); err != nil {
 		return err
 	}
 	return saveMachineTPM(ctx, r, machine, false)
@@ -54,17 +64,17 @@ func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 	}
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
 name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
-arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
+arch = ?, board_type = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
 memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
-stack = ?, config_drive_path = ?
+stack = ?, config_drive_path = ?, force_stop_id = ?, desired_state = COALESCE(NULLIF(?,''),desired_state,NULLIF(state,''))
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
-		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
+		machine.DiskPath, machine.Arch, machine.BoardType, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.ID,
+		machine.ConfigDrivePath, nullString(machine.ForceStopID), machine.DesiredState, machine.ID,
 	)
 	if err != nil {
 		return err
@@ -82,6 +92,12 @@ WHERE id = ?`,
 	if err := saveMachineNetbootProtocols(ctx, r, machine, true); err != nil {
 		return err
 	}
+	if err := saveMachineBootOrder(ctx, r, machine, true); err != nil {
+		return err
+	}
+	if err := saveMachineMemoryMerge(ctx, r, machine, true); err != nil {
+		return err
+	}
 	return saveMachineTPM(ctx, r, machine, true)
 }
 
@@ -97,6 +113,24 @@ func saveMachineNetbootProtocols(ctx context.Context, r sqlRunner, machine domai
 		if _, err := r.ExecContext(ctx, "INSERT INTO machine_netboot_protocols (machine_id, protocol) VALUES (?, ?)", machine.ID, protocol); err != nil {
 			return fmt.Errorf("save machine netboot protocols: %w", err)
 		}
+	}
+	return nil
+}
+
+// saveMachineMemoryMerge stores whether the machine opts out of QEMU memory
+// merging. A new machine has no setting to replace: deleting a machine row
+// cascades it.
+func saveMachineMemoryMerge(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
+	if replace {
+		if _, err := r.ExecContext(ctx, "DELETE FROM machine_memory_merge_disabled WHERE machine_id = ?", machine.ID); err != nil {
+			return fmt.Errorf("remove machine memory merge setting: %w", err)
+		}
+	}
+	if !machine.MemoryMergeDisabled {
+		return nil
+	}
+	if _, err := r.ExecContext(ctx, "INSERT INTO machine_memory_merge_disabled (machine_id) VALUES (?)", machine.ID); err != nil {
+		return fmt.Errorf("save machine memory merge setting: %w", err)
 	}
 	return nil
 }

@@ -99,6 +99,40 @@ func TestNewTPMGetsCertificatesOnce(t *testing.T) {
 	}
 }
 
+type directorySetupRunner struct {
+	*swtpmSetupRunner
+	directory string
+	stateArg  string
+}
+
+func (r *directorySetupRunner) RunInDirectory(ctx context.Context, directory, name string, files []*os.File, args ...string) error {
+	r.directory = directory
+	args = append([]string(nil), args...)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--tpmstate" {
+			r.stateArg = args[i+1]
+			args[i+1] = filepath.Join(directory, args[i+1])
+		}
+	}
+	return r.Run(ctx, name, files, args...)
+}
+
+func TestManufactureTPMWithCommaStatePath(t *testing.T) {
+	state, ca, config := newTPMFixture(t)
+	state += ",with-comma"
+	runner := &directorySetupRunner{swtpmSetupRunner: &swtpmSetupRunner{}}
+	if err := manufactureTPM(t.Context(), runner, state, ca, config); err != nil {
+		t.Fatal(err)
+	}
+	if runner.directory != state+tpmStagingSuffix || runner.stateArg != "." {
+		t.Fatalf("unsafe TPM setup directory=%q state argument=%q", runner.directory, runner.stateArg)
+	}
+	assertManufactured(t, state)
+	if err := manufactureTPM(t.Context(), runner, state, ca, config); err != nil || len(runner.calls) != 1 {
+		t.Fatalf("existing TPM manufactured again: calls=%v error=%v", runner.calls, err)
+	}
+}
+
 // swtpmSetupRunner stands in for swtpm_setup and its swtpm-localca
 // certificate tool. Like swtpm_setup, it writes the TPM state file before the
 // certificate tool runs. interrupt fails the certificate step right after
@@ -826,7 +860,7 @@ func TestManufactureTPMReportsSetupStderrAndPreservesCause(t *testing.T) {
 // TPM state lock and deleting the machine does not remove state it may still
 // write.
 func TestStopAndKillStopTheRecordedTPMEmulator(t *testing.T) {
-	for _, operation := range []string{"stop", "kill"} {
+	for _, operation := range []string{"stop", "kill", "already exited"} {
 		t.Run(operation, func(t *testing.T) {
 			directory, request, runtime, config := newTPMStartFixture(t)
 			runner := &swtpmDaemonRunner{t: t}
@@ -840,6 +874,8 @@ func TestStopAndKillStopTheRecordedTPMEmulator(t *testing.T) {
 			stop := client.Stop
 			if operation == "kill" {
 				stop = client.Kill
+			} else if operation == "already exited" {
+				stop = client.CleanupExitedRuntime
 			}
 			if err := stop(t.Context(), target); err != nil {
 				t.Fatal(err)

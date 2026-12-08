@@ -9,8 +9,8 @@ import (
 )
 
 func TestDevelopmentVersionIsPrerelease(t *testing.T) {
-	if developmentVersion != "1.0.0-dev" {
-		t.Fatalf("developmentVersion = %q, want %q", developmentVersion, "1.0.0-dev")
+	if developmentVersion != "0.1.0-dev" {
+		t.Fatalf("developmentVersion = %q, want %q", developmentVersion, "0.1.0-dev")
 	}
 	if !strings.Contains(developmentVersion, "-") {
 		t.Fatalf("developmentVersion = %q, want a semantic-version prerelease", developmentVersion)

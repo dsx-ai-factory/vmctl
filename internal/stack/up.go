@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/acceleration"
@@ -218,8 +219,10 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		}
 		expected := resolved.Spec
 		expected.NICs = append([]domain.MachineNIC(nil), target.existing.NICs...)
+		expected.BootOrder = slices.Clone(target.existing.BootOrder)
 		expected.CPUs = target.existing.CPUs
 		expected.HugetlbBacked = target.existing.HugetlbBacked
+		expected.MemoryMergeDisabled = target.existing.MemoryMergeDisabled
 		expected.TPM = target.existing.TPM
 		expected.MemoryMiB = target.existing.MemoryMiB
 		expected.MachineType = target.existing.MachineType
@@ -363,6 +366,13 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 				expected := lifecycle.StackMachineHardware{Devices: updatedDeviceAttachments(target.existing.Devices, request.DeviceUpdates), Volumes: target.existing.Volumes, NICs: target.existing.NICs}
 				desired := lifecycle.StackMachineHardware{Devices: resolved.Devices, Volumes: resolved.Volumes, NICs: plan.desired}
 				machine, err = hardwareRuntime.UpdateMachineHardware(ctx, target.ID, config.Name, expected, desired)
+				if err != nil {
+					return result, err
+				}
+				changed = true
+			}
+			if !slices.Equal(target.existing.BootOrder, resolved.Spec.BootOrder) {
+				machine, err = s.Runtime.UpdateMachineBootOrder(ctx, target.ID, config.Name, target.existing.BootOrder, resolved.Spec.BootOrder)
 				if err != nil {
 					return result, err
 				}
@@ -554,8 +564,8 @@ type stackMachineResourcePlan struct {
 
 func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineResourcePlan, error) {
 	plan := stackMachineResourcePlan{
-		expected: MachineResources{QEMU: machine.QEMU, MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, TPM: machine.TPM},
-		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked, TPM: spec.TPM},
+		expected: MachineResources{QEMU: machine.QEMU, MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, TPM: machine.TPM},
+		desired:  MachineResources{MachineType: spec.MachineType, CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked, MemoryMergeDisabled: spec.MemoryMergeDisabled, TPM: spec.TPM},
 	}
 	plan.desired.QEMU = machine.QEMU
 	if spec.Platform != nil {
@@ -567,12 +577,16 @@ func planStackMachineResources(spec machinespec.ResolvedMachineSpec, machine dom
 	for _, field := range machinespec.MachineDifferences(withoutNICChange, machine) {
 		switch stackDiffEffectForMachineField(field) {
 		case stackDiffRestart:
-			if field != machinespec.FieldHugetlbBacked && field != machinespec.FieldTPM && field != machinespec.FieldCPUs && field != machinespec.FieldMemory && field != machinespec.FieldMachineType {
+			if field != machinespec.FieldHugetlbBacked && field != machinespec.FieldMemoryMerge && field != machinespec.FieldTPM && field != machinespec.FieldCPUs && field != machinespec.FieldMemory && field != machinespec.FieldMachineType {
 				return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("restart-mutable field %q has no stack reconciler", field))
 			}
 		case stackDiffRecreate:
 			return stackMachineResourcePlan{}, machineChanged(machine.Name, machineDriftLabel(field))
-		case stackDiffNone, stackDiffReconcile:
+		case stackDiffReconcile:
+			if field != machinespec.FieldBootOrder {
+				return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("reconcile-mutable field %q has no stack reconciler", field))
+			}
+		case stackDiffNone:
 			return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("machine field %q has incompatible stack diff effect %q", field, stackDiffEffectForMachineField(field)))
 		default:
 			return stackMachineResourcePlan{}, invalidStackOperation(fmt.Sprintf("machine field %q has an unknown stack diff effect", field))

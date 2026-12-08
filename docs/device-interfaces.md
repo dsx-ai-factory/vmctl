@@ -5,7 +5,7 @@ SPDX-License-Identifier: MIT
 
 # Device setup and attachment
 
-A native device declares each port's PCI interface with `native.RegisterSetup`.
+A native device declares its port interfaces with `native.RegisterSetup`.
 The same declarations produce the package's interface descriptor when
 `vm device package build` runs the device's `main`, and create a fresh model for each
 runtime attachment. `Attach()` validates and
@@ -455,3 +455,93 @@ to its callback and validates the resulting interface before runtime work starts
 The optional ABI 2 extensions are `VMDeviceOpenVF`, `VMDeviceReady`, and
 `VMDeviceVFCapacity`; VFs use the existing BAR, MSI-X, reset and close callbacks.
 Rebuild packages and frontends using these features with the current SDK.
+
+## USB native ports
+
+A package can declare a USB-only port by calling `Setup.USBEndpoint()` and
+then `Setup.Attach()`. For a port with a default PCI function, call
+`Setup.USBEndpointWhen("select_usb")` alongside the normal PCI declarations.
+Use the same declaration during discovery and runtime. The package chooses
+the parameter name. An omitted selector or a value of `"false"` selects PCI.
+A value of `"true"` selects USB. Omit `pci_address` on a USB attachment.
+
+The USB library exports two functions using the host C ABI:
+
+```c
+uint64_t VMDeviceOpenUSB1(char *config, char *socket, char *error, uint32_t capacity);
+void VMDeviceCloseUSB1(uint64_t handle);
+```
+
+Open consumes the launch configuration synchronously, connects to the supplied
+Unix socket as a usbredir peripheral, starts its worker, and returns a nonzero
+handle. On failure, release partial resources, write a bounded error message
+and return zero. A Go package can use `native.OpenUSBServices` to open the
+attachment's peer and VM services. Close stops and joins the worker and
+releases those services. No DPU or peer VM needs to be running for enumeration.
+
+On q35 and virt, vmctl provisions one xHCI controller per four peripherals.
+The controller occupies a PCI slot. Each peripheral attaches to its USB bus.
+The usbredir implementation must support xHCI negotiation, including 64-bit
+packet IDs, 32-bit bulk lengths and endpoint maximum packet sizes.
+
+## I²C targets
+
+A custom device declares its bus and 7-bit address in its registered port setup:
+`s.I2CTarget(2, 0x50, handler)`, followed by `s.Attach()`. The package descriptor
+records `"i2c": {"bus": 2, "address": 80}` on that port. Instance parameters
+may change the data served by the handler, but the declared placement must
+match the descriptor generated during the build.
+
+The machine selects this port using the ordinary binding:
+
+```yaml
+devices:
+  inventory:
+    source: board-fru
+    port: eeprom
+```
+
+The initial backend exposes the BlueField-3 BMC profile's AST2600 buses 0–15.
+Planning rejects unsupported boards, duplicate targets, addresses occupied by
+onboard peripherals, and PCI addresses on I²C bindings. Valid target addresses
+are 0x08–0x77. The onboard EEPROM at bus 7/address 0x50 and sensor at
+bus 8/address 0x4d are reserved and cannot be replaced by package targets.
+To use the same model at multiple addresses, declare a separate port for each
+placement or build separate packages. Targets can optionally return a controller
+write through `device.I2CResponder`, as described below. Alert signaling is
+unsupported.
+
+Implement `device.I2CHandler` with synchronous, nonblocking callbacks. They run
+on QEMU's guest thread, so a slow handler stalls BMC execution. Avoid blocking
+I/O or waiting for workers in these callbacks:
+
+| Callback | Meaning |
+| --- | --- |
+| `Start(read bool) bool` | START or repeated START. True acknowledges the address. |
+| `Write(value byte) bool` | Controller writes one byte. True acknowledges it. |
+| `Read() byte` | Return the next byte to the controller. |
+| `NACK()` | Controller NACKed a received byte. |
+| `Stop()` | Transfer finished. |
+
+For a register read, a controller can start a write, send an offset, and
+issue a repeated START for reading. Preserve the device's register pointer
+across those two starts. Each attachment gets a separate model and a matching
+close callback when registered. Register an `OnReset` handler to restore the
+register pointer and other volatile model state when the guest resets.
+I²C target checkpointing is unsupported.
+
+An IPMB-style target can also implement `device.I2CResponder`. After
+`Stop`, the runtime calls `I2CReply` when no earlier reply is pending. Return
+the requester's seven-bit address and up to 255 payload bytes to initiate a
+separate write on the same bus. An empty payload completes the request without
+a return write. The receiving controller must support asynchronous target writes.
+
+Each attachment can have one reply queued or in flight. A STOP received during
+that time still calls `Stop`, but does not call `I2CReply` or queue another
+reply. Replies with destination 0, the target's own address, an address above
+0x7f, or more than 255 payload bytes are discarded without sending. If the
+receiving controller NACKs the address, the reply is discarded; the runtime
+does not retry it.
+Reset and close cancel queued or in-flight replies. These cases do not report
+delivery failure to the model, so requester timeouts and retries must handle
+missing replies.

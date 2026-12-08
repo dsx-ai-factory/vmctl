@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -160,7 +161,7 @@ func TestStoreMachineByIDReadsOnlyAnExactCanonicalID(t *testing.T) {
 	store := MustNew(t.TempDir())
 	t.Cleanup(func() { closeTestResource(t, store) })
 	machine := domain.Machine{
-		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "node", BoardType: domain.BlueFieldBMCBoard,
 		State: domain.MachineStopped, CreatedAt: time.Now(), Env: map[string]string{"ROLE": "worker"},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -170,7 +171,7 @@ func TestStoreMachineByIDReadsOnlyAnExactCanonicalID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != machine.ID || got.Name != machine.Name || got.Env["ROLE"] != "worker" {
+	if got.BoardType != machine.BoardType || got.ID != machine.ID || got.Name != machine.Name || got.Env["ROLE"] != "worker" {
 		t.Fatalf("MachineByID() = %#v, want hydrated machine %#v", got, machine)
 	}
 	if _, err := store.MachineByID(t.Context(), machine.Name); !errors.Is(err, identifier.ErrNotFound) {
@@ -367,14 +368,27 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 	}
 }
 
+// Seed the machine layout used before migration 67 added board_type.
+func insertPreBoardMachine(t *testing.T, db *sql.DB, machine domain.Machine) {
+	t.Helper()
+	execMediaSQL(t, db, `INSERT INTO machines
+(id,name,image,backing_image_hash,disk_path,arch,machine_type,cpu_model,
+smbios_manufacturer,smbios_product,smbios_serial,nic_model,firmware,cpus,
+memory_mib,allow_egress,boot_once_network,vsock_cid,ssh_user,state,created_at,
+stack,config_drive_path)
+VALUES (?,?,'','','','aarch64',?,'','','','','','',2,1024,?,0,0,'vm',?,
+'2026-11-04T00:00:00Z','','')`, machine.ID, machine.Name, machine.MachineType, machine.AllowEgress, machine.State)
+}
+
 func TestUpgradePublishesUDPAlongsidePreexistingTCP(t *testing.T) {
 	dir := t.TempDir()
 	previous := openStoreAtMigrationVersion(t, dir, 64)
 	tcp := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 1053, GuestPort: 53, Protocol: "tcp"}
 	machine := domain.Machine{ID: "dns-id", Name: "dns", AllowEgress: true, Publications: []domain.PortPublication{tcp}, State: domain.MachineStopped}
-	if err := insertMachine(t.Context(), previous, machine); err != nil {
-		t.Fatal(err)
-	}
+	insertPreBoardMachine(t, previous, machine)
+	execMediaSQL(t, previous, `INSERT INTO machine_port_publications
+(machine_id, listen_address, host_port, guest_port, protocol) VALUES (?, ?, ?, ?, ?)`,
+		machine.ID, tcp.ListenAddress, tcp.HostPort, tcp.GuestPort, tcp.Protocol)
 	if err := previous.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -679,6 +693,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantMachine.DesiredState = wantMachine.State
 	wantMachine.BackingImageID = wantImage.ID
 	wantMachine.BackingImageHash = wantImage.Hash
 	if err := store.Add(t.Context(), wantMachine); err != nil {
@@ -811,6 +826,9 @@ func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
 	if migrated.BootIntent == nil || !migrated.BootIntent.Force ||
 		migrated.BootIntent.Accelerator != acceleration.KVM || migrated.BootIntent.Option.Source != domain.BootNetwork {
 		t.Fatalf("migrated restart = %#v, want reserved network boot", migrated.BootIntent)
+	}
+	if migrated.DesiredState != domain.MachineRunning || migrated.LastReconciledAt != nil {
+		t.Fatalf("migrated pending restart has desired state %q and last reconcile %v", migrated.DesiredState, migrated.LastReconciledAt)
 	}
 	if testPendingNetwork(migrated) {
 		t.Fatal("migrated restart left its reserved network boot in the pending slot")
@@ -1093,7 +1111,7 @@ func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	provider, err := stateMigrationProvider(db, migrationFS)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1762,9 +1780,10 @@ func TestStorePreservesAmbiguousMatches(t *testing.T) {
 }
 
 func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
+	last := time.Now()
 	store := MustNew(t.TempDir())
 	source := domain.Machine{
-		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped, DesiredState: domain.MachineRunning, LastReconciledAt: &last,
 		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, BootOnceNetwork: true, BootSetting: testNetworkSetting(true),
 		NICs: []domain.MachineNIC{
 			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
@@ -1781,6 +1800,15 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 
 	if err != nil {
 		t.Fatal(err)
+	}
+	saved, err := store.Resolve(t.Context(), clone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []domain.Machine{clone, saved} {
+		if m.DesiredState != domain.MachineStopped || m.LastReconciledAt != nil {
+			t.Fatalf("clone inherited reconcile state: %#v", m)
+		}
 	}
 	if clone.Image != "ubuntu" || clone.CPUs != 4 || clone.State != domain.MachineStopped || clone.Name != "copy" {
 		t.Fatalf("unexpected clone: %#v", clone)
@@ -1909,5 +1937,125 @@ func TestReconcileRuntimesClearsMatchingPendingRuntime(t *testing.T) {
 	current, err := store.Resolve(t.Context(), machine.ID)
 	if err != nil || current.State != domain.MachineStopped || current.Runtime != nil {
 		t.Fatalf("pending machine = %#v, %v", current, err)
+	}
+}
+
+func TestUpgradeRecoversPreviouslyAcceptedForceOff(t *testing.T) {
+	for _, version := range []int64{69, 70, 71, 72} {
+		t.Run(fmt.Sprintf("from_%d", version), func(t *testing.T) {
+			dir := t.TempDir()
+			db := openStoreAtMigrationVersion(t, dir, version)
+			for _, id := range []string{"host", "bmc"} {
+				insertPreBoardMachine(t, db, domain.Machine{ID: id, Name: id, State: domain.MachineRunning})
+			}
+			execMediaSQL(t, db, `INSERT INTO power_operations (id,source_bmc_machine_id,target_machine_id,action,status,created_at,updated_at)
+ VALUES ('pending','bmc','host','ForceOff','running','2026-12-04T00:00:00Z','2026-12-04T00:00:00Z')`)
+			execMediaSQL(t, db, `INSERT INTO machine_boot_intents(machine_id,intent_id,selection_id,lifetime,option_json,force,accelerator) VALUES ('host','old','','once','{"source":"disk"}',1,'auto')`)
+			execMediaSQL(t, db, `INSERT INTO machine_boot_intents(machine_id,intent_id,selection_id,lifetime,option_json,force,accelerator) VALUES ('bmc','keep','','once','{"source":"disk"}',1,'auto')`)
+			if version >= 70 {
+				// Reproduce the rows left by the original migration 70.
+				execMediaSQL(t, db, `UPDATE machines SET desired_state='running'`)
+				execMediaSQL(t, db, `UPDATE machines SET desired_state='stopped',force_stop_id='pending' WHERE id='host'`)
+			}
+			closeTestResource(t, db)
+			store := MustNew(dir)
+			defer closeTestResource(t, store)
+			for _, id := range []string{"host", "bmc"} {
+				m, err := store.MachineByID(t.Context(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if id == "host" && (m.DesiredState != domain.MachineStopped || m.BootIntent != nil || m.ForceStopID != "pending" || m.State != domain.MachineRunning || m.LastReconciledAt != nil) {
+					t.Fatalf("recovered force stop: %+v", m)
+				}
+				if id == "bmc" && (m.BootIntent == nil || m.ForceStopID != "" || m.DesiredState != domain.MachineRunning) {
+					t.Fatalf("unrelated BMC changed: %+v", m)
+				}
+			}
+		})
+	}
+}
+
+func TestReconcileWakeAfterCommitAndStaleAck(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	store := MustNew(dir)
+	defer closeTestResource(t, store)
+	var wakes []int64
+	store.requestReconcile = func(id string) {
+		revision, err := store.MachineDesiredRevision(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wakes = append(wakes, revision)
+	}
+	if err := store.Add(ctx, domain.Machine{ID: "node", Name: "node", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if len(wakes) != 1 {
+		t.Fatalf("creation wakes = %v", wakes)
+	}
+	stale := wakes[0]
+	rejected := errors.New("reject test transaction")
+	err := store.write(ctx, "test rollback", func(conn *sql.Conn) error {
+		if _, err := conn.ExecContext(ctx, "UPDATE machines SET desired_state='running' WHERE id='node'"); err != nil {
+			return err
+		}
+		return rejected
+	})
+	if !errors.Is(err, rejected) || len(wakes) != 1 {
+		t.Fatalf("rollback: err=%v wakes=%v", err, wakes)
+	}
+	_, err = store.Update(ctx, "node", func(m *domain.Machine) error { m.DesiredState = domain.MachineRunning; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wakes) != 2 || wakes[1] <= stale {
+		t.Fatalf("committed revisions = %v", wakes)
+	}
+	wantConflict := fmt.Sprintf("machine observation was superseded before completion\n  machine: node\n  observed revision: %d\n  desired revision: %d\n  pending power intent: false", stale, wakes[1])
+	if err := store.RecordMachineReconciled(ctx, "node", stale); err == nil || err.Error() != wantConflict {
+		t.Fatalf("stale ACK = %v; want %s", err, wantConflict)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = MustNew(dir)
+	defer closeTestResource(t, store)
+	check := func(wantAck int64, completed bool) {
+		t.Helper()
+		row, err := readStore(ctx, store, func(r sqlRunner) (int64, error) {
+			var ack int64
+			err := r.QueryRowContext(ctx, "SELECT reconciled_revision FROM machines WHERE id='node'").Scan(&ack)
+			return ack, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := store.MachineByID(ctx, "node")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if row != wantAck || (m.LastReconciledAt != nil) != completed {
+			t.Fatalf("ack=%d completion=%v", row, m.LastReconciledAt)
+		}
+	}
+	check(0, false)
+	if err := store.RecordMachineReconciled(ctx, "node", wakes[1]); err != nil {
+		t.Fatal(err)
+	}
+	check(wakes[1], true)
+	if _, err := store.Update(ctx, "node", func(m *domain.Machine) error {
+		m.State = domain.MachineRunning
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := store.MachineByID(ctx, "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.LastObservedState != domain.MachineStopped || m.State != domain.MachineRunning {
+		t.Fatalf("partial update overwrote completed observation: %+v", m)
 	}
 }

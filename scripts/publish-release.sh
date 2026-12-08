@@ -29,12 +29,13 @@ for asset in "${assets[@]}"; do
   fi
 done
 
+changelog_url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-dsx-ai-factory/vmctl}/blob/${GITHUB_REF_NAME}/CHANGELOG.md"
 arguments=(
   release create "$GITHUB_REF_NAME"
   "${assets[@]}"
   --verify-tag
   --title "vm $VM_RELEASE_VERSION"
-  --generate-notes
+  --notes "See the [changelog for vm ${VM_RELEASE_VERSION}](${changelog_url})."
 )
 if [[ "$VM_RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+- ]]; then
   arguments+=(--prerelease --latest=false)

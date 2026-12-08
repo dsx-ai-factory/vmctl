@@ -37,6 +37,7 @@ type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (dom
 
 // MachineService groups machine application capabilities.
 type MachineService struct {
+	Wait              WaitMachine
 	SetMachineType    func(context.Context, string, string) (domain.Machine, error)
 	Create            CreateMachine
 	Run               RunMachine
@@ -94,6 +95,9 @@ type CreateMachineResponse struct {
 // MachineServiceConfig supplies the named dependencies used to resolve and
 // execute machine intent.
 type MachineServiceConfig struct {
+	MachineRetryCounts        func() map[string]int
+	Wait                      WaitMachine
+	ActiveMachineDone         func(machineID string) <-chan struct{}
 	SetMachineType            func(context.Context, string, string) (domain.Machine, error)
 	VMDConfig                 vmdconfig.VMDConfig
 	ResolveImage              ResolveMachineImage
@@ -138,6 +142,7 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := machineApplication{config: config}
 	return MachineService{
+		Wait:           config.Wait,
 		SetMachineType: config.SetMachineType,
 		Create:         service.create, Run: service.run, List: service.list, Inspect: service.inspect, InspectExact: service.inspectExact, Clone: service.clone,
 		Start: service.start, Stop: service.stop, Restart: service.restart,
@@ -331,9 +336,9 @@ func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt tim
 		QEMU: selected,
 		ID:   spec.ID, Name: spec.Name, Stack: spec.Stack,
 		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
-		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
+		BoardType: spec.BoardType, Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
 		SMBIOSManufacturer: spec.SMBIOSManufacturer, SMBIOSProduct: spec.SMBIOSProduct, SMBIOSSerial: spec.SMBIOSSerial,
-		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked, TPM: spec.TPM, NICModel: spec.NICModel, PrimaryDisk: domain.DiskAttachment{Controller: spec.Disk.Controller}, Firmware: spec.Firmware, FirmwareImage: spec.FirmwareImage, FirmwareDigest: spec.FirmwareDigest, NetbootProtocols: append([]string(nil), spec.NetbootProtocols...),
+		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, HugetlbBacked: spec.HugetlbBacked, MemoryMergeDisabled: spec.MemoryMergeDisabled, TPM: spec.TPM, NICModel: spec.NICModel, PrimaryDisk: domain.DiskAttachment{Controller: spec.Disk.Controller}, Firmware: spec.Firmware, FirmwareImage: spec.FirmwareImage, FirmwareDigest: spec.FirmwareDigest, NetbootProtocols: append([]string(nil), spec.NetbootProtocols...), BootOrder: append([]string(nil), spec.BootOrder...),
 		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
 		Publications: append([]domain.PortPublication(nil), spec.Publications...),
 		Env:          maps.Clone(spec.Environment), BootOnceNetwork: spec.BootOnceNetwork,

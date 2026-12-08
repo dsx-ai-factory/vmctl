@@ -113,6 +113,12 @@ type VMVolumeConfig struct {
 	attachmentName string
 }
 
+// BoardConfig selects a hardware profile and its QEMU machine options.
+type BoardConfig struct {
+	Type    string            `yaml:"type"`
+	Options map[string]string `yaml:"options,omitempty"`
+}
+
 // VMConfig describes a VM declared by a stack. Its stackdiff tags record the
 // effect that changing each normalized field has on an existing guest: none is
 // orchestration-only, reconcile has field-specific behavior, restart preserves
@@ -125,6 +131,7 @@ type VMConfig struct {
 	imageInferred bool                        `yaml:"-"`
 	Arch          string                      `yaml:"arch,omitempty" stackdiff:"recreate"`
 	Accelerator   string                      `yaml:"accelerator,omitempty" stackdiff:"restart"`
+	Board         *BoardConfig                `yaml:"board,omitempty" stackdiff:"recreate"`
 	MachineType   string                      `yaml:"machine_type,omitempty" stackdiff:"restart"`
 	CPUModel      string                      `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
 	SMBIOS        *SMBIOSConfig               `yaml:"smbios,omitempty" stackdiff:"recreate"`
@@ -132,9 +139,11 @@ type VMConfig struct {
 	Disk          DiskConfig                  `yaml:"-" stackdiff:"recreate"`
 	FirmwareImage *FirmwareImageConfig        `yaml:"-" stackdiff:"recreate"`
 	Firmware      string                      `yaml:"-" stackdiff:"recreate"`
+	BootOrder     []BootOrderEntry            `yaml:"boot_order,omitempty" stackdiff:"reconcile"`
 	Netboot       *NetbootConfig              `yaml:"netboot,omitempty" stackdiff:"recreate"`
 	CPUs          int                         `yaml:"cpus,omitempty" stackdiff:"restart"`
 	HugetlbBacked bool                        `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
+	MemoryMerge   *bool                       `yaml:"memory_merge,omitempty" stackdiff:"restart"`
 	TPM           *TPMConfig                  `yaml:"tpm,omitempty" stackdiff:"restart"`
 	MemoryMiB     int                         `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	NICs          []NICConfig                 `yaml:"nics,omitempty" stackdiff:"reconcile"`
@@ -160,6 +169,24 @@ type VMConfig struct {
 // options yet; the mapping form leaves room for TPM settings without another
 // schema change.
 type TPMConfig struct{}
+
+// BootOrderEntry selects one device class. Protocol choice belongs to Netboot.
+// Mapping entries leave room for explicit device selectors in future formats.
+type BootOrderEntry struct {
+	Source string `yaml:"source"`
+}
+
+// BootOrderSources adapts YAML entries to the durable device-priority policy.
+func (vm VMConfig) BootOrderSources() []string {
+	if vm.BootOrder == nil {
+		return nil
+	}
+	sources := make([]string, len(vm.BootOrder))
+	for index, entry := range vm.BootOrder {
+		sources[index] = entry.Source
+	}
+	return sources
+}
 
 // NetbootConfig selects the network boot protocols a VM's UEFI firmware
 // enables. Protocols is a set, not an order.

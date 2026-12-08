@@ -30,12 +30,15 @@ var buildScript string
 //go:embed vmctl-pci.c
 var frontend string
 
+//go:embed ast2600-i2c.patch
+var ast2600I2CPatch string
+
 // QEMUVersion is the upstream release that prepare.sh and build.sh pin.
 const QEMUVersion = "11.1.0"
 
 // BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
 func BuildID() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend)))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend+"\x00"+ast2600I2CPatch)))
 }
 
 type Builder struct {
@@ -61,7 +64,7 @@ func (b Builder) Build(ctx context.Context, prefix, destination string) (returnE
 			returnErr = errors.Join(returnErr, failure("native QEMU build files could not be removed", "remove temporary directory", err))
 		}
 	}()
-	for _, file := range []struct{ name, data string }{{"prepare.sh", prepareScript}, {"build.sh", buildScript}, {"vmctl-pci.c", frontend}} {
+	for _, file := range []struct{ name, data string }{{"prepare.sh", prepareScript}, {"build.sh", buildScript}, {"vmctl-pci.c", frontend}, {"ast2600-i2c.patch", ast2600I2CPatch}} {
 		if err := os.WriteFile(filepath.Join(directory, file.name), []byte(file.data), 0600); err != nil {
 			return failure("native QEMU build files could not be prepared", file.name, err)
 		}
@@ -96,6 +99,24 @@ func (b Builder) Verify(ctx context.Context, prefix string) error {
 		text := string(data)
 		if !strings.Contains(text, "vmctl-pci options:") || !strings.Contains(text, "library") || !strings.Contains(text, "config") || !strings.Contains(text, "bar0-size") {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native QEMU frontend is unavailable", Fields: []diagnostic.Field{{Label: "executable", Value: executable}}, Hint: "rerun 'sudo vm host setup --apply --native-devices'"}
+		}
+		probeCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		data, err = output(probeCtx, subprocess.Spec{Operation: "inspect native USB frontend", Executable: executable, Arguments: []string{"-machine", "none", "-device", "vmctl-usb-endpoint,help"}, CaptureOutput: true})
+		cancel()
+		if err != nil {
+			return failure("native USB frontend could not be inspected", executable, err)
+		}
+		if !strings.Contains(string(data), "vmctl-usb-endpoint options:") || !strings.Contains(string(data), "socket") {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native USB frontend is unavailable", Fields: []diagnostic.Field{{Label: "executable", Value: executable}}, Hint: "rerun 'sudo vm host setup --apply --native-devices'"}
+		}
+		probeCtx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		data, err = output(probeCtx, subprocess.Spec{Operation: "inspect native I2C frontend", Executable: executable, Arguments: []string{"-machine", "none", "-device", "vmctl-i2c-target,help"}, CaptureOutput: true})
+		cancel()
+		if err != nil {
+			return failure("native I2C frontend could not be inspected", executable, err)
+		}
+		if !strings.Contains(string(data), "vmctl-i2c-target options:") || !strings.Contains(string(data), "config") {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "native I2C frontend is unavailable", Fields: []diagnostic.Field{{Label: "executable", Value: executable}}, Hint: "rerun 'sudo vm host setup --apply --native-devices'"}
 		}
 	}
 	return nil

@@ -59,3 +59,38 @@ if bash "$fixture/scripts/check-release.sh" > "$fixture/rejected.log" 2>&1; then
   exit 1
 fi
 printf 'Release archive README regression passed.\n'
+
+cat > "$fixture/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$@" > "$GH_ARGS"
+GH
+chmod +x "$fixture/bin/gh"
+
+export VM_RELEASE_VERSION=0.1.0-alpha.1
+export GITHUB_REF_NAME="v${VM_RELEASE_VERSION}"
+export GITHUB_SERVER_URL=https://github.com
+export GITHUB_REPOSITORY=dsx-ai-factory/vmctl
+export GH_ARGS="$fixture/release-args"
+for arch in amd64 arm64; do
+  cp "$OUTPUT_DIR/vm-1.0.0-linux-$arch.tar.gz" "$OUTPUT_DIR/vm-${VM_RELEASE_VERSION}-linux-$arch.tar.gz"
+done
+
+bash "$repository/scripts/publish-release.sh"
+cat > "$fixture/expected-release-args" <<EOF
+release
+create
+v0.1.0-alpha.1
+$OUTPUT_DIR/SHA256SUMS
+$OUTPUT_DIR/vm-0.1.0-alpha.1-linux-amd64.tar.gz
+$OUTPUT_DIR/vm-0.1.0-alpha.1-linux-arm64.tar.gz
+--verify-tag
+--title
+vm 0.1.0-alpha.1
+--notes
+See the [changelog for vm 0.1.0-alpha.1](https://github.com/dsx-ai-factory/vmctl/blob/v0.1.0-alpha.1/CHANGELOG.md).
+--prerelease
+--latest=false
+EOF
+cmp "$fixture/expected-release-args" "$GH_ARGS"
+printf 'Release notes point to the changelog at the prerelease tag.\n'

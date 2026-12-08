@@ -35,13 +35,14 @@ type Dialer interface {
 type Client struct {
 	// MediaPolicy bounds virtual media imports. The zero value selects
 	// mediapolicy.Default().
-	MediaPolicy mediapolicy.Policy
-	Dialer      Dialer
-	HTTPClient  HTTPDoer
-	HostCID     uint32
-	Port        uint32
-	MediaPort   uint32
-	Deadline    time.Duration
+	MediaPolicy        mediapolicy.Policy
+	ShowAcknowledgment bool
+	Dialer             Dialer
+	HTTPClient         HTTPDoer
+	HostCID            uint32
+	Port               uint32
+	MediaPort          uint32
+	Deadline           time.Duration
 	// MediaSlotsPath records which medium backs each BMC virtual media target.
 	// Empty selects a file in the system temporary directory.
 	MediaSlotsPath string
@@ -66,12 +67,13 @@ type powerRequest struct {
 }
 
 type powerResponse struct {
-	Version    int             `json:"version,omitempty"`
-	Selection  *BootSelection  `json:"selection,omitempty"`
-	PowerState string          `json:"power_state,omitempty"`
-	BootDevice string          `json:"boot_device,omitempty"`
-	Operation  *PowerOperation `json:"operation,omitempty"`
-	Error      string          `json:"error,omitempty"`
+	TPMClearPending bool            `json:"tpm_clear_pending,omitempty"`
+	Version         int             `json:"version,omitempty"`
+	Selection       *BootSelection  `json:"selection,omitempty"`
+	PowerState      string          `json:"power_state,omitempty"`
+	BootDevice      string          `json:"boot_device,omitempty"`
+	Operation       *PowerOperation `json:"operation,omitempty"`
+	Error           string          `json:"error,omitempty"`
 }
 
 // PowerOperation is the durable host power operation observed by its BMC.
@@ -112,6 +114,7 @@ type BootAttempt struct {
 }
 
 type command struct {
+	verboseReset    bool
 	request         powerRequest
 	renderState     bool
 	renderOperation bool
@@ -200,6 +203,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 	if command.request.Operation == "set_boot_media" && !command.renderSelection {
 		return "", validateBootSelectionResponse(command.request, response)
 	}
+	if command.request.Operation == "stage_tpm_clear" && (response.Version != 1 || !response.TPMClearPending) {
+		return "", fmt.Errorf("daemon did not acknowledge pending TPM clear")
+	}
 	if command.renderSelection {
 		if err := validateBootSelectionResponse(command.request, response); err != nil {
 			return "", err
@@ -218,6 +224,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 	}
 	if command.request.Operation == "apply" && command.request.Action == "GracefulRestart" {
 		return "", c.armGracefulRestartEscalation(ctx)
+	}
+	if command.request.Action == "ForceRestart" && (c.ShowAcknowledgment || command.verboseReset) {
+		return "Reset request accepted for power-target.\n", nil
 	}
 	if !command.renderState {
 		return "", nil
@@ -318,6 +327,9 @@ func parseCommand(arguments []string) (command, error) {
 		}
 		return command{media: &mediaCommand{operation: operation, deviceXML: remaining[2]}}, nil
 	}
+	if len(remaining) == 3 && remaining[0] == "reset" && remaining[1] == "--verbose" && remaining[2] == PowerTargetDomain {
+		return command{request: powerRequest{Operation: "apply", Action: "ForceRestart"}, verboseReset: true}, nil
+	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")
 	}
@@ -326,6 +338,8 @@ func parseCommand(arguments []string) (command, error) {
 	}
 	request := powerRequest{Operation: "apply"}
 	switch remaining[0] {
+	case "tpm-clear-on-reset":
+		return command{request: powerRequest{Version: 1, Operation: "stage_tpm_clear"}}, nil
 	case "boot-selection":
 		return command{request: powerRequest{Version: 1, Operation: "boot_selection"}, renderSelection: true}, nil
 	case "boot-once-network":

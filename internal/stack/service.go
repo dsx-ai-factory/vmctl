@@ -63,6 +63,7 @@ type Runtime interface {
 	ConfigurePowerBinding(context.Context, string, string) error
 	AttachMachineNetwork(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
 	UpdateMachineResources(context.Context, string, string, MachineResources, MachineResources) (domain.Machine, error)
+	UpdateMachineBootOrder(context.Context, string, string, []string, []string) (domain.Machine, error)
 	UpdateMachineNetworks(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
 	StartMachine(context.Context, string, bool, acceleration.Policy) (domain.Machine, error)
 	WaitMachineReady(context.Context, string, string) error
@@ -172,12 +173,13 @@ type ResolvedMachine struct {
 }
 
 type MachineResources struct {
-	QEMU          *domain.QEMURuntime
-	MachineType   string
-	CPUs          int
-	HugetlbBacked bool
-	TPM           bool
-	MemoryMiB     int
+	QEMU                *domain.QEMURuntime
+	MachineType         string
+	CPUs                int
+	MemoryMergeDisabled bool
+	HugetlbBacked       bool
+	TPM                 bool
+	MemoryMiB           int
 }
 
 type UpRequest struct {
@@ -589,6 +591,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "machine configuration"
 	case machinespec.FieldImage:
 		return "image"
+	case machinespec.FieldBoardType:
+		return "board type"
 	case machinespec.FieldArch:
 		return "architecture"
 	case machinespec.FieldMachineType:
@@ -599,6 +603,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "CPU count"
 	case machinespec.FieldHugetlbBacked:
 		return "HugeTLB memory backing"
+	case machinespec.FieldMemoryMerge:
+		return "memory merging"
 	case machinespec.FieldTPM:
 		return "TPM"
 	case machinespec.FieldMemory:
@@ -609,6 +615,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "NIC model"
 	case machinespec.FieldFirmware:
 		return "firmware"
+	case machinespec.FieldBootOrder:
+		return "default boot order"
 	case machinespec.FieldNetbootProtocols:
 		return "netboot protocols"
 	case machinespec.FieldNICs:

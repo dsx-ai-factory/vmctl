@@ -325,6 +325,12 @@ no manual PATH change or source checkout is required. Reapplying setup reuses an
 unchanged build. See [host setup](host-setup.md#native-pci-device-runtime) for
 prerequisites and installation behavior.
 
+On BlueField-3, the AST2600 I²C target supports IPMB replies in packet-buffer
+mode with RX DMA disabled. When the receiver parks, firmware must arm its RX
+buffer before clearing packet-done to acknowledge the sender. Clearing it first
+can leave the transfer waiting. Raw byte-mode receive is outside this patch's
+coverage.
+
 ### Building a custom frontend for development
 
 Run `python3 internal/clients/qemu/native/test_build.py` to check release
@@ -335,7 +341,10 @@ to compile and run the native frontend regression tests.
 Use a disposable Vmctl test host for this workflow. The frontend is pinned to
 QEMU 11.1.0. Install a C toolchain, Meson, Ninja, pkg-config, Python, GLib, Pixman,
 zlib, libfdt and libslirp development packages there, plus Python pip, wheel and
-setuptools. The preparation script downloads the pinned release and Python QMP
+setuptools. USB redirection also requires `libusbredirparser-dev` on Debian/Ubuntu
+or `usbredir-devel` on RPM-based hosts.
+
+The preparation script downloads the pinned release and Python QMP
 tooling wheel, verifies both checksums and compiles the frontend:
 
 ```sh

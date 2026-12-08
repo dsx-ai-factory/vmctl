@@ -4,10 +4,12 @@ package qemu
 
 import (
 	"fmt"
-	"github.com/NVIDIA/vmctl/internal/architecture"
 	"runtime"
 	"strconv"
 
+	"github.com/NVIDIA/vmctl/internal/architecture"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/pciplan"
 )
 
@@ -36,6 +38,27 @@ func PlanHardware(request StartRequest) (StartRequest, error) {
 	return planHardwareForHost(request, runtime.GOARCH)
 }
 func planHardwareForHost(request StartRequest, host string) (StartRequest, error) {
+	claims := domain.I2CBindings{}
+	for index, d := range request.Devices {
+		if target := d.Interface.I2C; target != nil {
+			binding := d.ID
+			if binding == "" {
+				binding = nativeIdentity(d, index)
+			}
+			if err := claims.Claim(request.BoardType, binding, d.PCIAddress, *target); err != nil {
+				if problem, ok := err.(*diagnostic.Error); ok && request.MachineType != "" {
+					problem.Fields = append(problem.Fields, diagnostic.Field{Label: "machine type", Value: request.MachineType})
+				}
+				return StartRequest{}, err
+			}
+		}
+	}
+
+	if request.BoardType == domain.BlueFieldBMCBoard {
+		request.Hardware = nil
+		request.GuestAgent = false
+		return request, nil
+	}
 	if host == "" {
 		host = runtime.GOARCH
 	}
@@ -44,7 +67,15 @@ func planHardwareForHost(request StartRequest, host string) (StartRequest, error
 		return StartRequest{}, &ArchitectureError{Architecture: request.Architecture, Cause: err}
 	}
 	var inventory []pciplan.Device
+	usbPorts := 0
 	for i, d := range request.Devices {
+		if d.Interface.UsesUSB(d.Parameters) {
+			if usbPorts%pciplan.USBPortsPerController == 0 {
+				inventory = append(inventory, pciplan.Device{ID: pciplan.NativeUSBController(usbPorts)})
+			}
+			usbPorts++
+			continue
+		}
 		vfs := 0
 		if d.Interface.SRIOV != nil {
 			vfs = int(d.Interface.SRIOV.TotalVFs)
