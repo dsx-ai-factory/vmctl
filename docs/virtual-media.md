@@ -58,7 +58,7 @@ file SHA-256; `vm-bmc-virsh --media-policy` reports the adapter's policy.
 
 For `attach-device`, the insert form of the pinned library bmc-mock, the
 adapter uses one import budget across HTTP download, upload and insertion.
-A failed upload or insertion has a separate five-second cleanup grace. The mock kills an
+Failed insertion has a separate five-second cleanup grace. The mock kills an
 adapter still running `import_timeout_seconds` plus ten seconds after starting
 it, a margin that covers the adapter's startup and that cleanup, then waits up
 to five seconds to reap it. An `update-device` insert applies the byte cap and

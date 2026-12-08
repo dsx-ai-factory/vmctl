@@ -195,48 +195,6 @@ func TestLostInsertReplyDestroysTheNewMedium(t *testing.T) {
 	}
 }
 
-// Without a create reply the shim has no media ID, but the daemon may still
-// commit the upload. Cleanup destroys the one medium that create would have
-// made, for either drive, and leaves every other medium alone.
-func TestLostCreateReplyDestroysTheUploadedMedium(t *testing.T) {
-	content := "installer"
-	sum := sha256.Sum256([]byte(content))
-	digest := hex.EncodeToString(sum[:])
-	size := int64(len(content))
-	path := testMediaSlots(t)
-	if err := (mediaSlots{ConfigMediaTarget: "config"}).save(path); err != nil {
-		t.Fatal(err)
-	}
-	// Media that existed before the create, all with the upload's content.
-	config := mediaDevice{ID: "config", Inserted: true, SHA256: digest, SizeBytes: size}
-	detached := mediaDevice{ID: "detached", SHA256: digest, SizeBytes: size}
-	dialer := newSequenceDialer(t,
-		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(config, detached)}),
-		mediaCreateExchange(nil),
-		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(
-			config, detached,
-			mediaDevice{ID: "inserted", Inserted: true, SHA256: digest, SizeBytes: size},
-			mediaDevice{ID: "other-content", SHA256: strings.Repeat("0", 64), SizeBytes: size},
-			mediaDevice{ID: "other-size", SHA256: digest, SizeBytes: size + 1},
-			mediaDevice{ID: "uploaded", SHA256: digest, SizeBytes: size},
-		)}),
-		mediaExchangeWithID(t, "destroy", "uploaded", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "uploaded"}}),
-	)
-	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: path,
-		HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, ContentLength: size, Body: io.NopCloser(strings.NewReader(content))}, nil
-		}),
-	}
-	_, err := client.Run(t.Context(), []string{"attach-device", PowerTargetDomain, writeMediaXML(t, OSMediaTarget, true), "--persistent"})
-	if err == nil || strings.Contains(err.Error(), "unexpected daemon connection") {
-		t.Fatalf("Run error = %v, want only the lost create reply", err)
-	}
-	dialer.wait()
-	if slots, err := loadMediaSlots(path); err != nil || len(slots) != 1 || slots[ConfigMediaTarget] != "config" {
-		t.Fatalf("slots = %v (err %v), want only %s=config", slots, err, ConfigMediaTarget)
-	}
-}
-
 func TestClientRendersBoundedMediaDaemonRejection(t *testing.T) {
 	dialer := newSequenceDialer(t, mediaExchange(t, "list", mediaResponse{
 		Version: mediaProtocolVersion,
