@@ -23,7 +23,7 @@
 -/// delay after each attempt. Actor work can delay polling; each virsh attempt has a 30-second
 -/// deadline and up to five seconds of cleanup. Failed or unrecognized observations return Unknown.
 +/// delay after each attempt. Actor work can delay polling; ordinary virsh attempts have a
-+/// 30-second deadline, while media imports use their policy budget plus five seconds.
++/// 30-second deadline, while media imports use their policy budget plus ten seconds.
 +/// Both have up to five seconds of cleanup. Failed or unrecognized observations return Unknown.
  /// Power commands return once enqueued; execution failures are logged by the actor.
  /// Dropping the handle cancels the actor. Cancelling `LibvirtActor::run` during
@@ -127,7 +127,7 @@
      async fn eject_virtual_media(&self, device_id: &str) -> eyre::Result<()> {
 --- /dev/null
 +++ b/crates/bmc-mock/src/libvirt/media_policy.rs
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,177 @@
 +// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 +// SPDX-License-Identifier: MIT
 +
@@ -220,7 +220,10 @@
 +    }
 +
 +    pub(super) fn watchdog(&self) -> Duration {
-+        Duration::from_secs(self.import_timeout_seconds + 5)
++        // vm-bmc-virsh starts its budget after process start and policy load, then gives a
++        // failed insert five more seconds to destroy the upload. Ten seconds of grace cover
++        // that cleanup plus a startup margin, so the kill does not cut the cleanup short.
++        Duration::from_secs(self.import_timeout_seconds + 10)
 +    }
 +}
 +
@@ -234,14 +237,14 @@
 +    fn defaults_and_bounds() {
 +        let default = Policy::default();
 +        assert_eq!(default.max_upload_bytes, 4 << 30);
-+        assert_eq!(default.watchdog(), Duration::from_secs(35));
++        assert_eq!(default.watchdog(), Duration::from_secs(40));
 +        for (bytes, seconds) in [(1, 1), (8_u64 << 30, 180), (8_u64 << 30, 1800)] {
 +            let json = format!(
 +                r#"{{"schema":"vmctl-virtual-media/v1","max_upload_bytes":{bytes},"import_timeout_seconds":{seconds}}}"#
 +            );
 +            assert_eq!(
 +                Policy::decode(json.as_bytes()).unwrap().watchdog(),
-+                Duration::from_secs(seconds + 5)
++                Duration::from_secs(seconds + 10)
 +            );
 +        }
 +        assert!(Policy::decode(format!(" \n{VALID}").as_bytes()).is_ok());
@@ -289,7 +292,7 @@
 +        std::fs::write(&path, format!("{VALID}{}", " ".repeat(4096 - VALID.len()))).unwrap();
 +        assert_eq!(
 +            Policy::read(&path).unwrap().watchdog(),
-+            Duration::from_secs(185)
++            Duration::from_secs(190)
 +        );
 +        std::fs::write(&path, format!("{VALID}{}", " ".repeat(4097 - VALID.len()))).unwrap();
 +        assert!(

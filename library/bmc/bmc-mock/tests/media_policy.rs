@@ -4,7 +4,7 @@
 #[tokio::test]
 async fn import_watchdog_does_not_shorten_non_import_commands() {
     let (dir, mut backend, _router, _state) = fixture().await;
-    fs::write(&backend.config.virsh_path, "#!/bin/sh\nexec sleep 7\n").unwrap();
+    fs::write(&backend.config.virsh_path, "#!/bin/sh\nexec sleep 12\n").unwrap();
     backend.media_policy = serde_json::from_str(
         r#"{"schema":"vmctl-virtual-media/v1","max_upload_bytes":8589934592,"import_timeout_seconds":1}"#,
     ).unwrap();
@@ -15,12 +15,12 @@ async fn import_watchdog_does_not_shorten_non_import_commands() {
         backend.virsh(&command),
     );
     let error = import.unwrap_err();
-    assert!(error.to_string().contains("timed out after 6s"), "{error}");
+    assert!(error.to_string().contains("timed out after 11s"), "{error}");
     assert!(
         ordinary.is_ok(),
         "non-import command inherited the media watchdog: {ordinary:?}"
     );
-    assert!(started.elapsed() < Duration::from_secs(12));
+    assert!(started.elapsed() < Duration::from_secs(17));
     assert_eq!(VIRSH_COMMAND_TIMEOUT, Duration::from_secs(30));
     assert_eq!(VIRSH_CLEANUP_TIMEOUT, Duration::from_secs(5));
     drop(dir);

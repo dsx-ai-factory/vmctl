@@ -58,14 +58,15 @@ file SHA-256; `vm-bmc-virsh --media-policy` reports the adapter's policy.
 
 For `attach-device`, the insert form of the pinned library bmc-mock, the
 adapter uses one import budget across HTTP download, upload and insertion.
-Failed insertion has a separate five-second cleanup grace. The mock's import
-watchdog allows that grace plus its existing bounded child reaping. An
-`update-device` insert applies the byte cap and keeps its per-request
-deadlines. Non-import commands keep their existing deadlines, but the mock
-runs virsh commands one at a time, so a power command or power poll can wait
-behind an import for up to `import_timeout_seconds` plus ten seconds. Use the
-smallest timeout that fits the image. The daemon independently enforces the
-byte cap and upload deadline.
+Failed insertion has a separate five-second cleanup grace. The mock kills an
+adapter still running `import_timeout_seconds` plus ten seconds after starting
+it, a margin that covers the adapter's startup and that cleanup, then waits up
+to five seconds to reap it. An `update-device` insert applies the byte cap and
+keeps its per-request deadlines. Non-import commands keep their existing
+deadlines, but the mock runs virsh commands one at a time, so a power command
+or power poll can wait behind an import for up to `import_timeout_seconds`
+plus fifteen seconds. Use the smallest timeout that fits the image. The daemon
+independently enforces the byte cap and upload deadline.
 
 Aggregate quotas above and native-device upload limits do not change. The
 per-BMC quota counts both drives, so one drive can take at most 8 GiB minus the
