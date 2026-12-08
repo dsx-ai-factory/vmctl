@@ -7,6 +7,7 @@ set -euo pipefail
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 readonly REQUIRED_CI="$REPOSITORY_DIR/.github/workflows/ci.yml"
+readonly RELEASE_WORKFLOW="$REPOSITORY_DIR/.github/workflows/release.yml"
 readonly JUSTFILE="$REPOSITORY_DIR/Justfile"
 
 fail() {
@@ -146,4 +147,22 @@ if ! grep -Fq -- 'scripts/check-required-ci-workflow.sh' \
     'run scripts/check-required-ci-workflow.sh from check-workflows'
 fi
 
-printf 'Required CI uses canonical Just recipes and includes catalog builder tests.\n'
+if ! awk '
+  /^[[:space:]]+sudo apt-get install / && /[[:space:]]ripgrep([[:space:]]|$)/ &&
+      !validation_line {
+    ripgrep_line = NR
+  }
+  /^[[:space:]]+run: just check-ci$/ && !validation_line {
+    validation_line = NR
+  }
+  END {
+    exit(ripgrep_line > 0 && validation_line > ripgrep_line ? 0 : 1)
+  }
+' "$RELEASE_WORKFLOW"; then
+  fail \
+    'Release validation is missing ripgrep setup' \
+    "workflow: $RELEASE_WORKFLOW" \
+    'install ripgrep before running just check-ci'
+fi
+
+printf 'Required CI uses canonical Just recipes and release validation installs ripgrep.\n'
