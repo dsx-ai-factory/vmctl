@@ -17,7 +17,8 @@ jobs:
   release:
     name: Validate, build, attest, and publish
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Core validation and the full race suite run before packaging and publication.
+    timeout-minutes: 90
     steps:
       - name: Check out tagged source
         uses: actions/checkout@v7

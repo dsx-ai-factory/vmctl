@@ -20,8 +20,8 @@ jobs:
   race-tests:
     name: Race tests
     runs-on: ubuntu-latest
-    # Cold race builds plus the full package suite exceed 20 minutes on this runner.
-    timeout-minutes: 45
+    # Cold race builds and the full suite have reached the former 45-minute limit.
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v7
