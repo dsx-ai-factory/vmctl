@@ -49,6 +49,8 @@ printf '\n#[cfg(test)]\nmod vm_patch_audit;\n' >>"$source_dir/crates/bmc-mock/sr
 cat "$script_dir/tests/command_line.rs" >>"$source_dir/crates/bmc-mock/src/command_line.rs"
 (
   cd -- "$source_dir"
+  # The fixtures load the import policy; keep an operator's exported file out.
+  unset VM_VIRTUAL_MEDIA_POLICY
   if command -v ipmitool >/dev/null 2>&1; then
     cargo test --locked -p bmc-mock
   else
