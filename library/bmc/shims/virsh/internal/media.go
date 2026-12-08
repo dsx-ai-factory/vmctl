@@ -316,7 +316,7 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 			returnErr = errors.Join(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary BMC virtual media cannot be removed", Cause: cleanupErr})
 		}
 	}()
-	unlock, err := lockMediaSlots(c.mediaSlotsFile())
+	unlock, err := lockMediaSlots(ctx, c.mediaSlotsFile())
 	if err != nil {
 		return err
 	}
@@ -374,7 +374,7 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 }
 
 func (c Client) removeVirtualMedia(ctx context.Context, target string) (returnErr error) {
-	unlock, err := lockMediaSlots(c.mediaSlotsFile())
+	unlock, err := lockMediaSlots(ctx, c.mediaSlotsFile())
 	if err != nil {
 		return err
 	}

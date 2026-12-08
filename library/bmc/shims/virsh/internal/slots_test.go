@@ -5,7 +5,9 @@ package virsh
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,8 +15,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
 
 // bmc-mock attaches an operating-system CD (Cd, sdb) and a configuration CD
@@ -263,7 +268,7 @@ func TestMediaChangesWaitForTheRecordLock(t *testing.T) {
 	if err := (mediaSlots{"sdc": "config"}).save(path); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := lockMediaSlots(path)
+	unlock, err := lockMediaSlots(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +307,56 @@ func TestMediaChangesWaitForTheRecordLock(t *testing.T) {
 	}
 }
 
+// A command's deadline also bounds its wait for the record lock, so an import
+// cannot outlast its policy behind another command's media change.
+func TestRecordLockWaitEndsWithTheContext(t *testing.T) {
+	path := testMediaSlots(t)
+	held, err := lockMediaSlots(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var releaseOnce sync.Once
+	var releaseErr error
+	release := func() error {
+		releaseOnce.Do(func() { releaseErr = held() })
+		return releaseErr
+	}
+	t.Cleanup(func() { _ = release() })
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		waited, err := lockMediaSlots(ctx, path)
+		if err == nil {
+			err = errors.Join(errors.New("took the record lock while another command held it"), waited())
+		}
+		done <- err
+	}()
+	select {
+	case err = <-done:
+	case <-time.After(5 * time.Second):
+		// A wait that ignores ctx returns only once the holder releases.
+		_ = release()
+		t.Fatalf("lock wait outlived its deadline: %v", <-done)
+	}
+	want := "BMC virtual media targets cannot be locked\n  expected path: " + path + ".lock\n  system error: context deadline exceeded"
+	if !diagnostic.IsCode(err, diagnostic.CodeTimeout) || !errors.Is(err, context.DeadlineExceeded) || err.Error() != want {
+		t.Fatalf("lock wait error = %q, want timeout %q", err, want)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	unlock, err := lockMediaSlots(ctx, path)
+	if err != nil {
+		t.Fatalf("lock after release: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSavingTheRecordLeavesNoPendingFile(t *testing.T) {
 	path := testMediaSlots(t)
 	for range 2 {
@@ -327,7 +382,7 @@ func TestSavingTheRecordLeavesNoPendingFile(t *testing.T) {
 // changes still work; an existing directory keeps its mode.
 func TestMediaRecordCreatesAMissingDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "var", "lib", "vm-bmc-virsh", "media-slots.json")
-	unlock, err := lockMediaSlots(path)
+	unlock, err := lockMediaSlots(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
