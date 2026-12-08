@@ -26,8 +26,10 @@ class RuntimeTests(unittest.TestCase):
             podman.write_text('#!/bin/sh\nprintf "%s\\0" "$@" >>"$CALL_LOG"\nprintf "\\n" >>"$CALL_LOG"\nif [ "$1 $2" = "image exists" ]; then exit "$MISSING"; fi\n')
             podman.chmod(0o755)
             script = (ROOT / 'run-bmc-mock.sh').read_text().replace('/etc/', str(root) + '/etc/').replace('/var/lib/vm-bmc-mock', str(root) + '/state')
+            # Only the test's environment file may set a policy, not the operator's shell.
+            inherited = {key: value for key, value in os.environ.items() if key != 'VM_VIRTUAL_MEDIA_POLICY'}
             result = subprocess.run(['sh', '-c', script], text=True, capture_output=True,
-                env={**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'],
+                env={**inherited, 'PATH': str(root) + ':' + os.environ['PATH'],
                      'CALL_LOG': str(root / 'calls'), 'MISSING': '1' if missing else '0'})
             records = (root / 'calls').read_text().splitlines() if (root / 'calls').exists() else []
             arguments = [record.rstrip('\0').split('\0') for record in records]
