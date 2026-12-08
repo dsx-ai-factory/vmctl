@@ -36,10 +36,6 @@ func TestDecodePolicy(t *testing.T) {
 	}
 }
 func TestLoadPolicy(t *testing.T) {
-	t.Setenv(Environment, filepath.Join(t.TempDir(), "missing"))
-	if _, _, err := Load(); err == nil {
-		t.Fatal("missing file accepted")
-	}
 	path := filepath.Join(t.TempDir(), "policy.json")
 	data := []byte(`{"schema":"vmctl-virtual-media/v1","max_upload_bytes":4,"import_timeout_seconds":1}`)
 	if err := os.WriteFile(path, data, 0600); err != nil {

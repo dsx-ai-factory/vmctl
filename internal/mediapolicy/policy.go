@@ -69,10 +69,7 @@ func Decode(data []byte) (Policy, error) {
 		if err != nil {
 			return p, invalid("document is invalid", nil, err)
 		}
-		key, ok := token.(string)
-		if !ok {
-			return p, invalid("field name must be a string", nil, nil)
-		}
+		key, _ := token.(string) // Token reports a non-string key as an error.
 		field := []diagnostic.Field{{Label: "field", Value: fmt.Sprintf("%q", key)}}
 		if seen[key] {
 			return p, invalid("field is duplicated", field, nil)

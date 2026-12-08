@@ -49,9 +49,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	}
 	policy, digest, err := mediapolicy.Load()
 	if err != nil {
-		if _, writeErr := fmt.Fprintln(stderr, err); writeErr != nil {
-			return 1
-		}
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
 	if len(arguments) == 1 && arguments[0] == "--media-policy" {

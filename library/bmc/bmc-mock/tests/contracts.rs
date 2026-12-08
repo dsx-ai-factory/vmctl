@@ -85,7 +85,7 @@ esac
     );
     let mut backend = LibvirtBackend {
         config,
-        media_policy: media_policy::Policy::default(),
+        media_policy: media_policy::Policy::load().unwrap(),
         persistence: None,
         persistence_retry: None,
         restore_boot_after_power_on: false,

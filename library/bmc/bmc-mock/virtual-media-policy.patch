@@ -12,7 +12,7 @@
              persistence,
              persistence_retry: None,
              config: self.config,
-+            media_policy: media_policy::Policy::default(),
++            media_policy: media_policy::Policy::load()?,
              restore_boot_after_power_on: false,
              system_state: None,
              applied_state: AppliedState::default(),
@@ -36,31 +36,20 @@
      restore_boot_after_power_on: bool,
      system_state: Option<Weak<SystemState<LibvirtCallbacks>>>,
      applied_state: AppliedState,
-@@ -215,6 +219,7 @@
-     }
- 
-     async fn init(&mut self, state: Arc<SystemState<LibvirtCallbacks>>) -> eyre::Result<()> {
-+        self.media_policy = media_policy::Policy::load()?;
-         let controlled_system = state.controlled_system().ok_or(eyre::eyre!(
-             "libvirt backend has no controlled ComputerSystem"
-         ))?;
-@@ -228,6 +233,15 @@
+@@ -228,6 +232,12 @@
      }
  
      async fn virsh_output(&self, arguments: &[&str]) -> eyre::Result<Output> {
-+        self.virsh_output_with_timeout(arguments, VIRSH_COMMAND_TIMEOUT)
-+            .await
-+    }
-+
-+    async fn virsh_output_with_timeout(
-+        &self,
-+        arguments: &[&str],
-+        timeout: Duration,
-+    ) -> eyre::Result<Output> {
++        // Only this pin's media insert imports media; it gets the policy budget plus grace.
++        // Power, eject, and polling retain the ordinary command deadline.
++        let timeout = match arguments {
++            ["attach-device", _, _, "--persistent"] => self.media_policy.watchdog(),
++            _ => VIRSH_COMMAND_TIMEOUT,
++        };
          let command = self.config.virsh_path.display().to_string();
          let mut child = Command::new(&self.config.virsh_path)
              .env("LC_ALL", "C")
-@@ -246,7 +260,7 @@
+@@ -246,7 +256,7 @@
          let mut stderr_bytes = Vec::new();
          // Drain both pipes while waiting: a full pipe must not deadlock the child.
          // The deadline includes output collection as well as process execution.
@@ -69,7 +58,7 @@
              tokio::try_join!(
                  child.wait(),
                  stdout.read_to_end(&mut stdout_bytes),
-@@ -273,7 +287,7 @@
+@@ -273,7 +283,7 @@
                      })?
                      .with_context(|| format!("could not reap {command}"))?;
                  Err(match failed {
@@ -78,53 +67,6 @@
                      Ok(Err(error)) => {
                          eyre::eyre!("could not collect {command} output: {error}")
                      }
-@@ -285,12 +299,16 @@
- 
-     async fn virsh(&self, arguments: &[&str]) -> eyre::Result<Output> {
-         let output = self.virsh_output(arguments).await?;
-+        Self::check_output(output, &self.config.virsh_path)
-+    }
-+
-+    fn check_output(output: Output, path: &std::path::Path) -> eyre::Result<Output> {
-         if output.status.success() {
-             Ok(output)
-         } else {
-             Err(eyre::eyre!(
-                 "{} exited with {}: {}",
--                self.config.virsh_path.display(),
-+                path.display(),
-                 output.status,
-                 String::from_utf8_lossy(&output.stderr).trim()
-             ))
-@@ -624,14 +642,20 @@
-         tokio::fs::write(file.path(), xml.as_bytes())
-             .await
-             .context("could not write temporary device XML")?;
--        self.virsh(&[
--            "attach-device",
--            &self.config.domain,
--            file.path().to_string_lossy().as_ref(),
--            "--persistent",
--        ])
--        .await
--        .map(drop)
-+        // Only media imports need the configurable budget plus response grace.
-+        // Power, eject, and polling retain the ordinary command deadline.
-+        let output = self
-+            .virsh_output_with_timeout(
-+                &[
-+                    "attach-device",
-+                    &self.config.domain,
-+                    file.path().to_string_lossy().as_ref(),
-+                    "--persistent",
-+                ],
-+                self.media_policy.watchdog(),
-+            )
-+            .await?;
-+        Self::check_output(output, &self.config.virsh_path).map(drop)
-     }
- 
-     async fn eject_virtual_media(&self, device_id: &str) -> eyre::Result<()> {
 --- /dev/null
 +++ b/crates/bmc-mock/src/libvirt/media_policy.rs
 @@ -0,0 +1,177 @@

@@ -49,7 +49,34 @@ func TestConfiguredPolicyReachesBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	broker, ok := service.Broker.(*MediaBroker)
-	if !ok || broker.MaximumUploadBytes != 8<<30 || service.MaximumUploadBytes != 8<<30 || service.ImportDeadline.Seconds() != 180 {
+	if !ok || broker.MaximumUploadBytes != 8<<30 || service.MaximumUploadBytes != 8<<30 {
 		t.Fatal("policy was not propagated", service)
+	}
+	// The policy covers virtual media imports, not BMC firmware staging or ordinary requests.
+	for operation, want := range map[string]time.Duration{"create": 180 * time.Second, "firmware-stage": 30 * time.Minute, "list": time.Second} {
+		if got := service.operationDeadline(operation, time.Second); got != want {
+			t.Fatalf("%s timeout = %s, want %s", operation, got, want)
+		}
+	}
+}
+
+func TestUnconfiguredDaemonRetainsUploadTimeout(t *testing.T) {
+	t.Setenv(mediapolicy.Environment, "")
+	if err := os.Unsetenv(mediapolicy.Environment); err != nil {
+		t.Fatal(err)
+	}
+	service := NewMediaService(nil)
+	for _, operation := range []string{"create", "firmware-stage"} {
+		if got := service.operationDeadline(operation, time.Second); got != 30*time.Minute {
+			t.Fatalf("unconfigured %s timeout = %s, want 30m0s", operation, got)
+		}
+	}
+	if err := service.configurePolicy(); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"create", "firmware-stage"} {
+		if got := service.operationDeadline(operation, time.Second); got != 30*time.Minute {
+			t.Fatalf("startup changed the unconfigured %s timeout to %s", operation, got)
+		}
 	}
 }
