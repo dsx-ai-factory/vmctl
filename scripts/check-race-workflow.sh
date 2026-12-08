@@ -109,14 +109,31 @@ if ! awk '
   $0 == "        run: just test-race" && race_line == 0 {
     race_line = NR
   }
+  $0 == "      - name: Attest release archives" {
+    attest_line = NR
+  }
+  $0 == "      - name: Create annotated release tag" {
+    tag_step = NR
+  }
+  $0 == "        if: github.event_name == \047workflow_dispatch\047" && tag_step && !tag_line {
+    dispatch_guard = NR
+  }
+  $0 == "        run: bash scripts/create-release-tag.sh" {
+    tag_line = NR
+  }
+  $0 == "        run: just release-publish" {
+    publish_line = NR
+  }
   END {
-    exit(timeout >= 90 && core_line > 0 && race_line > core_line ? 0 : 1)
+    exit(timeout >= 90 && core_line > 0 && race_line > core_line &&
+      attest_line > race_line && tag_step > attest_line && dispatch_guard > tag_step &&
+      tag_line > dispatch_guard && publish_line > tag_line ? 0 : 1)
   }
 ' "$RELEASE_WORKFLOW"; then
   fail \
-    'Release validation is missing race coverage or sufficient runtime' \
+    'Release validation or tag creation is out of order or missing' \
     "workflow: $RELEASE_WORKFLOW" \
-    'allow at least 90 minutes and run just test-race after just check-ci for tagged releases'
+    'allow at least 90 minutes and create tags only on manual runs, after validation and attestation'
 fi
 
 if ! grep -Fq -- 'command: just check-repository' "$REQUIRED_CI"; then
