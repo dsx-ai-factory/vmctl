@@ -18,9 +18,9 @@ support contract.
 
 - Optional BMC virtual media import policy: `VM_VIRTUAL_MEDIA_POLICY` names a
   `vmctl-virtual-media/v1` JSON file that raises the per-upload limit up to
-  8 GiB and the import timeout up to 30 minutes, so a BMC can insert an
-  installer image larger than 4 GiB, such as the BlueField-4 OS image. The vm
-  daemon, `vm-bmc-virsh` and the library bmc-mock validate it at startup,
+  8 GiB and the import timeout up to 30 minutes, so a library BMC (bmc-mock)
+  can insert an installer image larger than 4 GiB, such as the BlueField-4 OS
+  image. The vm daemon, `vm-bmc-virsh` and the library bmc-mock validate it at startup,
   `vm-bmc-virsh --media-policy` reports it, and `library/bmc/run-bmc-mock.sh`
   mounts it read-only into the bmc-mock container. Without the file, the
   4 GiB limit and 30-second import budget stay; native-device media limits,
