@@ -362,15 +362,31 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media create response is invalid"}
 	}
 	if _, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "insert", MediaID: created.Device.ID}, nil); err != nil {
-		cleanupClient := c
-		cleanupClient.Deadline = 5 * time.Second
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupClient.Deadline)
+		cleanupClient, cleanupCtx, cancel := c.cleanup(ctx)
 		defer cancel()
-		_, cleanupErr := cleanupClient.sendMediaRequest(cleanupCtx, mediaRequest{Version: mediaProtocolVersion, Operation: "destroy", MediaID: created.Device.ID}, nil)
+		// Destroy first, so an insert the daemon has not run yet fails rather
+		// than commits after the cleanup. The insert may also have committed
+		// although its reply was lost, and the daemon refuses to destroy an
+		// inserted medium, so a refused destroy is retried after an eject.
+		destroy := mediaRequest{Version: mediaProtocolVersion, Operation: "destroy", MediaID: created.Device.ID}
+		_, cleanupErr := cleanupClient.sendMediaRequest(cleanupCtx, destroy, nil)
+		if cleanupErr != nil {
+			_, ejectErr := cleanupClient.sendMediaRequest(cleanupCtx, mediaRequest{Version: mediaProtocolVersion, Operation: "eject", MediaID: created.Device.ID}, nil)
+			_, destroyErr := cleanupClient.sendMediaRequest(cleanupCtx, destroy, nil)
+			cleanupErr = errors.Join(ejectErr, destroyErr)
+		}
 		return errors.Join(err, cleanupErr)
 	}
 	slots[target] = created.Device.ID
 	return slots.save(c.mediaSlotsFile())
+}
+
+// cleanup returns the client and context that undo a failed import. They have
+// their own five seconds, so cleanup still runs after the import budget ends.
+func (c Client) cleanup(ctx context.Context) (Client, context.Context, context.CancelFunc) {
+	c.Deadline = 5 * time.Second
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.Deadline)
+	return c, cleanupCtx, cancel
 }
 
 func (c Client) removeVirtualMedia(ctx context.Context, target string) (returnErr error) {
