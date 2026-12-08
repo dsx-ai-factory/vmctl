@@ -221,7 +221,7 @@
 +
 +    pub(super) fn watchdog(&self) -> Duration {
 +        // vm-bmc-virsh starts its budget after process start and policy load, then gives a
-+        // failed insert five more seconds to destroy the upload. Ten seconds of grace cover
++        // failed upload or insert five more seconds to clean up. Ten seconds of grace cover
 +        // that cleanup plus a startup margin, so the kill does not cut the cleanup short.
 +        Duration::from_secs(self.import_timeout_seconds + 10)
 +    }

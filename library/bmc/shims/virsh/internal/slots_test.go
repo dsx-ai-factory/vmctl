@@ -244,6 +244,8 @@ func TestFailedReplacementForgetsTheRemovedMedium(t *testing.T) {
 			}
 			return nil
 		},
+		// Cleanup looks for a medium the failed create may have committed.
+		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(mediaDevice{ID: "os", Inserted: true})}),
 	)
 	client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: path,
 		HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {

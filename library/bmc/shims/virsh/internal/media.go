@@ -356,10 +356,12 @@ func (c Client) replaceVirtualMedia(ctx context.Context, source *url.URL, target
 	created, requestErr := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "create", SizeBytes: size, SHA256: digest}, file)
 	closeErr := file.Close()
 	if err := errors.Join(requestErr, closeErr); err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media cannot be uploaded", Cause: err}
+		return errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media cannot be uploaded", Cause: err},
+			c.destroyUnrecordedUpload(ctx, *listed.Media, size, digest))
 	}
 	if created.Device == nil || strings.TrimSpace(created.Device.ID) == "" {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media create response is invalid"}
+		return errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media create response is invalid"},
+			c.destroyUnrecordedUpload(ctx, *listed.Media, size, digest))
 	}
 	if _, err := c.sendMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "insert", MediaID: created.Device.ID}, nil); err != nil {
 		cleanupClient, cleanupCtx, cancel := c.cleanup(ctx)
@@ -387,6 +389,35 @@ func (c Client) cleanup(ctx context.Context) (Client, context.Context, context.C
 	c.Deadline = 5 * time.Second
 	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.Deadline)
 	return c, cleanupCtx, cancel
+}
+
+// destroyUnrecordedUpload removes the medium a failed create may still have
+// committed. The daemon finishes a create whose reply the shim did not read,
+// and it runs one media request per target at a time, so this list normally
+// waits for that create. Without the reply there is no ID, so the medium is
+// matched by what the create would have made: absent from the list taken
+// before it, not inserted, with the upload's digest and size.
+func (c Client) destroyUnrecordedUpload(ctx context.Context, before []mediaDevice, size int64, digest string) error {
+	cleanupClient, cleanupCtx, cancel := c.cleanup(ctx)
+	defer cancel()
+	listed, err := cleanupClient.sendMediaRequest(cleanupCtx, mediaRequest{Version: mediaProtocolVersion, Operation: "list"}, nil)
+	if err != nil {
+		return err
+	}
+	if listed.Media == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media list response is invalid"}
+	}
+	existed := map[string]bool{}
+	for _, device := range before {
+		existed[device.ID] = true
+	}
+	var orphans []mediaDevice
+	for _, existing := range *listed.Media {
+		if !existing.Inserted && !existed[existing.ID] && existing.SHA256 == digest && existing.SizeBytes == size {
+			orphans = append(orphans, existing)
+		}
+	}
+	return cleanupClient.removeListedVirtualMedia(cleanupCtx, orphans)
 }
 
 func (c Client) removeVirtualMedia(ctx context.Context, target string) (returnErr error) {
