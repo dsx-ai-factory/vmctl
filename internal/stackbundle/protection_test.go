@@ -349,6 +349,62 @@ func TestProtectionVerifiesAssetsDuringStreaming(t *testing.T) {
 	}
 }
 
+func TestUnprotectRejectsAuthenticatedAssetWithWrongDigest(t *testing.T) {
+	s, plain, _ := fixture(t)
+	if err := s.Freeze(t.Context(), "cluster", plain); err != nil {
+		t.Fatal(err)
+	}
+	protected := filepath.Join(t.TempDir(), "protected")
+	err := protectWithWriter(t.Context(), protected, "password", func(w io.Writer) error {
+		recipient, err := age.NewScryptRecipient("password")
+		if err != nil {
+			return err
+		}
+		recipient.SetWorkFactor(1)
+		encrypted, err := age.Encrypt(w, recipient)
+		if err != nil {
+			return err
+		}
+		compressed, err := compress.NewWriter(encrypted)
+		if err != nil {
+			return errors.Join(err, encrypted.Close())
+		}
+		archive := tar.NewWriter(compressed)
+		err = filepath.WalkDir(plain, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			name, err := filepath.Rel(plain, path)
+			if err != nil {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if name == "cluster/one/execution.bin" {
+				data[0] ^= 0xff
+			}
+			if err := archive.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: int64(len(data))}); err != nil {
+				return err
+			}
+			_, err = archive.Write(data)
+			return err
+		})
+		return errors.Join(err, archive.Close(), compressed.Close(), encrypted.Close())
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "out")
+	if err := Unprotect(t.Context(), protected, target, "password"); err == nil || !strings.Contains(err.Error(), "checksum or size does not match") {
+		t.Fatalf("expected inner asset checksum failure, got %v", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected result inspecting failed output: %v", err)
+	}
+}
+
 func TestValidateFileDescriptor(t *testing.T) {
 	valid := File{Path: "cluster/one/disk.qcow2", SHA256: strings.Repeat("a", 64), Size: 1}
 	if err := validateFileDescriptor(valid); err != nil {

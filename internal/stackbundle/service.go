@@ -475,10 +475,10 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 // Restore validates all chunks and conflicts before registering any resources.
 // All restored machines remain paused until the complete group has loaded.
 func (s Service) Restore(ctx context.Context, directory string) error {
-	return s.restoreDirectory(ctx, directory, false)
+	return s.restoreDirectory(ctx, directory, nil)
 }
 
-func (s Service) restoreDirectory(ctx context.Context, directory string, privateStaging bool) (resultErr error) {
+func (s Service) restoreDirectory(ctx context.Context, directory string, verifiedStaging *Bundle) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("stack bundle restore failed", resultErr)
@@ -488,9 +488,15 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, private
 	if err != nil {
 		return err
 	}
-	b, err := Read(ctx, directory)
-	if err != nil {
-		return err
+	privateStaging := verifiedStaging != nil
+	var b Bundle
+	if privateStaging {
+		b = *verifiedStaging
+	} else {
+		b, err = Read(ctx, directory)
+		if err != nil {
+			return err
+		}
 	}
 	if b.Protection != nil {
 		return failure("snapshot requires a password", nil)
