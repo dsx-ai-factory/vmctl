@@ -14,6 +14,15 @@ support contract.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.2]
+
+The first published core alpha. The `v0.1.0-alpha.1` tag remains in Git,
+and its workflow stopped before publishing archives. This release fixes
+release validation and runs the checks before creating the tag.
+
+For setup, migration, and API status, see [the initial alpha notes](#010-alpha1)
+below.
+
 ## [0.1.0-alpha.1]
 
 First vmctl core alpha for evaluation. See the [user guides](docs/user/index.md)
