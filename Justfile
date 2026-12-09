@@ -316,6 +316,7 @@ check-library: build
     "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
     bash "{{ justfile_directory() }}/scripts/check-library-test-helpers.sh"
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "{{ justfile_directory() }}/library/bmc/tests/unit"
 
 # Validate the L0 acceptance and L1 compatibility harnesses without booting a VM.
 [group("check")]
