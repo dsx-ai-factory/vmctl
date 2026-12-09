@@ -69,7 +69,7 @@ for expected in \
   '  push:' \
   '      - main' \
   '  workflow_dispatch:' \
-  '    timeout-minutes: 45' \
+  '    timeout-minutes: 60' \
   '        run: just test-race'; do
   if grep -Fq -- "$expected" "$RACE_WORKFLOW"; then
     continue
@@ -78,7 +78,7 @@ for expected in \
   fail \
     'Post-merge race workflow is incomplete' \
     "missing requirement: $expected" \
-    'run just test-race after pushes to main, allow manual dispatch, and retain the 45-minute job budget'
+    'run just test-race after pushes to main, allow manual dispatch, and retain the 60-minute job budget'
 done
 
 for contract in \
@@ -88,7 +88,7 @@ for contract in \
     fail \
       'Race tests do not allow the complete package suite to finish' \
       "missing recipe command: $contract" \
-      'retain the 30-minute per-package race timeout within the 45-minute CI job'
+      'retain the 30-minute per-package race timeout within the 60-minute CI job'
   fi
 done
 
@@ -100,20 +100,40 @@ if grep -Eq '^  (pull_request|merge_group):' "$RACE_WORKFLOW"; then
 fi
 
 if ! awk '
+  /^    timeout-minutes: [0-9]+$/ {
+    timeout = $2
+  }
   $0 == "        run: just check-ci" && core_line == 0 {
     core_line = NR
   }
   $0 == "        run: just test-race" && race_line == 0 {
     race_line = NR
   }
+  $0 == "      - name: Attest release archives" {
+    attest_line = NR
+  }
+  $0 == "      - name: Create annotated release tag" {
+    tag_step = NR
+  }
+  $0 == "        if: github.event_name == \047workflow_dispatch\047" && tag_step && !tag_line {
+    dispatch_guard = NR
+  }
+  $0 == "        run: bash scripts/create-release-tag.sh" {
+    tag_line = NR
+  }
+  $0 == "        run: just release-publish" {
+    publish_line = NR
+  }
   END {
-    exit(core_line > 0 && race_line > core_line ? 0 : 1)
+    exit(timeout >= 90 && core_line > 0 && race_line > core_line &&
+      attest_line > race_line && tag_step > attest_line && dispatch_guard > tag_step &&
+      tag_line > dispatch_guard && publish_line > tag_line ? 0 : 1)
   }
 ' "$RELEASE_WORKFLOW"; then
   fail \
-    'Release validation does not retain race coverage' \
+    'Release validation or tag creation is out of order or missing' \
     "workflow: $RELEASE_WORKFLOW" \
-    'run just test-race after just check-ci for tagged releases'
+    'allow at least 90 minutes and create tags only on manual runs, after validation and attestation'
 fi
 
 if ! grep -Fq -- 'command: just check-repository' "$REQUIRED_CI"; then

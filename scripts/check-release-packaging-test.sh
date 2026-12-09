@@ -69,6 +69,7 @@ chmod +x "$fixture/bin/gh"
 
 export VM_RELEASE_VERSION=0.1.0-alpha.1
 export GITHUB_REF_NAME="v${VM_RELEASE_VERSION}"
+unset VM_RELEASE_TAG
 export GITHUB_SERVER_URL=https://github.com
 export GITHUB_REPOSITORY=dsx-ai-factory/vmctl
 export GH_ARGS="$fixture/release-args"
@@ -93,4 +94,29 @@ See the [changelog for vm 0.1.0-alpha.1](https://github.com/dsx-ai-factory/vmctl
 --latest=false
 EOF
 cmp "$fixture/expected-release-args" "$GH_ARGS"
+
+# A manual run has a branch ref and supplies the release tag separately.
+export GITHUB_REF_NAME=main VM_RELEASE_TAG="v${VM_RELEASE_VERSION}"
+bash "$repository/scripts/publish-release.sh"
+cmp "$fixture/expected-release-args" "$GH_ARGS"
 printf 'Release notes point to the changelog at the prerelease tag.\n'
+
+cat > "$fixture/bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '[%s]' "$@" >> "$GH_ARGS"
+printf '\n' >> "$GH_ARGS"
+if [[ "$3" == POST && "$4" == repos/*/git/tags ]]; then
+  printf 'abcdef0123456789abcdef0123456789abcdef01\n'
+fi
+GH
+
+export VM_RELEASE_REVISION=0123456789abcdef0123456789abcdef01234567
+: > "$GH_ARGS"
+bash "$repository/scripts/create-release-tag.sh"
+cat > "$fixture/expected-tag-args" <<'EOF'
+[api][--method][POST][repos/dsx-ai-factory/vmctl/git/tags][-f][tag=v0.1.0-alpha.1][-f][message=vmctl v0.1.0-alpha.1][-f][object=0123456789abcdef0123456789abcdef01234567][-f][type=commit][--jq][.sha]
+[api][--method][POST][repos/dsx-ai-factory/vmctl/git/refs][-f][ref=refs/tags/v0.1.0-alpha.1][-f][sha=abcdef0123456789abcdef0123456789abcdef01][--silent]
+EOF
+cmp "$fixture/expected-tag-args" "$GH_ARGS"
+printf 'Manual release creates an annotated tag for the validated commit.\n'

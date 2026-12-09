@@ -7,7 +7,7 @@ description: Cut a vmctl core release in dsx-ai-factory/vmctl. Use to prepare a 
 
 # Cut a vmctl core release
 
-A release is an annotated `v<version>` tag pushed to GitHub. The changelog
+A release starts with an annotated `v<version>` tag on GitHub. The changelog
 pull request (PR) must merge before cutting the tag.
 
 Read [AGENTS.md](../../../AGENTS.md) for Git and resource authorization,
@@ -54,13 +54,16 @@ Read [AGENTS.md](../../../AGENTS.md) for Git and resource authorization,
    checks, and clean-host archive smoke test in the release checklist. Follow
    the archive commands in RELEASE.md using the version without its leading
    `v`, the target revision, and that commit's build time and source epoch.
-3. After the checks pass, create the annotated `v<version>` tag at that
-   commit with authorization. Confirm its target and apply the repository's
-   outgoing signature verification rules. With explicit authorization,
-   push the specific tag to `dsx-ai-factory/vmctl`. The tag workflow validates,
-   builds, attests, and publishes the Linux amd64 and arm64 archives
-   and `SHA256SUMS`. The GitHub release links to the tagged changelog. A tag
-   with a prerelease suffix such as `v0.1.0-rc.1` produces a GitHub prerelease.
+3. When the target is the head of `main`, use the manual **Release** workflow
+   with the exact `new_tag`. Obtain explicit authorization to dispatch it and
+   publish that version. The workflow tests and builds the selected commit
+   before creating the annotated tag and publishing the release.
+   For an approved target other than the head of `main`, create an annotated
+   tag at the exact commit, confirm its target, and follow the repository's
+   signature and push authorization rules. Pushing the tag starts the same
+   Release workflow.
+   The GitHub release links to the tagged changelog. A tag with a prerelease
+   suffix such as `v0.1.0-rc.1` produces a GitHub prerelease.
 4. Monitor the workflow and verify the published release, checksums,
    provenance, and binary metadata against the tagged revision. If
    publication fails, report the failure and preserve the tag

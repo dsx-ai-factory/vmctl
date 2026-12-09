@@ -71,12 +71,19 @@ same bytes.
 
 ## Publish
 
-Push an annotated `v<version>` tag only after the checklist passes. The release
-workflow repeats every core gate, derives build time from the tagged commit,
-builds amd64 and arm64 archives, verifies them, creates a signed GitHub/Sigstore
-provenance attestation from `SHA256SUMS`, and publishes the assets. The release
-page links to the changelog at the tag. No long-lived signing key is stored in
-this repository.
+In GitHub Actions, select **Release**, choose **Run workflow** on `main`, and
+enter an unused `new_tag` such as `v0.1.0-alpha.2`. Confirm that the head of
+`main` is the reviewed release commit and has the corresponding changelog
+entry. The workflow runs the core and race checks on that commit, builds and
+verifies the Linux amd64 and arm64 archives, and signs a provenance
+attestation from `SHA256SUMS`. It then creates the annotated tag at the tested
+commit and publishes the assets in the same run. A failure before tag
+creation leaves the tag name available.
+
+Pushing an existing local annotated `v<version>` tag also starts the Release
+workflow on the tagged commit. Both paths link the release page to the
+changelog at the tag. Provenance records the commit and the workflow's
+triggering ref, which is `main` for a manual release.
 
 Verify a downloaded archive with both mechanisms:
 
