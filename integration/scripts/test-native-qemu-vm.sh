@@ -55,8 +55,8 @@ import sys
 
 root = pathlib.Path(sys.argv[1])
 arch = subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
-parts = [arch.encode()]
-for name in ("prepare.sh", "build.sh", "vmctl-pci.c"):
+parts = [b"runtime-manifest-v1", arch.encode()]
+for name in ("prepare.sh", "build.sh", "vmctl-pci.c", "ast2600-i2c.patch", "arm-platform.h", "arm-smc.inc", "arm-aml.inc", "prepare-arm.py"):
     parts.append((root / "internal/clients/qemu/native" / name).read_bytes())
 print(hashlib.sha256(b"\0".join(parts)).hexdigest())
 PY

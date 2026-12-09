@@ -61,7 +61,8 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
-	I2C *I2CTarget `json:"i2c,omitempty"`
+	Platform *ArmPlatform `json:"arm_platform,omitempty"`
+	I2C      *I2CTarget   `json:"i2c,omitempty"`
 	// USBParameter selects USB when the named device parameter is true.
 	// An empty selector on a USB endpoint declares a USB-only port.
 	USBParameter string `json:"usb_parameter,omitempty"`

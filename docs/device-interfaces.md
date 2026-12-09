@@ -545,3 +545,25 @@ does not retry it.
 Reset and close cancel queued or in-flight replies. These cases do not report
 delivery failure to the model, so requester timeouts and retries must handle
 missing replies.
+
+## Arm ACPI companion and firmware calls
+
+On the Arm `virt` machine, a PCI attachment can also expose its BAR0 registers
+at a fixed guest physical address. Call `Setup.ArmPlatform` during setup and
+declare the BAR and its read/write callbacks normally. The ACPI companion's
+`_HID` identifies the platform driver, its `_UID` is the MMIO base, and its
+`_CRS` lists the requested number of equal, consecutive memory resources.
+Both mappings access the same model. Companions appear under `\_SB.VMCT`.
+Choose a unique name within that scope and an unused MMIO range for each
+companion on the machine.
+
+For example, a 16 KiB BAR0 with `Regions: 4` presents four 4 KiB resources.
+An attachment can additionally declare up to eight distinct SiP or OEM SMCCC
+function IDs. Arm KVM forwards those functions to the owning attachment.
+The synchronous handler receives the function number and x1–x7 and supplies
+x0–x3. For a declared call to a closed model or one gated for checkpointing,
+the guest receives `SMCCC_RET_NOT_SUPPORTED` in x0 and zero in x1–x3.
+Device-specific return values, reset state and peer notifications belong in
+the device model. An empty function list takes a nil handler and supports
+MMIO-only operation. Firmware forwarding requires a host kernel supporting
+`KVM_ARM_VM_SMCCC_FILTER` and KVM acceleration.

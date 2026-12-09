@@ -45,9 +45,13 @@ def main():
         subprocess.run(compilation_flags(commands, "pcie.c") +
                        ["-c", str(source / "hw/pci/pcie.c"), "-o", pcie],
                        cwd=build, check=True)
+        aml = str(pathlib.Path(temporary) / "aml-build.o")
+        subprocess.run(compilation_flags(commands, "aml-build.c") +
+                       ["-c", str(source / "hw/acpi/aml-build.c"), "-o", aml],
+                       cwd=build, check=True)
         for fixture in sorted((pathlib.Path(__file__).parent / "testdata").glob("*.c")):
             binary = str(pathlib.Path(temporary) / fixture.stem)
-            subprocess.run(flags + [str(fixture.resolve()), pcie, "-Wl,--gc-sections", "-o", binary] + libraries,
+            subprocess.run(flags + [str(fixture.resolve()), pcie, aml, "-Wl,--gc-sections", "-o", binary] + libraries,
                            cwd=build, check=True)
             subprocess.run([binary], check=True)
             print(f"PASS {fixture.name}", flush=True)

@@ -33,12 +33,38 @@ var frontend string
 //go:embed ast2600-i2c.patch
 var ast2600I2CPatch string
 
+//go:embed arm-platform.h
+var armPlatform string
+
+//go:embed arm-smc.inc
+var armSMC string
+
+//go:embed arm-aml.inc
+var armAML string
+
+//go:embed prepare-arm.py
+var prepareArm string
+
 // QEMUVersion is the upstream release that prepare.sh and build.sh pin.
 const QEMUVersion = "11.1.0"
 
+// runtimeFiles lists the inputs shared by installation and cache identity.
+func runtimeFiles() []struct{ name, data string } {
+	return []struct{ name, data string }{
+		{"prepare.sh", prepareScript}, {"build.sh", buildScript},
+		{"vmctl-pci.c", frontend}, {"ast2600-i2c.patch", ast2600I2CPatch},
+		{"arm-platform.h", armPlatform}, {"arm-smc.inc", armSMC},
+		{"arm-aml.inc", armAML}, {"prepare-arm.py", prepareArm},
+	}
+}
+
 // BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
 func BuildID() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte("runtime-manifest-v1\x00"+runtime.GOARCH+"\x00"+prepareScript+"\x00"+buildScript+"\x00"+frontend+"\x00"+ast2600I2CPatch)))
+	parts := []string{"runtime-manifest-v1", runtime.GOARCH}
+	for _, file := range runtimeFiles() {
+		parts = append(parts, file.data)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(parts, "\x00"))))
 }
 
 type Builder struct {
@@ -64,7 +90,7 @@ func (b Builder) Build(ctx context.Context, prefix, destination string) (returnE
 			returnErr = errors.Join(returnErr, failure("native QEMU build files could not be removed", "remove temporary directory", err))
 		}
 	}()
-	for _, file := range []struct{ name, data string }{{"prepare.sh", prepareScript}, {"build.sh", buildScript}, {"vmctl-pci.c", frontend}, {"ast2600-i2c.patch", ast2600I2CPatch}} {
+	for _, file := range runtimeFiles() {
 		if err := os.WriteFile(filepath.Join(directory, file.name), []byte(file.data), 0600); err != nil {
 			return failure("native QEMU build files could not be prepared", file.name, err)
 		}
