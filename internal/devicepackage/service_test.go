@@ -164,6 +164,13 @@ func TestConcurrentPullsShareOneImmutablePackage(t *testing.T) {
 	}()
 	second := *s
 	second.Store = other
+	// Open both stores before racing cache publication. The first open applies
+	// the full schema and can hold the database lock for longer under -race.
+	for _, service := range []*Service{s, &second} {
+		if _, err := service.List(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var wg sync.WaitGroup
 	results := make(chan error, 4)
 	for _, service := range []*Service{s, &second, s, &second} {
