@@ -63,6 +63,7 @@ func TestClientAttachesConfigMediaThroughDaemon(t *testing.T) {
 	content := "dpf configuration media"
 	digest := sha256.Sum256([]byte(content))
 	dialer := newSequenceDialer(t,
+		describeExchange(t, nil),
 		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices()}),
 		func(connection net.Conn) error {
 			reader := bufio.NewReader(connection)
@@ -127,7 +128,7 @@ func TestClientDetachesAndDestroysConfigMediaThroughDaemon(t *testing.T) {
 func TestIdenticalMediaRetryRetainsItsBootIdentity(t *testing.T) {
 	content := "same installation operation"
 	digest := sha256.Sum256([]byte(content))
-	dialer := newSequenceDialer(t, mediaExchange(t, "list", mediaResponse{
+	dialer := newSequenceDialer(t, describeExchange(t, nil), mediaExchange(t, "list", mediaResponse{
 		Version: 1, Media: mediaDevices(mediaDevice{ID: "original-id", Inserted: true,
 			SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content))}),
 	}))
@@ -164,6 +165,7 @@ func TestLostInsertReplyDestroysTheNewMedium(t *testing.T) {
 			content := "installer"
 			path := testMediaSlots(t)
 			dialer := newSequenceDialer(t, append([]func(net.Conn) error{
+				describeExchange(t, nil),
 				mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices()}),
 				mediaCreateExchange(&mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}),
 				// The daemon reads the insert and closes without a reply.

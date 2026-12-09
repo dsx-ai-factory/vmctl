@@ -225,6 +225,7 @@ func TestFailedReplacementForgetsTheRemovedMedium(t *testing.T) {
 	}
 	content := "replacement configuration"
 	dialer := newSequenceDialer(t,
+		describeExchange(t, nil),
 		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices(
 			mediaDevice{ID: "os", Inserted: true}, mediaDevice{ID: "old-config", Inserted: true})}),
 		mediaExchangeWithID(t, "eject", "old-config", mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "old-config"}}),
@@ -308,7 +309,7 @@ func TestMediaChangesWaitForTheRecordLock(t *testing.T) {
 }
 
 // A command's deadline also bounds its wait for the record lock, so an import
-// cannot outlast its policy behind another command's media change.
+// cannot outlast its budget behind another command's media change.
 func TestRecordLockWaitEndsWithTheContext(t *testing.T) {
 	path := testMediaSlots(t)
 	held, err := lockMediaSlots(t.Context(), path)

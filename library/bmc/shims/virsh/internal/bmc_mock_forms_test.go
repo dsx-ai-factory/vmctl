@@ -290,6 +290,7 @@ func TestUpdateDeviceInsertsConfigMediaThroughDaemon(t *testing.T) {
 	for _, device := range []string{formsInsertedCD, formsWritableCD} {
 		for _, flags := range [][]string{{"--config"}, {"--live", "--config"}} {
 			dialer := newFormsDialer(t,
+				formsMediaExchange("describe", "", mediaResponse{Error: "BMC virtual media operation is not supported"}),
 				formsMediaExchange("list", "", mediaResponse{Media: &[]mediaDevice{}}),
 				formsMediaCreate(content, "media-1"),
 				formsMediaExchange("insert", "media-1", mediaResponse{Device: &mediaDevice{ID: "media-1", Inserted: true}}),
@@ -331,6 +332,7 @@ func TestUpdateDeviceInsertsOSMediaThroughDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	dialer := newFormsDialer(t,
+		formsMediaExchange("describe", "", mediaResponse{Error: "BMC virtual media operation is not supported"}),
 		formsMediaExchange("list", "", mediaResponse{Media: &[]mediaDevice{{ID: "media-1", Inserted: true}}}),
 		formsMediaCreate(content, "media-2"),
 		formsMediaExchange("insert", "media-2", mediaResponse{Device: &mediaDevice{ID: "media-2", Inserted: true}}),

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
-	"github.com/NVIDIA/vmctl/internal/mediapolicy"
 )
 
 const (
@@ -33,9 +32,6 @@ type Dialer interface {
 }
 
 type Client struct {
-	// MediaPolicy bounds virtual media imports. The zero value selects
-	// mediapolicy.Default().
-	MediaPolicy        mediapolicy.Policy
 	ShowAcknowledgment bool
 	Dialer             Dialer
 	HTTPClient         HTTPDoer
@@ -342,6 +338,8 @@ func parseCommand(arguments []string) (command, error) {
 		return command{request: powerRequest{Version: 1, Operation: "stage_tpm_clear"}}, nil
 	case "boot-selection":
 		return command{request: powerRequest{Version: 1, Operation: "boot_selection"}, renderSelection: true}, nil
+	case "media-limits":
+		return command{media: &mediaCommand{operation: mediaLimits}}, nil
 	case "boot-once-network":
 		return command{request: powerRequest{Operation: "set_boot_device", BootDevice: "network"}}, nil
 	case "boot-default":

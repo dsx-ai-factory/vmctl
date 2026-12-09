@@ -12,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/NVIDIA/vmctl/internal/mediapolicy"
 	"github.com/NVIDIA/vmctl/internal/vsock"
 	virsh "github.com/NVIDIA/vmctl/library/bmc/shims/virsh/internal"
 	"golang.org/x/term"
@@ -47,21 +46,6 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 	if len(arguments) == 3 && arguments[0] == watchCommand {
 		return watch(ctx, client, arguments[1], arguments[2])
 	}
-	policy, digest, err := mediapolicy.Load()
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if len(arguments) == 1 && arguments[0] == "--media-policy" {
-		if _, err := fmt.Fprintln(stdout, policy.Summary(digest)); err != nil {
-			if _, writeErr := fmt.Fprintln(stderr, "vm-bmc-virsh: standard output cannot be written"); writeErr != nil {
-				return 1
-			}
-			return 1
-		}
-		return 0
-	}
-	client.MediaPolicy = policy
 	after, err := virsh.ParseGracefulRestartForceAfter(os.Getenv(virsh.GracefulRestartForceAfterEnv))
 	if err != nil {
 		return fail(err)
