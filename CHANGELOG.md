@@ -14,7 +14,17 @@ support contract.
 
 ## [Unreleased]
 
+## [0.1.0-alpha.2]
+
+The alpha.1 workflow stopped before publishing archives. The release workflow
+now validates the release before creating the tag. See the
+[initial alpha notes](#010-alpha1) for setup and migration guidance.
+
 ### Added
+
+- Native Arm devices can expose ACPI MMIO companions, handle SMCCC calls, and
+  select platform-bus placement. PCI devices can specify a minimum VF MSI-X
+  aperture size.
 
 - BMC virtual media limits in `.vm.cfg`: `virtual-media.max-upload-mib`
   (default 4096, at most 8192) and `timeouts.virtual-media-import` (default
@@ -46,11 +56,19 @@ support contract.
 
 ### Changed
 
+- Device SDK power controls check the caller and target grants. A device
+  request joins a matching active management operation or waits for a
+  conflicting operation to finish before applying its own action.
+- Protected checkpoint restore can reuse verified machine files.
+
 - The library bmc-mock import watchdog follows the reported import budget plus
   10 seconds, so with default settings it now fires after 40 seconds instead
   of 30.
 
 ### Fixed
+
+- Native I²C devices queue replies to overlapping requests. The AST2600 SPI
+  controller preserves DMA grants across transfers.
 
 - If a device power-off fails while stopping the runtime, the stop request
   remains pending. A repeated device power-off returns a conflict until
