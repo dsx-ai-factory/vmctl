@@ -561,7 +561,9 @@ For example, a 16 KiB BAR0 with `Regions: 4` presents four 4 KiB resources.
 An attachment can additionally declare up to eight distinct SiP or OEM SMCCC
 function IDs. Arm KVM forwards those functions to the owning attachment.
 The synchronous handler receives the function number and x1–x7 and supplies
-x0–x3. Device-specific return values, reset state and peer notifications belong
-in the device model. An empty function list takes a nil handler and supports
+x0–x3. For a declared call to a closed model or one gated for checkpointing,
+the guest receives `SMCCC_RET_NOT_SUPPORTED` in x0 and zero in x1–x3.
+Device-specific return values, reset state and peer notifications belong in
+the device model. An empty function list takes a nil handler and supports
 MMIO-only operation. Firmware forwarding requires a host kernel supporting
 `KVM_ARM_VM_SMCCC_FILTER` and KVM acceleration.

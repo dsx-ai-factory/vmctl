@@ -31,7 +31,7 @@ func TestSharedLibraryArmPlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(directory, "launch.json")
-	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[16384],"arm_platform":{"name":"VTS0","hid":"VMCT0001","base":184549376,"regions":4,"functions":[2181038100]}}}`), 0600); err != nil {
+	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[16384],"checkpoint":true,"arm_platform":{"name":"VTS0","hid":"VMCT0001","base":184549376,"regions":4,"functions":[2181038100]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	mmioConfig := filepath.Join(directory, "mmio-only.json")

@@ -13,7 +13,9 @@ int main(int argc, char **argv)
     uint64_t (*open_device)(char *, char *, uint32_t) = dlsym(lib, "VMDeviceOpen");
     void (*close_device)(uint64_t) = dlsym(lib, "VMDeviceClose");
     int (*smc)(uint64_t, uint32_t, uint64_t *, uint64_t *) = dlsym(lib, "VMDeviceArmSMC1");
-    assert(open_device && close_device && smc);
+    uint32_t (*checkpoint)(uint64_t, uint32_t, char *, uint32_t *, char *, uint32_t) =
+        dlsym(lib, "VMDeviceCheckpoint");
+    assert(open_device && close_device && smc && checkpoint);
     char error[1024] = {0};
     uint64_t handle = open_device(argv[2], error, sizeof(error));
     if (!handle) {
@@ -22,6 +24,12 @@ int main(int argc, char **argv)
     }
     uint64_t args[7] = {11, 0, 0, 44, 0, 0, UINT64_MAX}, result[4] = {0};
     assert(smc(handle, 0x82000015, args, result) < 0 && result[0] == 0);
+    assert(smc(handle, 0x82000014, args, result) == 0);
+    assert(result[0] == 0x82000014 && result[1] == 11 && result[2] == 44 && result[3] == UINT64_MAX);
+    assert(checkpoint(handle, 0, NULL, NULL, error, sizeof(error)) == 0);
+    assert(smc(handle, 0x82000014, args, result) == 0);
+    assert(result[0] == UINT64_MAX && result[1] == 0 && result[2] == 0 && result[3] == 0);
+    assert(checkpoint(handle, 4, NULL, NULL, error, sizeof(error)) == 0);
     assert(smc(handle, 0x82000014, args, result) == 0);
     assert(result[0] == 0x82000014 && result[1] == 11 && result[2] == 44 && result[3] == UINT64_MAX);
     close_device(handle);
