@@ -34,7 +34,11 @@ func TestSharedLibraryArmPlatform(t *testing.T) {
 	if err := os.WriteFile(config, []byte(`{"port":"test","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[16384],"arm_platform":{"name":"VTS0","hid":"VMCT0001","base":184549376,"regions":4,"functions":[2181038100]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise native Arm platform", Executable: driver, Arguments: []string{library, config}, CaptureOutput: true}); err != nil {
+	mmioConfig := filepath.Join(directory, "mmio-only.json")
+	if err := os.WriteFile(mmioConfig, []byte(`{"port":"peer","peers":[],"interface":{"pci":{"vendor_id":4660,"device_id":4592},"bars":[16384],"arm_platform":{"name":"VTS0","hid":"VMCT0001","base":184549376,"regions":4}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := subprocess.Run(t.Context(), subprocess.Spec{Operation: "exercise native Arm platform", Executable: driver, Arguments: []string{library, config, mmioConfig}, CaptureOutput: true}); err != nil {
 		t.Fatal(err)
 	}
 }

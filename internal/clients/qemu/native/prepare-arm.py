@@ -34,7 +34,7 @@ def prepare(root):
             index = next(i for i, line in enumerate(lines) if line.startswith("build_dsdt("))
             lines.insert(index - 1, '#include "arm-aml.inc"\n')
             insert(lines, "build_dsdt(", "aml_append(dsdt, scope)",
-                   "    vmctl_visit_platforms(vmctl_arm_companion, scope);")
+                   "    vmctl_arm_companions(scope);")
         path.write_text("".join(lines))
 
 

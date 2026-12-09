@@ -20,7 +20,8 @@ func (s *Setup) ArmPlatform(platform device.ArmPlatform, handler func(uint32, [7
 	if s.layout.Platform != nil || (len(platform.Functions) != 0) != (handler != nil) {
 		return setupError("Arm platform requires one declaration and a handler exactly when firmware functions are declared")
 	}
-	platform.Functions = slices.Clone(platform.Functions)
+	// An empty list is omitted from the serialized interface descriptor.
+	platform.Functions = append([]uint32(nil), platform.Functions...)
 	s.layout.Platform = &platform
 	s.smc = handler
 	return nil
