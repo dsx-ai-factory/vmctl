@@ -139,6 +139,21 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 		for bar, size := range d.Interface.BARs {
 			frontend += fmt.Sprintf(",bar%d-size=%d", bar, size)
 		}
+		if platform := d.Interface.Platform; platform != nil {
+			if isa != "aarch64" || board != "virt" {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Arm platform device requires an aarch64 virt guest"}
+			}
+			if slices.Contains(strings.Split(machine, ","), "acpi=off") {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Arm platform device requires ACPI"}
+			}
+			if len(platform.Functions) != 0 && configuredAcceleration(machine) == "tcg" {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Arm firmware functions require KVM"}
+			}
+			frontend += fmt.Sprintf(",platform-name=%s,platform-hid=%s,platform-base=%d,platform-regions=%d", platform.Name, platform.HID, platform.Base, platform.Regions)
+			for index, function := range platform.Functions {
+				frontend += fmt.Sprintf(",smc%d=%d", index, function)
+			}
+		}
 		if d.Interface.BAR64Mask != 0 {
 			frontend += fmt.Sprintf(",bar64-mask=%d", d.Interface.BAR64Mask)
 		}

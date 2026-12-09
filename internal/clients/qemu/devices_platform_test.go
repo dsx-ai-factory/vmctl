@@ -167,3 +167,26 @@ func TestMultipleUSBPeripheralsShareControllers(t *testing.T) {
 		t.Fatalf("incorrect USB placement: %s", command)
 	}
 }
+
+func TestArmPlatformArguments(t *testing.T) {
+	d := NativeDevice{Library: "/devices/test.so", Interface: device.PCIInterface{
+		PCI: device.PCIIdentity{VendorID: 1, DeviceID: 2}, BARs: []uint64{16384},
+		Platform: &device.ArmPlatform{Name: "VTS0", HID: "VMCT0001", Base: 0xb000000, Regions: 4, Functions: []uint32{0x82000014}},
+	}}
+	r := StartRequest{Devices: []NativeDevice{d}}
+	for _, tc := range []struct {
+		isa, machine string
+		valid        bool
+	}{
+		{"aarch64", "virt,accel=kvm", true}, {"x86_64", "q35", false}, {"aarch64", "virt,accel=tcg", false}, {"aarch64", "virt,acpi=off", false},
+	} {
+		args, err := nativeDeviceArguments(r, Runtime{PIDFile: "/run/vm/test/pid"}, tc.isa, tc.machine)
+		if tc.valid {
+			if err != nil || !strings.Contains(strings.Join(args, " "), ",platform-name=VTS0,platform-hid=VMCT0001,platform-base=184549376,platform-regions=4,smc0=2181038100") {
+				t.Fatalf("%s: %v, %v", tc.machine, args, err)
+			}
+		} else if err == nil {
+			t.Fatalf("accepted %s", tc.machine)
+		}
+	}
+}
