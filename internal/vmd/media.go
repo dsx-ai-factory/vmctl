@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +20,6 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmmedia "github.com/NVIDIA/vmctl/internal/media"
-	"github.com/NVIDIA/vmctl/internal/mediapolicy"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/pkg/device/firmware"
@@ -59,25 +57,30 @@ type mediaDevice struct {
 	Inserted  bool      `json:"inserted"`
 }
 
+// mediaEndpoint answers describe: the media protocol version and the limits
+// the daemon applies to the calling BMC, from its state directory's most
+// recently registered configuration.
+type mediaEndpoint struct {
+	ProtocolVersion int   `json:"protocol_version"`
+	MaxUploadBytes  int64 `json:"max_upload_bytes"`
+	ImportTimeoutMS int64 `json:"import_timeout_ms"`
+}
+
 type mediaResponse struct {
 	Firmware *firmware.Snapshot `json:"firmware,omitempty"`
 	Version  int                `json:"version"`
 	Device   *mediaDevice       `json:"device,omitempty"`
 	Media    *[]mediaDevice     `json:"media,omitempty"`
+	Endpoint *mediaEndpoint     `json:"endpoint,omitempty"`
 	Error    string             `json:"error,omitempty"`
 }
 
 type MediaService struct {
-	MaximumUploadBytes int64
-	Port               uint32
-	Listen             PowerListenerFactory
-	Broker             MediaRequestBroker
-	Deadline           time.Duration
-	UploadDeadline     time.Duration
-	// ImportDeadline is the configured media policy's import timeout. It bounds
-	// virtual media create uploads only; zero keeps UploadDeadline, and
-	// firmware staging always keeps UploadDeadline.
-	ImportDeadline time.Duration
+	Port           uint32
+	Listen         PowerListenerFactory
+	Broker         MediaRequestBroker
+	Deadline       time.Duration
+	UploadDeadline time.Duration
 	connections    *bmcConnectionLimits
 	stateMu        *stateAccess
 }
@@ -87,33 +90,15 @@ func NewMediaService(power *PowerBroker, configs ...vmdconfig.VMDConfig) *MediaS
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
 	}
-	policy := mediapolicy.Default()
 	return &MediaService{
-		MaximumUploadBytes: policy.MaxUploadBytes,
-		Port:               BMCMediaPort,
+		Port: BMCMediaPort,
 		Listen: func(port uint32) (PowerListener, error) {
 			return clientvsock.Listen(port)
 		},
-		Broker:         &MediaBroker{Power: power, MaximumUploadBytes: policy.MaxUploadBytes},
+		Broker:         &MediaBroker{Power: power},
 		Deadline:       config.RequestTimeout,
 		UploadDeadline: defaultMediaUploadTimeout,
 	}
-}
-
-func (s *MediaService) configurePolicy() error {
-	policy, digest, err := mediapolicy.Load()
-	if err != nil {
-		return err
-	}
-	s.MaximumUploadBytes = policy.MaxUploadBytes
-	if _, configured := os.LookupEnv(mediapolicy.Environment); configured {
-		s.ImportDeadline = policy.Timeout()
-	}
-	if broker, ok := s.Broker.(*MediaBroker); ok {
-		broker.MaximumUploadBytes = policy.MaxUploadBytes
-	}
-	log.Print(policy.Summary(digest))
-	return nil
 }
 
 func (s *MediaService) Serve(ctx context.Context) (returnErr error) {
@@ -218,10 +203,16 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 		failure := mediaProtocolFailure("invalid BMC virtual media request", err)
 		return s.respond(connection, mediaResponse{Version: mediaProtocolVersion, Error: safeMediaError(failure)}, failure)
 	}
-	if err := validateMediaRequest(request, s.MaximumUploadBytes); err != nil {
+	if err := validateMediaRequest(request); err != nil {
 		return s.respond(connection, mediaResponse{Version: mediaProtocolVersion, Error: safeMediaError(err)}, err)
 	}
-	requestDeadline := s.operationDeadline(request.Operation, deadline)
+	requestDeadline := deadline
+	if request.Operation == "create" || request.Operation == "firmware-stage" {
+		requestDeadline = s.UploadDeadline
+		if requestDeadline <= 0 {
+			requestDeadline = defaultMediaUploadTimeout
+		}
+	}
 	if err := connection.SetDeadline(time.Now().Add(requestDeadline)); err != nil {
 		return mediaTransportError("set media operation deadline", err)
 	}
@@ -275,6 +266,19 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 			}
 			response.Media = &media
 		}
+	case "describe":
+		broker, ok := s.Broker.(interface {
+			Describe(context.Context, uint32) (mediaEndpoint, error)
+		})
+		if !ok {
+			operationErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media broker is unavailable"}
+		} else {
+			var endpoint mediaEndpoint
+			endpoint, operationErr = broker.Describe(requestCtx, connection.PeerCID())
+			if operationErr == nil {
+				response.Endpoint = &endpoint
+			}
+		}
 	case "insert", "eject", "destroy":
 		var volume domain.Volume
 		switch request.Operation {
@@ -296,26 +300,7 @@ func (s *MediaService) handle(ctx context.Context, connection clientvsock.Conn) 
 	return s.respond(connection, response, operationErr)
 }
 
-// operationDeadline bounds one request. Uploads get the upload deadline; a
-// configured media policy replaces it for virtual media imports only.
-func (s *MediaService) operationDeadline(operation string, deadline time.Duration) time.Duration {
-	if operation != "create" && operation != "firmware-stage" {
-		return deadline
-	}
-	uploadDeadline := s.UploadDeadline
-	if operation == "create" && s.ImportDeadline > 0 {
-		uploadDeadline = s.ImportDeadline
-	}
-	if uploadDeadline <= 0 {
-		return defaultMediaUploadTimeout
-	}
-	return uploadDeadline
-}
-
-func validateMediaRequest(request mediaRequest, maximum int64) error {
-	if maximum <= 0 {
-		maximum = vmmedia.MaximumUploadBytes
-	}
+func validateMediaRequest(request mediaRequest) error {
 	if request.Version != mediaProtocolVersion {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media protocol version is not supported"}
 	}
@@ -337,12 +322,13 @@ func validateMediaRequest(request mediaRequest, maximum int64) error {
 		}
 		return request.Manifest.Validate()
 	case "create":
-		if request.MediaID != "" || request.SizeBytes <= 0 || request.SizeBytes > maximum || !validMediaSHA256(request.SHA256) {
+		// The broker checks the size against the BMC's configured limit.
+		if request.MediaID != "" || request.SizeBytes <= 0 || !validMediaSHA256(request.SHA256) {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media create request is invalid"}
 		}
-	case "list":
+	case "list", "describe":
 		if request.MediaID != "" || request.SizeBytes != 0 || request.SHA256 != "" {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media list request must not include media fields"}
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media " + request.Operation + " request must not include media fields"}
 		}
 	case "insert", "eject", "destroy":
 		if strings.TrimSpace(request.MediaID) == "" || request.SizeBytes != 0 || request.SHA256 != "" {
@@ -415,8 +401,7 @@ func mediaTransportError(stage string, cause error) error {
 }
 
 type MediaBroker struct {
-	MaximumUploadBytes int64
-	Power              *PowerBroker
+	Power *PowerBroker
 }
 
 func (b *MediaBroker) Create(ctx context.Context, peerCID uint32, sizeBytes int64, sha256 string, source io.Reader) (domain.Volume, error) {
@@ -424,8 +409,40 @@ func (b *MediaBroker) Create(ctx context.Context, peerCID uint32, sizeBytes int6
 		if target.BootIntent != nil {
 			return domain.Volume{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "virtual media cannot change during a target restart", Hint: "wait for the target restart to finish, then retry"}
 		}
+		if sizeBytes > service.BMCMaximumUploadBytes {
+			return domain.Volume{}, uploadLimitExceeded(sizeBytes, service.BMCMaximumUploadBytes)
+		}
 		return service.Create(ctx, binding, sizeBytes, sha256, source)
 	})
+}
+
+// uploadLimitExceeded names the configured limit in its summary, the only part
+// of a diagnostic that reaches the BMC.
+func uploadLimitExceeded(sizeBytes, maximum int64) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: fmt.Sprintf("BMC virtual media upload exceeds the daemon's %d-byte limit", maximum),
+		Fields: []diagnostic.Field{
+			{Label: "received size", Value: fmt.Sprintf("%d bytes", sizeBytes)},
+			{Label: "setting", Value: "virtual-media.max-upload-mib"},
+		},
+		Hint: fmt.Sprintf("raise virtual-media.max-upload-mib (at most %d) in the project's .vm.cfg, then run a vm command for its state directory", vmdconfig.MaximumVirtualMediaUploadMiB),
+	}
+}
+
+// Describe reports the media limits of the caller's state directory.
+func (b *MediaBroker) Describe(ctx context.Context, peerCID uint32) (mediaEndpoint, error) {
+	if b == nil || b.Power == nil {
+		return mediaEndpoint{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media broker is unavailable"}
+	}
+	resolved, err := b.Power.resolveBinding(ctx, peerCID)
+	if err != nil {
+		return mediaEndpoint{}, err
+	}
+	return mediaEndpoint{
+		ProtocolVersion: mediaProtocolVersion,
+		MaxUploadBytes:  resolved.Config.VirtualMediaMaxUploadMiB << 20,
+		ImportTimeoutMS: resolved.Config.VirtualMediaImportTimeout.Milliseconds(),
+	}, nil
 }
 
 func (b *MediaBroker) List(ctx context.Context, peerCID uint32) ([]domain.Volume, error) {
@@ -472,7 +489,7 @@ func withBoundMediaValue[T any](b *MediaBroker, ctx context.Context, peerCID uin
 	defer releaseTarget()
 	return withBoundTarget(ctx, b.Power.OpenStore, resolved, func(store *state.Store, target domain.Machine) (T, error) {
 		service := vmmedia.NewService(store)
-		service.BMCMaximumUploadBytes = b.MaximumUploadBytes
+		service.BMCMaximumUploadBytes = resolved.Config.VirtualMediaMaxUploadMiB << 20
 		return operation(service, resolved.Binding, target)
 	})
 }

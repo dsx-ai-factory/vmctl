@@ -400,6 +400,53 @@ func TestSnapshotMigrationBandwidth(t *testing.T) {
 	}
 }
 
+func TestVirtualMediaLimits(t *testing.T) {
+	shortAction := "timeouts:\n"
+	for _, key := range []string{"action", "reconciliation", "startup-reconciliation", "image-validation", "image-build", "image-pack", "image-unpack", "image-pull", "image-push", "disk-clone", "runtime-launch", "graceful-shutdown", "forced-shutdown", "runtime-control", "runtime-observation", "network-operation", "network-namespace-stop", "database-lock", "publication", "power-request", "cleanup", "finalization"} {
+		shortAction += "  " + key + ": 5s\n"
+	}
+	const mibProblem = "virtual-media.max-upload-mib must be an integer between 1 and 8192"
+	for _, tc := range []struct {
+		content    string
+		wantMiB    int64
+		wantImport time.Duration
+		fail       bool
+		problem    string
+	}{
+		{content: "log-level: info\n", wantMiB: 4096, wantImport: 30 * time.Second},
+		{content: shortAction, wantMiB: 4096, wantImport: 5 * time.Second},
+		{content: "virtual-media:\n  max-upload-mib: 8192\ntimeouts:\n  virtual-media-import: 30m\n", wantMiB: 8192, wantImport: 30 * time.Minute},
+		{content: "virtual-media:\n  max-upload-mib: 1\ntimeouts:\n  virtual-media-import: 750ms\n", wantMiB: 1, wantImport: 750 * time.Millisecond},
+		{content: "virtual-media:\n  max-upload-mib: 0\n", fail: true, problem: mibProblem},
+		{content: "virtual-media:\n  max-upload-mib: 8193\n", fail: true, problem: mibProblem},
+		{content: "timeouts:\n  virtual-media-import: 500us\n", fail: true},
+		{content: "virtual-media:\n  max-upload-mib: 1.5\n", fail: true},
+		{content: "virtual-media:\n  max-upload-bytes: 1\n", fail: true},
+		{content: "timeouts:\n  virtual-media-import: 31m\n", fail: true},
+		{content: "timeouts:\n  action: 1m\n  virtual-media-import: 2m\n", fail: true},
+	} {
+		t.Run(tc.content, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte(tc.content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := Load(path)
+			if tc.fail {
+				if err == nil || !strings.Contains(err.Error(), tc.problem) {
+					t.Fatalf("Load() = %v, want a refusal naming %q", err, tc.problem)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.VMDConfig.VirtualMediaMaxUploadMiB != tc.wantMiB || got.VMDConfig.VirtualMediaImportTimeout != tc.wantImport {
+				t.Fatalf("limits = %d MiB / %s, want %d MiB / %s", got.VMDConfig.VirtualMediaMaxUploadMiB, got.VMDConfig.VirtualMediaImportTimeout, tc.wantMiB, tc.wantImport)
+			}
+		})
+	}
+}
+
 func TestNativeQEMUDownloadConfiguration(t *testing.T) {
 	for _, contents := range []string{
 		"native-qemu: {}\n",

@@ -387,6 +387,11 @@ func (r *FileStateRegistry) document() (stateRegistryDocument, error) {
 		}
 		if registration.Configuration.Version == 5 {
 			registration.Configuration.Value.ReconciliationInterval = vmdconfig.Default().ReconciliationInterval
+			registration.Configuration.Version = 6
+		}
+		if registration.Configuration.Version == 6 {
+			registration.Configuration.Value.VirtualMediaImportTimeout = vmdconfig.DefaultVirtualMediaImportTimeout(registration.Configuration.Value.ActionTimeout)
+			registration.Configuration.Value.VirtualMediaMaxUploadMiB = vmdconfig.Default().VirtualMediaMaxUploadMiB
 			registration.Configuration.Version = configurationSnapshotVersion
 		}
 		directory := registration.Directory

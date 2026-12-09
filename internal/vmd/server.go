@@ -150,11 +150,6 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 			}
 		}()
 	}
-	if media, ok := s.Media.(*MediaService); ok {
-		if err := media.configurePolicy(); err != nil {
-			return err
-		}
-	}
 	socketPath := s.SocketPath
 	if socketPath == "" {
 		var err error

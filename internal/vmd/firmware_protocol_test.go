@@ -5,7 +5,7 @@ package vmd
 import "testing"
 
 func TestFirmwareStateProtocolAccepted(t *testing.T) {
-	if err := validateMediaRequest(mediaRequest{Version: 1, Operation: "firmware-state"}, 0); err != nil {
+	if err := validateMediaRequest(mediaRequest{Version: 1, Operation: "firmware-state"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -21,7 +21,7 @@ func TestFirmwareWireDiagnostics(t *testing.T) {
 		{"missing stage manifest", mediaRequest{Version: 1, Operation: "firmware-stage", SizeBytes: 10}, "BMC firmware stage request is invalid"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			err := validateMediaRequest(test.request, 0)
+			err := validateMediaRequest(test.request)
 			if err == nil || err.Error() != test.want {
 				t.Fatalf("diagnostic = %v, want %q", err, test.want)
 			}

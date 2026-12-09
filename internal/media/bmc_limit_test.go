@@ -13,9 +13,9 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 )
 
-type policyStore struct{ Store }
+type limitStore struct{ Store }
 
-func TestBMCPolicyDoesNotRaiseNativeDeviceLimit(t *testing.T) {
+func TestBMCUploadLimitDoesNotRaiseNativeDeviceLimit(t *testing.T) {
 	for _, custom := range []int64{0, 8 << 30} {
 		for _, native := range []bool{false, true} {
 			limit := int64(4 << 30)
@@ -24,7 +24,7 @@ func TestBMCPolicyDoesNotRaiseNativeDeviceLimit(t *testing.T) {
 			}
 			for _, size := range []int64{(4 << 30) + 1, 4558815232, 8 << 30, (8 << 30) + 1} {
 				called := false
-				s := Service{BMCMaximumUploadBytes: custom, Store: policyStore{}, Now: time.Now, NewID: func() (string, error) { called = true; return "", errors.New("test stop") }}
+				s := Service{BMCMaximumUploadBytes: custom, Store: limitStore{}, Now: time.Now, NewID: func() (string, error) { called = true; return "", errors.New("test stop") }}
 				volume := domain.Volume{SizeBytes: size}
 				if native {
 					volume.OwnerDevice = &domain.DeviceMediaOwner{}
