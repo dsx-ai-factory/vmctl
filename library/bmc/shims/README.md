@@ -117,5 +117,8 @@ download cannot discard the attached provisioning medium.
 Before each insert, through `attach-device` or `update-device`, the shim asks
 the daemon for its upload limit and import budget (daemon `describe`) and
 spends that budget on the download, upload and insert. A daemon without
-`describe` gets 4 GiB and 30 seconds. `vm-bmc-virsh media-limits power-target`
-prints the values as JSON. See [upload limits](../../../docs/virtual-media.md#upload-limits).
+`describe` gets 4 GiB and 30 seconds. The shim retries a `describe` that gets
+no answer within five seconds once, and applies at most 8 GiB and 30 minutes when the daemon reports
+more. `vm-bmc-virsh media-limits power-target` prints the values as JSON.
+Existing BMC images keep the shim they were built with; rebuild them to use the
+daemon's limits. See [upload limits](../../../docs/virtual-media.md#upload-limits).

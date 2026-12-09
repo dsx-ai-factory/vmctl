@@ -35,8 +35,12 @@ const (
 	// used to stop an import after 30 seconds.
 	legacyMaxUploadBytes = 4 << 30
 	legacyImportTimeout  = 30 * time.Second
-	// describeTimeout bounds the limits request before an import budget starts.
+	// describeTimeout bounds each limits request before an import budget starts.
 	describeTimeout = 5 * time.Second
+	// The largest limits this shim applies. A daemon that reports more, after
+	// its own ceilings are raised, still gets these instead of a refusal.
+	maximumUploadBytes   = 8 << 30
+	maximumImportTimeout = 30 * time.Minute
 )
 
 type HTTPDoer interface {
@@ -195,10 +199,15 @@ func (c Client) runMediaCommand(ctx context.Context, command mediaCommand) (stri
 	}
 }
 
-// describeMedia asks the daemon for the limits it applies to this BMC.
+// describeMedia asks the daemon for the limits it applies to this BMC. It
+// tries twice, so one slow answer on a busy host does not stop an insert.
 func (c Client) describeMedia(ctx context.Context) (mediaEndpoint, error) {
 	c.Deadline = describeTimeout
-	response, err := c.exchangeMediaRequest(ctx, mediaRequest{Version: mediaProtocolVersion, Operation: "describe"}, nil)
+	request := mediaRequest{Version: mediaProtocolVersion, Operation: "describe"}
+	response, err := c.exchangeMediaRequest(ctx, request, nil)
+	if err != nil && ctx.Err() == nil {
+		response, err = c.exchangeMediaRequest(ctx, request, nil)
+	}
 	switch {
 	case err != nil:
 		return mediaEndpoint{}, err
@@ -208,11 +217,13 @@ func (c Client) describeMedia(ctx context.Context) (mediaEndpoint, error) {
 		return mediaEndpoint{}, mediaRejected(response.Error)
 	}
 	endpoint := response.Endpoint
-	if endpoint == nil || endpoint.ProtocolVersion < mediaProtocolVersion || endpoint.MaxUploadBytes < 1 || endpoint.MaxUploadBytes > 8<<30 ||
-		endpoint.ImportTimeoutMS < 1 || endpoint.ImportTimeoutMS > (30*time.Minute).Milliseconds() {
+	if endpoint == nil || endpoint.ProtocolVersion < mediaProtocolVersion || endpoint.MaxUploadBytes < 1 || endpoint.ImportTimeoutMS < 1 {
 		return mediaEndpoint{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media describe response is invalid"}
 	}
-	return *endpoint, nil
+	limits := *endpoint
+	limits.MaxUploadBytes = min(limits.MaxUploadBytes, maximumUploadBytes)
+	limits.ImportTimeoutMS = min(limits.ImportTimeoutMS, maximumImportTimeout.Milliseconds())
+	return limits, nil
 }
 
 // importVirtualMedia replaces target's medium within the daemon's import
@@ -495,8 +506,8 @@ func (c Client) removeListedVirtualMedia(ctx context.Context, media []mediaDevic
 func (c Client) downloadVirtualMedia(ctx context.Context, source *url.URL, maximum int64) (path string, size int64, digest string, returnErr error) {
 	tooLarge := func(received string) error {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC virtual media is too large",
-			Fields: []diagnostic.Field{{Label: "daemon limit", Value: fmt.Sprintf("%d bytes", maximum)}, {Label: "received size", Value: received}},
-			Hint:   "raise virtual-media.max-upload-mib in the host project's .vm.cfg"}
+			Fields: []diagnostic.Field{{Label: "upload limit", Value: fmt.Sprintf("%d bytes", maximum)}, {Label: "received size", Value: received}},
+			Hint:   "raise virtual-media.max-upload-mib in the host project's .vm.cfg; this adapter applies at most 8192 MiB"}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source.String(), nil)
 	if err != nil {

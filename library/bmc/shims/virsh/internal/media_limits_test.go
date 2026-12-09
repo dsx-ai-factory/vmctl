@@ -40,7 +40,9 @@ func TestMediaLimitsCommandReportsTheDaemonLimits(t *testing.T) {
 		{name: "older daemon", want: `{"protocol_version":1,"max_upload_bytes":4294967296,"import_timeout_ms":30000}` + "\n"},
 		{name: "configured daemon", endpoint: &mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 8 << 30, ImportTimeoutMS: 180000},
 			want: `{"protocol_version":1,"max_upload_bytes":8589934592,"import_timeout_ms":180000}` + "\n"},
-		{name: "out of range", endpoint: &mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 8<<30 + 1, ImportTimeoutMS: 1},
+		{name: "above the shim's ceilings", endpoint: &mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 16 << 30, ImportTimeoutMS: 2 * 3600000},
+			want: `{"protocol_version":1,"max_upload_bytes":8589934592,"import_timeout_ms":1800000}` + "\n"},
+		{name: "no limits", endpoint: &mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 0, ImportTimeoutMS: 1},
 			want: "BMC virtual media describe response is invalid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,6 +53,47 @@ func TestMediaLimitsCommandReportsTheDaemonLimits(t *testing.T) {
 			}
 			if output != tc.want {
 				t.Fatalf("media-limits = %q, want %q", output, tc.want)
+			}
+			dialer.wait()
+		})
+	}
+}
+
+// countingDialer counts every dial, including those sequenceDialer refuses.
+type countingDialer struct {
+	*sequenceDialer
+	dials int
+}
+
+func (d *countingDialer) DialContext(ctx context.Context, cid, port uint32) (net.Conn, error) {
+	d.dials++
+	return d.sequenceDialer.DialContext(ctx, cid, port)
+}
+
+// A describe that gets no answer is tried once more before the insert stops.
+func TestDescribeIsTriedTwice(t *testing.T) {
+	hangUp := func(net.Conn) error { return nil }
+	limits := `{"protocol_version":1,"max_upload_bytes":8589934592,"import_timeout_ms":180000}` + "\n"
+	for _, tc := range []struct {
+		name     string
+		attempts []func(net.Conn) error
+		want     string
+	}{
+		{name: "second answers", attempts: []func(net.Conn) error{hangUp, describeExchange(t, &mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 8 << 30, ImportTimeoutMS: 180000})}, want: limits},
+		{name: "neither answers", attempts: []func(net.Conn) error{hangUp, hangUp}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dialer := &countingDialer{sequenceDialer: newSequenceDialer(t, tc.attempts...)}
+			output, err := Client{Dialer: dialer}.Run(t.Context(), []string{"--connect", "vm:///system", "media-limits", PowerTargetDomain})
+			if dialer.dials != len(tc.attempts) {
+				t.Fatalf("describe dialed the daemon %d times, want %d", dialer.dials, len(tc.attempts))
+			}
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("media-limits = %q, want an error", output)
+				}
+			} else if err != nil || output != tc.want {
+				t.Fatalf("media-limits = %q, %v, want %q", output, err, tc.want)
 			}
 			dialer.wait()
 		})
@@ -123,7 +166,7 @@ func TestOversizedImageKeepsTheCurrentMedium(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, ContentLength: -1, Body: io.NopCloser(strings.NewReader("12345"))}, nil
 	})}
 	_, err := client.Run(t.Context(), []string{"attach-device", PowerTargetDomain, writeMediaXML(t, OSMediaTarget, true), "--persistent"})
-	const want = "BMC virtual media is too large\n  daemon limit: 4 bytes\n  received size: more than 4 bytes\n  hint: raise virtual-media.max-upload-mib in the host project's .vm.cfg"
+	const want = "BMC virtual media is too large\n  upload limit: 4 bytes\n  received size: more than 4 bytes\n  hint: raise virtual-media.max-upload-mib in the host project's .vm.cfg; this adapter applies at most 8192 MiB"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Run error = %q, want %q", err, want)
 	}

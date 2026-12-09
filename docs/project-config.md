@@ -331,7 +331,7 @@ timeout cannot exceed `action`.
 | `database-lock` | `5s` | Waiting for the state database lock |
 | `publication` | `30s` | Machine and image publication |
 | `power-request` | `5m` | One guest-originated BMC power or boot-device operation |
-| `virtual-media-import` | `30s` | One BMC adapter's virtual media import; from `1ms` to `30m`; defaults to `action` when that is shorter (see below) |
+| `virtual-media-import` | `30s` | One BMC adapter's virtual media import; greater than zero and at most `30m`; defaults to `action` when that is shorter (see below) |
 | `cleanup` | `2m` | Rollback and destructive cleanup |
 | `finalization` | `30s` | Durable final state updates |
 
@@ -352,7 +352,9 @@ timeouts:
 and names the limit in its reply. Native-device media keep their fixed 4 GiB
 limit, and the retained-media quotas do not change. `timeouts.virtual-media-import`
 is the budget the BMC adapter spends on one import: download, upload and
-insert. The daemon reports both values to the BMC through the media protocol's
+insert. The daemon reports it rounded up to whole milliseconds. Like every other phase budget it may not exceed `action`, so a project
+that shortens `action` below 30 seconds also shortens the default import
+budget. The daemon reports both values to the BMC through the media protocol's
 `describe` operation (see [virtual media](virtual-media.md#upload-limits)); its
 own upload deadline stays 30 minutes. Like other guest BMC requests, `describe`
 uses the most recently registered snapshot, so run a vm command for the state

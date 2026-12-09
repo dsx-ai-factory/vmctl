@@ -420,7 +420,7 @@ func (b *MediaBroker) Create(ctx context.Context, peerCID uint32, sizeBytes int6
 // of a diagnostic that reaches the BMC.
 func uploadLimitExceeded(sizeBytes, maximum int64) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInvalidInput, Summary: fmt.Sprintf("BMC virtual media upload exceeds the daemon's %d-byte limit", maximum),
+		Code: diagnostic.CodeInvalidInput, Summary: fmt.Sprintf("BMC virtual media upload exceeds the daemon's %d-byte limit (virtual-media.max-upload-mib)", maximum),
 		Fields: []diagnostic.Field{
 			{Label: "received size", Value: fmt.Sprintf("%d bytes", sizeBytes)},
 			{Label: "setting", Value: "virtual-media.max-upload-mib"},
@@ -441,8 +441,14 @@ func (b *MediaBroker) Describe(ctx context.Context, peerCID uint32) (mediaEndpoi
 	return mediaEndpoint{
 		ProtocolVersion: mediaProtocolVersion,
 		MaxUploadBytes:  resolved.Config.VirtualMediaMaxUploadMiB << 20,
-		ImportTimeoutMS: resolved.Config.VirtualMediaImportTimeout.Milliseconds(),
+		ImportTimeoutMS: importTimeoutMS(resolved.Config.VirtualMediaImportTimeout),
 	}, nil
+}
+
+// importTimeoutMS reports an import budget in whole milliseconds, rounded up so
+// that a budget below 1ms, which a configuration may set, is never reported as 0.
+func importTimeoutMS(budget time.Duration) int64 {
+	return int64((budget + time.Millisecond - 1) / time.Millisecond)
 }
 
 func (b *MediaBroker) List(ctx context.Context, peerCID uint32) ([]domain.Volume, error) {

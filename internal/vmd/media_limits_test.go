@@ -55,12 +55,15 @@ func TestDescribeReportsTheRegisteredMediaLimits(t *testing.T) {
 	configured := vmdconfig.Default()
 	configured.VirtualMediaMaxUploadMiB = 8192
 	configured.VirtualMediaImportTimeout = 3 * time.Minute
+	subMillisecond := vmdconfig.Default()
+	subMillisecond.VirtualMediaImportTimeout = 500 * time.Microsecond
 	for _, tc := range []struct {
 		config vmdconfig.VMDConfig
 		want   mediaEndpoint
 	}{
 		{config: vmdconfig.Default(), want: mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 4 << 30, ImportTimeoutMS: 30000}},
 		{config: configured, want: mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 8 << 30, ImportTimeoutMS: 180000}},
+		{config: subMillisecond, want: mediaEndpoint{ProtocolVersion: 1, MaxUploadBytes: 4 << 30, ImportTimeoutMS: 1}},
 	} {
 		response, err := exchangeMedia(t, boundMediaService(t, tc.config), `{"version":1,"operation":"describe"}`)
 		if err != nil || response.Endpoint == nil || *response.Endpoint != tc.want {
@@ -90,10 +93,24 @@ func TestCreateRefusalNamesTheConfiguredLimit(t *testing.T) {
 	} {
 		header := fmt.Sprintf(`{"version":1,"operation":"create","size_bytes":%d,"sha256":"%s"}`, tc.size, strings.Repeat("a", 64))
 		response, err := exchangeMedia(t, boundMediaService(t, tc.config), header)
-		summary := fmt.Sprintf("BMC virtual media upload exceeds the daemon's %d-byte limit", tc.maximum)
+		summary := fmt.Sprintf("BMC virtual media upload exceeds the daemon's %d-byte limit (virtual-media.max-upload-mib)", tc.maximum)
 		want := summary + fmt.Sprintf("\n  received size: %d bytes\n  setting: virtual-media.max-upload-mib\n  hint: raise virtual-media.max-upload-mib (at most 8192) in the project's .vm.cfg, then run a vm command for its state directory", tc.size)
 		if response.Error != summary || err == nil || err.Error() != want {
 			t.Fatalf("create of %d bytes = %q, %v; want %q", tc.size, response.Error, err, want)
+		}
+	}
+}
+
+func TestImportTimeoutMSRoundsUpToWholeMilliseconds(t *testing.T) {
+	for budget, want := range map[time.Duration]int64{
+		500 * time.Microsecond:                     1,
+		time.Millisecond:                           1,
+		time.Millisecond + time.Microsecond:        2,
+		30 * time.Second:                           30000,
+		vmdconfig.MaximumVirtualMediaImportTimeout: 1800000,
+	} {
+		if got := importTimeoutMS(budget); got != want {
+			t.Fatalf("importTimeoutMS(%s) = %d, want %d", budget, got, want)
 		}
 	}
 }

@@ -220,9 +220,6 @@ func (c VMDConfig) Validate() error {
 			return invalidTimeout(value, "no greater than action_timeout ("+c.ActionTimeout.String()+")")
 		}
 	}
-	if c.VirtualMediaImportTimeout < time.Millisecond {
-		return invalidTimeout(timeoutValue{name: "virtual_media_import_timeout", duration: c.VirtualMediaImportTimeout}, "at least 1ms")
-	}
 	if c.VirtualMediaImportTimeout > MaximumVirtualMediaImportTimeout {
 		return invalidTimeout(timeoutValue{name: "virtual_media_import_timeout", duration: c.VirtualMediaImportTimeout}, "no greater than "+MaximumVirtualMediaImportTimeout.String())
 	}

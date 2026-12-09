@@ -74,7 +74,8 @@ func TestValidateVirtualMediaLimits(t *testing.T) {
 		{mib: 8193, timeout: time.Second, want: "vm daemon configuration is invalid\n  setting: virtual_media_max_upload_mib\n  received value: 8193\n  expected: an integer between 1 and 8192 MiB"},
 		{mib: 1, timeout: 30*time.Minute + time.Millisecond, want: "vm daemon configuration is invalid\n  setting: virtual_media_import_timeout\n  received timeout: 30m0.001s\n  expected: no greater than 30m0s"},
 		{mib: 1, timeout: time.Millisecond},
-		{mib: 1, timeout: time.Millisecond - 1, want: "vm daemon configuration is invalid\n  setting: virtual_media_import_timeout\n  received timeout: 999.999µs\n  expected: at least 1ms"},
+		// Like every other timeout, any duration above zero; describe rounds it up to 1ms.
+		{mib: 1, timeout: time.Millisecond - 1},
 		{mib: 1, timeout: 0, want: "vm daemon configuration is invalid\n  setting: virtual_media_import_timeout\n  received timeout: 0s\n  expected: a duration greater than zero"},
 	} {
 		config := Default()

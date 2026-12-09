@@ -42,16 +42,21 @@ timeouts:
 The defaults are 4096 MiB and 30 seconds; the bounds are 8192 MiB and 30
 minutes. A BMC reads the effective values of its state directory with
 `describe` (see [Protocol](#protocol)). The daemon refuses a `create` above the
-limit, and the reply names it. Its own upload deadline stays 30 minutes, and
+limit, and the reply names the setting. Its own upload deadline stays 30 minutes, and
 BMC firmware staging does not change.
 
 The library BMC adapter (`vm-bmc-virsh`) calls `describe` before each insert,
-through `attach-device` or `update-device`, and spends one import budget on the
-download, upload and insert. It refuses an image above the limit before it
+through `attach-device` or `update-device`, and spends one import budget,
+starting with `describe`, on the download, upload and insert. It refuses an image above the limit before it
 removes the drive's medium. A failed insert has a separate five-second cleanup.
 When the budget runs out, the error says the import budget expired. A daemon
-without `describe` gets today's 4 GiB and 30 seconds. `vm-bmc-virsh
-media-limits power-target` prints the values the adapter uses.
+without `describe` gets today's 4 GiB and 30 seconds. When `describe`
+gets no answer within five seconds, the adapter tries once more before it stops
+the insert; a refusal is not retried. It applies at
+most 8 GiB and 30 minutes when a daemon reports more. `vm-bmc-virsh
+media-limits power-target` prints the values the adapter uses. A BMC image
+keeps the adapter it was built with: rebuild existing BMC images to use these
+limits.
 
 The library bmc-mock asks the adapter for those values before each insert and
 kills an adapter still running ten seconds after the budget, a margin for its
@@ -83,7 +88,7 @@ Responses are newline-terminated JSON. Protocol version 1 supports:
 | `insert` | `media_id` | Selects a detached volume as read-only attachment intent. |
 | `eject` | `media_id` | Removes attachment intent without deleting the volume. |
 | `destroy` | `media_id` | Deletes an ejected volume and its backing storage. |
-| `describe` | none | Reports `endpoint`: `protocol_version`, `max_upload_bytes` and `import_timeout_ms` for the caller's state directory. |
+| `describe` | none | Reports `endpoint`: `protocol_version`, `max_upload_bytes` and `import_timeout_ms` (rounded up to whole milliseconds) for the caller's state directory. |
 
 For example, a create header is:
 

@@ -401,29 +401,38 @@ func TestSnapshotMigrationBandwidth(t *testing.T) {
 }
 
 func TestVirtualMediaLimits(t *testing.T) {
-	shortAction := "timeouts:\n"
-	for _, key := range []string{"action", "reconciliation", "startup-reconciliation", "image-validation", "image-build", "image-pack", "image-unpack", "image-pull", "image-push", "disk-clone", "runtime-launch", "graceful-shutdown", "forced-shutdown", "runtime-control", "runtime-observation", "network-operation", "network-namespace-stop", "database-lock", "publication", "power-request", "cleanup", "finalization"} {
-		shortAction += "  " + key + ": 5s\n"
+	// capped sets the action timeout and caps every phase timeout at it, so only
+	// the virtual-media settings can be refused.
+	capped := func(action string) string {
+		content := "timeouts:\n"
+		for _, key := range []string{"action", "reconciliation", "startup-reconciliation", "image-validation", "image-build", "image-pack", "image-unpack", "image-pull", "image-push", "disk-clone", "runtime-launch", "graceful-shutdown", "forced-shutdown", "runtime-control", "runtime-observation", "network-operation", "network-namespace-stop", "database-lock", "publication", "power-request", "cleanup", "finalization"} {
+			content += "  " + key + ": " + action + "\n"
+		}
+		return content
 	}
-	const mibProblem = "virtual-media.max-upload-mib must be an integer between 1 and 8192"
+	const mibProblem = "  problem: virtual-media.max-upload-mib must be an integer between 1 and 8192"
+	inconsistent := func(received, expected string) string {
+		return "  problem: timeout settings are inconsistent\n  system error:\n    vm daemon configuration is invalid\n      setting: virtual_media_import_timeout\n      received timeout: " + received + "\n      expected: " + expected
+	}
 	for _, tc := range []struct {
 		content    string
 		wantMiB    int64
 		wantImport time.Duration
-		fail       bool
-		problem    string
+		// refusal is the diagnostic after its source line; empty means Load succeeds.
+		refusal string
 	}{
 		{content: "log-level: info\n", wantMiB: 4096, wantImport: 30 * time.Second},
-		{content: shortAction, wantMiB: 4096, wantImport: 5 * time.Second},
+		{content: capped("5s"), wantMiB: 4096, wantImport: 5 * time.Second},
+		{content: capped("500us"), wantMiB: 4096, wantImport: 500 * time.Microsecond},
 		{content: "virtual-media:\n  max-upload-mib: 8192\ntimeouts:\n  virtual-media-import: 30m\n", wantMiB: 8192, wantImport: 30 * time.Minute},
 		{content: "virtual-media:\n  max-upload-mib: 1\ntimeouts:\n  virtual-media-import: 750ms\n", wantMiB: 1, wantImport: 750 * time.Millisecond},
-		{content: "virtual-media:\n  max-upload-mib: 0\n", fail: true, problem: mibProblem},
-		{content: "virtual-media:\n  max-upload-mib: 8193\n", fail: true, problem: mibProblem},
-		{content: "timeouts:\n  virtual-media-import: 500us\n", fail: true},
-		{content: "virtual-media:\n  max-upload-mib: 1.5\n", fail: true},
-		{content: "virtual-media:\n  max-upload-bytes: 1\n", fail: true},
-		{content: "timeouts:\n  virtual-media-import: 31m\n", fail: true},
-		{content: "timeouts:\n  action: 1m\n  virtual-media-import: 2m\n", fail: true},
+		{content: "timeouts:\n  virtual-media-import: 500us\n", wantMiB: 4096, wantImport: 500 * time.Microsecond},
+		{content: "virtual-media:\n  max-upload-mib: 0\n", refusal: mibProblem},
+		{content: "virtual-media:\n  max-upload-mib: 8193\n", refusal: mibProblem},
+		{content: "virtual-media:\n  max-upload-mib: 1.5\n", refusal: "  problem: malformed YAML\n  system error: virtual-media.max-upload-mib must be an integer, received \"1.5\""},
+		{content: "virtual-media:\n  max-upload-bytes: 1\n", refusal: "  problem: field \"max-upload-bytes\" is not supported\n  system error:\n    yaml: unmarshal errors:\n      line 2: field max-upload-bytes not found in type projectconfig.fileVirtualMediaConfig"},
+		{content: "timeouts:\n  virtual-media-import: 31m\n", refusal: inconsistent("31m0s", "no greater than 30m0s")},
+		{content: capped("1m") + "  virtual-media-import: 2m\n", refusal: inconsistent("2m0s", "no greater than action_timeout (1m0s)")},
 	} {
 		t.Run(tc.content, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), Filename)
@@ -431,9 +440,10 @@ func TestVirtualMediaLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := Load(path)
-			if tc.fail {
-				if err == nil || !strings.Contains(err.Error(), tc.problem) {
-					t.Fatalf("Load() = %v, want a refusal naming %q", err, tc.problem)
+			if tc.refusal != "" {
+				want := "project configuration is invalid\n  source: " + path + "\n" + tc.refusal
+				if err == nil || err.Error() != want {
+					t.Fatalf("Load() = %v, want\n%s", err, want)
 				}
 				return
 			}
