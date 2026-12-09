@@ -24,6 +24,7 @@ type SetupFunc func(*Setup) error
 // Attach freezes registration and returns immediately. QEMU subsequently owns
 // callback dispatch; setup and handlers must never block its execution thread.
 type Setup struct {
+	smc              func(uint32, [7]uint64) [4]uint64
 	i2c              device.I2CHandler
 	checkpointer     device.Checkpointer
 	parameters       map[string]string
@@ -496,6 +497,11 @@ func (m *attachedModel) Close() error {
 func (m *attachedModel) description() device.PCIInterface {
 	d := m.layout
 	d.BARs = slices.Clone(d.BARs)
+	if d.Platform != nil {
+		platform := *d.Platform
+		platform.Functions = slices.Clone(platform.Functions)
+		d.Platform = &platform
+	}
 	if d.SRIOV != nil {
 		value := *d.SRIOV
 		d.SRIOV = &value

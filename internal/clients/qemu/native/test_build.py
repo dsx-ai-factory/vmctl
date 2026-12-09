@@ -26,6 +26,9 @@ class ReleaseBuildTest(unittest.TestCase):
             tools.mkdir()
             for command in ("cat", "cp", "dirname", "mkdir", "realpath"):
                 tools.joinpath(command).symlink_to(shutil.which(command))
+            prepare = tools / "python3"
+            prepare.write_text('#!/bin/sh\ntest -r "$1" && test -d "$2"\n')
+            prepare.chmod(0o755)
             patch = tools / "patch"
             patch.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > patch.args\ncat > patch.input\n')
             patch.chmod(0o755)

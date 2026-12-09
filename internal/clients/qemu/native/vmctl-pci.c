@@ -26,6 +26,8 @@
 #include "qemu/rcu.h"
 #include "migration/vmstate.h"
 #include <gmodule.h>
+#include "hw/vmctl-arm-platform.h"
+#include "system/address-spaces.h"
 
 #define TYPE_VMCTL_PCI "vmctl-pci"
 #define TYPE_VMCTL_VF "vmctl-vf"
@@ -53,6 +55,10 @@ typedef struct VMCTLReadMemory {
 
 struct VMCTLPCI {
     PCIDevice parent_obj;
+    char *platform_name, *platform_hid;
+    uint32_t platform_base, platform_regions, smc_ids[8];
+    MemoryRegion platform_window;
+    int (*smc)(uint64_t, uint32_t, uint64_t *, uint64_t *);
     bool checkpoint_enabled;
     bool checkpoint_restore;
     uint64_t (*open_frozen)(char *, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
@@ -829,6 +835,91 @@ static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors)
     return size;
 }
 
+/* Boot-time registrations are immutable while vCPUs run. */
+static GSList *arm_platforms;
+int (*vmctl_install_smc)(uint32_t);
+
+void vmctl_visit_platforms(VMCTLPlatformVisitor visit, void *context)
+{
+    for (GSList *node = arm_platforms; node; node = node->next) {
+        VMCTLPCI *s = node->data;
+        visit(context, s->platform_name, s->platform_hid, s->platform_base,
+              s->bar_sizes[0], s->platform_regions);
+    }
+}
+
+static VMCTLPCI *vmctl_smc_owner(uint32_t id)
+{
+    for (GSList *node = arm_platforms; id && node; node = node->next) {
+        VMCTLPCI *s = node->data;
+        for (unsigned i = 0; i < ARRAY_SIZE(s->smc_ids); i++) {
+            if (s->smc_ids[i] == id) {
+                return s;
+            }
+        }
+    }
+    return NULL;
+}
+
+bool vmctl_has_smc(uint32_t id)
+{
+    return vmctl_smc_owner(id) != NULL;
+}
+
+int vmctl_dispatch_smc(uint32_t id, uint64_t args[7], uint64_t results[4])
+{
+    VMCTLPCI *s = vmctl_smc_owner(id);
+    return s ? s->smc(s->handle, id, args, results) : -ENOENT;
+}
+
+static bool vmctl_attach_platform(VMCTLPCI *s, GModule *module, Error **errp)
+{
+    if (!s->platform_hid || !s->platform_regions ||
+        s->platform_regions > 16 || s->bar_sizes[0] % s->platform_regions ||
+        s->bar_sizes[0] + s->platform_base > (1ULL << 32)) {
+        error_setg(errp, "invalid vmctl Arm KVM platform declaration");
+        return false;
+    }
+    for (GSList *node = arm_platforms; node; node = node->next) {
+        VMCTLPCI *other = node->data;
+        if (!strcmp(s->platform_name, other->platform_name)) {
+            error_setg(errp, "duplicate vmctl ACPI name %s", s->platform_name);
+            return false;
+        }
+    }
+    MemoryRegionSection occupied = memory_region_find(get_system_memory(),
+                                    s->platform_base, s->bar_sizes[0]);
+    if (occupied.mr) {
+        memory_region_unref(occupied.mr);
+        error_setg(errp, "vmctl ACPI MMIO range at 0x%x overlaps existing memory", s->platform_base);
+        return false;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(s->smc_ids); i++) {
+        uint32_t id = s->smc_ids[i];
+        if (!id) {
+            continue;
+        }
+        if (!vmctl_install_smc) {
+            error_setg(errp, "vmctl firmware function 0x%x requires Arm KVM", id);
+            return false;
+        }
+        if (!g_module_symbol(module, "VMDeviceArmSMC1", (gpointer *)&s->smc)) {
+            error_setg(errp, "device library lacks VMDeviceArmSMC1");
+            return false;
+        }
+        int rc = vmctl_install_smc(id);
+        if (rc < 0) {
+            error_setg_errno(errp, -rc, "register vmctl Arm firmware function 0x%x", id);
+            return false;
+        }
+    }
+    memory_region_init_alias(&s->platform_window, OBJECT(s), "vmctl-acpi-mmio",
+                             &s->bars[0].region, 0, s->bar_sizes[0]);
+    memory_region_add_subregion(get_system_memory(), s->platform_base, &s->platform_window);
+    arm_platforms = g_slist_prepend(arm_platforms, s);
+    return true;
+}
+
 static void vmctl_realize(PCIDevice *pdev, Error **errp)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
@@ -1126,6 +1217,11 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
                                   vmctl_vf_msix_bar_size(s->msix_vectors));
     }
+    if (s->platform_name && !vmctl_attach_platform(s, module, errp)) {
+        vmctl_close_model(s);
+        pcie_cap_exit(pdev);
+        return;
+    }
     if (s->coalesced_uar || (!s->events && (!s->no_intx || s->msix_vectors))) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
         timer_mod(s->timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1);
@@ -1135,6 +1231,10 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
 static void vmctl_exit(PCIDevice *pdev)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
+    if (s->platform_name) {
+        arm_platforms = g_slist_remove(arm_platforms, s);
+        memory_region_del_subregion(get_system_memory(), &s->platform_window);
+    }
     if (s->sriov_vfs) {
         /* QEMU owns the full preallocated array, including hidden VFs. */
         pci_set_word(pdev->config + 0x100 + PCI_SRIOV_TOTAL_VF, s->sriov_vfs);
@@ -1155,6 +1255,18 @@ static void vmctl_exit(PCIDevice *pdev)
 static const Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("checkpoint-restore", VMCTLPCI, checkpoint_restore, false),
     DEFINE_PROP_BOOL("checkpoint", VMCTLPCI, checkpoint_enabled, false),
+    DEFINE_PROP_STRING("platform-name", VMCTLPCI, platform_name),
+    DEFINE_PROP_STRING("platform-hid", VMCTLPCI, platform_hid),
+    DEFINE_PROP_UINT32("platform-base", VMCTLPCI, platform_base, 0),
+    DEFINE_PROP_UINT32("platform-regions", VMCTLPCI, platform_regions, 0),
+    DEFINE_PROP_UINT32("smc0", VMCTLPCI, smc_ids[0], 0),
+    DEFINE_PROP_UINT32("smc1", VMCTLPCI, smc_ids[1], 0),
+    DEFINE_PROP_UINT32("smc2", VMCTLPCI, smc_ids[2], 0),
+    DEFINE_PROP_UINT32("smc3", VMCTLPCI, smc_ids[3], 0),
+    DEFINE_PROP_UINT32("smc4", VMCTLPCI, smc_ids[4], 0),
+    DEFINE_PROP_UINT32("smc5", VMCTLPCI, smc_ids[5], 0),
+    DEFINE_PROP_UINT32("smc6", VMCTLPCI, smc_ids[6], 0),
+    DEFINE_PROP_UINT32("smc7", VMCTLPCI, smc_ids[7], 0),
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
