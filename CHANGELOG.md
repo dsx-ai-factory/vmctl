@@ -16,17 +16,22 @@ support contract.
 
 ### Added
 
-- Optional BMC virtual media import policy: `VM_VIRTUAL_MEDIA_POLICY` names a
-  `vmctl-virtual-media/v1` JSON file that raises the per-upload limit up to
-  8 GiB and the import timeout up to 30 minutes, so a library BMC (bmc-mock)
-  can insert an installer image larger than 4 GiB, such as the BlueField-4 OS
-  image. The vm daemon, `vm-bmc-virsh` and the library bmc-mock validate it at
-  startup, `vm-bmc-virsh --media-policy` reports it, and
-  `library/bmc/run-bmc-mock.sh` mounts it read-only into the bmc-mock
-  container. Without the file, the 4 GiB limit and 30-second import budget
-  stay; native-device media limits, retained-media quotas and BMC firmware
-  staging do not change.
-  [Virtual media](docs/virtual-media.md#import-policy)
+- BMC virtual media limits in `.vm.cfg`: `virtual-media.max-upload-mib`
+  (default 4096, at most 8192) and `timeouts.virtual-media-import` (default
+  30s, at most 30m) let a library BMC insert an installer image larger than
+  4 GiB, such as the BlueField-4 OS image. The VMD media protocol gains a
+  `describe` operation that reports both limits; `vm-bmc-virsh` sizes uploads
+  and its import budget from it (`vm-bmc-virsh media-limits` prints it), and
+  falls back to 4 GiB and 30 seconds with a daemon that predates it. Request
+  configuration version 7 carries the new settings. Native-device media,
+  retained-media quotas and BMC firmware staging do not change.
+  [Virtual media](docs/virtual-media.md#upload-limits)
+
+### Changed
+
+- The library bmc-mock import watchdog follows the reported import budget plus
+  10 seconds, so with default settings it now fires after 40 seconds instead
+  of 30.
 
 ## [0.1.0-alpha.1]
 

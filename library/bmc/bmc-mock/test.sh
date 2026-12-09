@@ -37,20 +37,18 @@ for patch_file in \
   dpu-config-media.patch \
   boot-once-virtual-media.patch \
   hpe-warm-reset.patch \
-  virtual-media-policy.patch; do
+  virtual-media-import-watchdog.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done
 # Compile the library-owned behavior regressions inside the upstream crate so
 # they can exercise its private backend without changing production exports.
-cat "$script_dir/tests/contracts.rs" "$script_dir/tests/media_policy.rs" \
+cat "$script_dir/tests/contracts.rs" "$script_dir/tests/media_import.rs" \
   >"$source_dir/crates/bmc-mock/src/libvirt/vm_patch_audit.rs"
 printf '\n#[cfg(test)]\nmod vm_patch_audit;\n' >>"$source_dir/crates/bmc-mock/src/libvirt/mod.rs"
 cat "$script_dir/tests/command_line.rs" >>"$source_dir/crates/bmc-mock/src/command_line.rs"
 (
   cd -- "$source_dir"
-  # The fixtures load the import policy; keep an operator's exported file out.
-  unset VM_VIRTUAL_MEDIA_POLICY
   if command -v ipmitool >/dev/null 2>&1; then
     cargo test --locked -p bmc-mock
   else

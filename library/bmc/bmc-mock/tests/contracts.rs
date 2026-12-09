@@ -85,7 +85,6 @@ esac
     );
     let mut backend = LibvirtBackend {
         config,
-        media_policy: media_policy::Policy::load().unwrap(),
         persistence: None,
         persistence_retry: None,
         restore_boot_after_power_on: false,
@@ -389,6 +388,7 @@ case "$3" in
  domstate) if [ -e "$base/off" ]; then printf 'shut off\n'; else printf 'running\n'; fi;;
  dumpxml) printf '<domain><os><boot dev="hd"/></os><devices/></domain>\n';;
  define) :;;
+ media-limits) printf '{"import_timeout_ms":30000}\n';;
  attach-device) [ ! -e "$base/attach-fails" ]; printf 'media-1\n' > "$base/identity";;
  domblklist) printf 'Type Device Target Source\nfile cdrom sdc vm-media://%s\n' "$(cat "$base/identity")";;
  boot-selection) cat "$base/selection";;

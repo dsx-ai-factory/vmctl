@@ -41,17 +41,6 @@ if ! podman image exists "$BMC_MOCK_IMAGE"; then
   echo "BMC container is missing from this image; rebuild with the required container: $BMC_MOCK_IMAGE" >&2
   exit 1
 fi
-if [ "${VM_VIRTUAL_MEDIA_POLICY+x}" = x ]; then
-  case "$VM_VIRTUAL_MEDIA_POLICY" in
-    *:*|*'
-'*|''|[!/]*) echo "invalid VM_VIRTUAL_MEDIA_POLICY path" >&2; exit 2 ;;
-  esac
-  if [ ! -f "$VM_VIRTUAL_MEDIA_POLICY" ] || [ ! -r "$VM_VIRTUAL_MEDIA_POLICY" ]; then
-    echo "VM_VIRTUAL_MEDIA_POLICY must name a readable regular file" >&2
-    exit 2
-  fi
-fi
-
 # Account state belongs to this guest, not the disposable container layer.
 # The virsh shim's media drive record lives in the named Podman volume
 # vm-bmc-virsh-media, because inserted media outlive the container.
@@ -87,14 +76,6 @@ if [ -n "${VM_BMC_GRACEFUL_RESTART_FORCE_AFTER:-}" ]; then
     *[!0-9a-z.]*) echo "invalid VM_BMC_GRACEFUL_RESTART_FORCE_AFTER" >&2; exit 2 ;;
   esac
   set -- --env "VM_BMC_GRACEFUL_RESTART_FORCE_AFTER=$VM_BMC_GRACEFUL_RESTART_FORCE_AFTER" "$@"
-fi
-# Optional: the virtual media import policy (docs/virtual-media.md). bmc-mock
-# and the virsh shim it runs read the same read-only copy.
-if [ "${VM_VIRTUAL_MEDIA_POLICY+x}" = x ]; then
-  set -- \
-    --volume "$VM_VIRTUAL_MEDIA_POLICY:/run/vm-virtual-media-policy.json:ro" \
-    --env VM_VIRTUAL_MEDIA_POLICY=/run/vm-virtual-media-policy.json \
-    "$@"
 fi
 
 exec podman run --pull=never \

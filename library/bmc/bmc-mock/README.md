@@ -21,7 +21,7 @@ been removed. Six downstream patches remain:
 | [`dpu-config-media.patch`](dpu-config-media.patch) | Expose the DPU's read-only `ConfigCd` with the libvirt backend | Generated DPU media selection |
 | [`boot-once-virtual-media.patch`](boot-once-virtual-media.patch) | Boot an exact inserted medium through the VM adapter | Identity checks, retry states, cancellation and boot failures, and Redfish-to-actor completion |
 | [`hpe-warm-reset.patch`](hpe-warm-reset.patch) | Translate HPE `GracefulRestart` to backend `ForceRestart` | HPE host, Dell host, and BlueField-in-HPE reset/shutdown semantics |
-| [`virtual-media-policy.patch`](virtual-media-policy.patch) | Apply `VM_VIRTUAL_MEDIA_POLICY` to the import watchdog only; retain bounded child cleanup | Strict policy parsing, import timeout, and unchanged non-import deadline |
+| [`virtual-media-import-watchdog.patch`](virtual-media-import-watchdog.patch) | Give the VM adapter's media insert the import budget it reports (`media-limits`) plus ten seconds | Reported budget, unchanged non-import deadline, and no insert without a budget |
 
 The boot-order adaptations are scoped to `vm:///system`. Native libvirt retains
 upstream's reset/reboot behavior. The mock's asynchronous actor owns backend
@@ -104,10 +104,10 @@ parent image that packages the BMC, then its children; building a child does not
 rebuild changed parent source. Patch-only changes retain the same tag, so
 existing guests may still hold an older locally cached image.
 
-The import policy covers only the `attach-device` insert that this pin sends.
-Newer revisions insert with `update-device`; when the pin moves to one, give
-the adapter's `update-device` insert the same import budget
-(`../shims/virsh/internal/media.go`), which today applies only the byte cap.
+The watchdog covers the `attach-device` insert that this pin sends. Newer
+revisions insert with `update-device`; when the pin moves to one, size that
+command's watchdog the same way. The adapter already spends the import budget
+on both forms.
 
 
 The BMC VM build uses `build.sh IMAGE_REFERENCE --archive OUTPUT.tar`. This

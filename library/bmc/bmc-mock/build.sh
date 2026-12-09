@@ -73,7 +73,7 @@ for patch_file in \
   dpu-config-media.patch \
   boot-once-virtual-media.patch \
   hpe-warm-reset.patch \
-  virtual-media-policy.patch; do
+  virtual-media-import-watchdog.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done
