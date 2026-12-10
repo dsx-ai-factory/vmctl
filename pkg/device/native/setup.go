@@ -213,9 +213,23 @@ func (s *Setup) MSIX(vectors uint32, pending func() uint64) error {
 	return nil
 }
 
+// MSIXOptions controls the PCI frontend's MSI-X layout.
+type MSIXOptions struct {
+	// MinVFBarSize is the minimum VF MSI-X aperture in bytes. Use a power
+	// of two between 4 KiB and 1 GiB. Zero uses the frontend default.
+	MinVFBarSize uint64
+}
+
 // MSIXWords declares up to 2048 vectors. Each callback consumes one 64-vector
 // pending word; word 0 contains vectors 0..63. The frontend polls words in order.
 func (s *Setup) MSIXWords(vectors uint32, pending func(uint32) uint64) error {
+	return s.MSIXWordsWithOptions(vectors, pending, MSIXOptions{})
+}
+
+// MSIXWordsWithOptions declares MSI-X vectors, a pending-word callback, and
+// layout options. An SR-IOV device must use the same options in its PF and VF
+// declarations. The frontend leaves the PF aperture and MSI-X offsets unchanged.
+func (s *Setup) MSIXWordsWithOptions(vectors uint32, pending func(uint32) uint64, options MSIXOptions) error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
@@ -230,6 +244,7 @@ func (s *Setup) MSIXWords(vectors uint32, pending func(uint32) uint64) error {
 	}
 	s.layout.NoINTx = true
 	s.layout.MSIXVectors, s.msix = vectors, pending
+	s.layout.VFMSIXBARMinSize = options.MinVFBarSize
 	return nil
 }
 
