@@ -150,6 +150,9 @@ func nativeDeviceArguments(request StartRequest, runtime Runtime, isa, machine s
 				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "Arm firmware functions require KVM"}
 			}
 			frontend += fmt.Sprintf(",platform-name=%s,platform-hid=%s,platform-base=%d,platform-regions=%d", platform.Name, platform.HID, platform.Base, platform.Regions)
+			if platform.PlatformBus {
+				frontend += ",platform-bus=on"
+			}
 			for index, function := range platform.Functions {
 				frontend += fmt.Sprintf(",smc%d=%d", index, function)
 			}

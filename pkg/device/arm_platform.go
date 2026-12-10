@@ -7,11 +7,13 @@ import "regexp"
 // ArmPlatform exposes a fixed alias of BAR0 through an ACPI companion device.
 // Regions divides that BAR into equal, consecutive ACPI memory resources.
 type ArmPlatform struct {
-	Name      string   `json:"name"`
-	HID       string   `json:"hid"`
-	Base      uint32   `json:"base"`
-	Regions   uint8    `json:"regions"`
-	Functions []uint32 `json:"functions,omitempty"`
+	Name    string `json:"name"`
+	HID     string `json:"hid"`
+	Base    uint32 `json:"base"`
+	Regions uint8  `json:"regions"`
+	// PlatformBus places the companion directly on Linux's platform bus.
+	PlatformBus bool     `json:"platform_bus,omitempty"`
+	Functions   []uint32 `json:"functions,omitempty"`
 }
 
 var platformName = regexp.MustCompile("^[A-Z][A-Z0-9_]{3}$")

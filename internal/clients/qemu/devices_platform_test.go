@@ -189,4 +189,9 @@ func TestArmPlatformArguments(t *testing.T) {
 			t.Fatalf("accepted %s", tc.machine)
 		}
 	}
+	r.Devices[0].Interface.Platform.PlatformBus = true
+	args, err := nativeDeviceArguments(r, Runtime{PIDFile: "/run/vm/test/pid"}, "aarch64", "virt,accel=kvm")
+	if err != nil || !strings.Contains(strings.Join(args, " "), ",platform-regions=4,platform-bus=on,smc0=2181038100") {
+		t.Fatalf("platform bus opt-in: %v, %v", args, err)
+	}
 }

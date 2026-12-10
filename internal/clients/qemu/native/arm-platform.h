@@ -6,7 +6,7 @@
 #define VMCTL_ARM_PLATFORM_H
 
 typedef void (*VMCTLPlatformVisitor)(void *, const char *, const char *,
-                                     uint32_t, uint32_t, uint32_t);
+                                     uint32_t, uint32_t, uint32_t, bool);
 void vmctl_visit_platforms(VMCTLPlatformVisitor visit, void *context);
 extern int (*vmctl_install_smc)(uint32_t);
 bool vmctl_has_smc(uint32_t id);

@@ -562,8 +562,11 @@ at a fixed guest physical address. Call `Setup.ArmPlatform` during setup and
 declare the BAR and its read/write callbacks normally. The ACPI companion's
 `_HID` identifies the platform driver, its `_UID` is the MMIO base, and its
 `_CRS` lists the requested number of equal, consecutive memory resources.
-Both mappings access the same model. Companions appear under `\_SB.VMCT`.
-Choose a unique name within that scope and an unused MMIO range for each
+Both mappings access the same model. By default companions appear under
+`\_SB.VMCT`, an ACPI system container. Set `PlatformBus: true` in the
+device's `ArmPlatform` declaration for drivers that expect a device directly
+under `/sys/devices/platform`. These companions appear under `\_SB.VMPB`.
+Both placements can coexist on one machine. Choose a unique companion name and an unused MMIO range for each
 companion on the machine.
 
 For example, a 16 KiB BAR0 with `Regions: 4` presents four 4 KiB resources.
