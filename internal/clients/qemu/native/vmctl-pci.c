@@ -56,6 +56,7 @@ typedef struct VMCTLReadMemory {
 struct VMCTLPCI {
     PCIDevice parent_obj;
     char *platform_name, *platform_hid;
+    bool platform_bus;
     uint32_t platform_base, platform_regions, smc_ids[8];
     MemoryRegion platform_window;
     int (*smc)(uint64_t, uint32_t, uint64_t *, uint64_t *);
@@ -845,7 +846,7 @@ void vmctl_visit_platforms(VMCTLPlatformVisitor visit, void *context)
     for (GSList *node = arm_platforms; node; node = node->next) {
         VMCTLPCI *s = node->data;
         visit(context, s->platform_name, s->platform_hid, s->platform_base,
-              s->bar_sizes[0], s->platform_regions);
+              s->bar_sizes[0], s->platform_regions, s->platform_bus);
     }
 }
 
@@ -1269,6 +1270,7 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_STRING("platform-name", VMCTLPCI, platform_name),
     DEFINE_PROP_STRING("platform-hid", VMCTLPCI, platform_hid),
     DEFINE_PROP_UINT32("platform-base", VMCTLPCI, platform_base, 0),
+    DEFINE_PROP_BOOL("platform-bus", VMCTLPCI, platform_bus, false),
     DEFINE_PROP_UINT32("platform-regions", VMCTLPCI, platform_regions, 0),
     DEFINE_PROP_UINT32("smc0", VMCTLPCI, smc_ids[0], 0),
     DEFINE_PROP_UINT32("smc1", VMCTLPCI, smc_ids[1], 0),
