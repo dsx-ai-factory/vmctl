@@ -120,6 +120,24 @@ func TestBoardCommandLeavesABusyDeviceAlone(t *testing.T) {
 	}
 }
 
+// A cancelled caller, for example the shim after SIGTERM, must not start a
+// board operation: nothing is stored and the cancellation is returned.
+func TestBoardCommandIsNotSubmittedAfterCancellation(t *testing.T) {
+	fastBoardPolling(t, time.Second)
+	for _, command := range []uint32{boardCycle, boardPrepareReset} {
+		device := &boardDevice{status: boardStatusOn}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := submitBoardCommand(ctx, device, command)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("command %d: error = %v, want context.Canceled", command, err)
+		}
+		if len(device.commands) != 0 {
+			t.Fatalf("command %d was stored after cancellation: %v", command, device.commands)
+		}
+	}
+}
+
 func TestBoardCommandStopsWaitingAtItsDeadline(t *testing.T) {
 	fastBoardPolling(t, 50*time.Millisecond)
 	// The device accepts the command and never finishes.

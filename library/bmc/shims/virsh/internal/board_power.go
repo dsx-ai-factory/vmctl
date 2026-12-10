@@ -88,6 +88,10 @@ func submitBoardCommand(ctx context.Context, register boardRegister, command uin
 	if register.load() == boardStatusBusy {
 		return fmt.Errorf("previous board operation is still in progress")
 	}
+	// A caller that was already cancelled must not start a board operation.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// The device owns both halves of a cycle, even if this process exits
 	// before acknowledgement.
 	register.store(command)
