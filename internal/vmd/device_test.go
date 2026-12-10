@@ -5,8 +5,13 @@ package vmd
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"errors"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +30,11 @@ import (
 
 func nativeStore(t *testing.T, capabilities ...bool) (*state.Store, domain.VirtualDevice) {
 	t.Helper()
+	return nativeStoreWithSpare(t, false, capabilities...)
+}
+
+func nativeStoreWithSpare(t *testing.T, spare bool, capabilities ...bool) (*state.Store, domain.VirtualDevice) {
+	t.Helper()
 	directory, err := os.MkdirTemp("", "vmlife-")
 	if err != nil {
 		t.Fatal(err)
@@ -36,10 +46,32 @@ func nativeStore(t *testing.T, capabilities ...bool) (*state.Store, domain.Virtu
 		}
 	})
 	d := domain.VirtualDevice{ID: "power", Name: "board/power", Stack: "board", Descriptor: domain.DeviceDescriptor{ABI: 2, Name: "fixture", Ports: map[string]device.PCIInterface{"host": {}, "chip": {Chip: true, PowerControl: len(capabilities) > 0 && capabilities[0], ConsoleControl: len(capabilities) > 1 && capabilities[1]}}}, Ports: []domain.DevicePort{{Name: "host", BindingID: "host-binding", Policy: transport.Config{BindingID: "host-binding"}}, {Name: "chip", BindingID: "chip-binding", Policy: transport.Config{BindingID: "chip-binding"}}}}
+	bound := d.Ports
+	if spare {
+		d.Descriptor.Ports["spare"] = device.PCIInterface{Chip: true, PowerControl: true}
+		d.Ports = append(d.Ports, domain.DevicePort{Name: "spare", BindingID: "spare-binding", Policy: transport.Config{BindingID: "spare-binding"}})
+		for i := range d.Ports {
+			p := &d.Ports[i]
+			pub, key, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: p.BindingID}}
+			cert, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			der, err := x509.MarshalPKCS8PrivateKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Policy = transport.Config{Version: 1, Port: p.Name, BindingID: p.BindingID, PrivateKey: der, Certificate: cert}
+		}
+	}
 	if err := store.AddDevice(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range d.Ports {
+	for _, p := range bound {
 		grant := "observe"
 		if p.Name == "chip" {
 			grant = "ensure_on"
@@ -439,5 +471,47 @@ func TestDeviceEnsureOnContextCancelsDaemonWork(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("daemon ignored cancellation")
+	}
+}
+
+func TestOptionalPortRemovalPreservesSiblingPower(t *testing.T) {
+	store, d := nativeStoreWithSpare(t, true)
+	var calls atomic.Int32
+	_, config, _ := deviceTestServer(t, store, func(ctx context.Context, _, _ string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		calls.Add(1)
+		return nil
+	})
+	client := openDeviceClient(t, config)
+	chip, err := client.Chip("chip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chip.EnsureOn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "spare", "ensure_on"); err == nil {
+		t.Fatal("unused port granted power")
+	}
+	m := domain.Machine{ID: "spare-machine", Name: "spare-machine", Stack: d.Stack, State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "aux", DeviceID: d.ID, Source: d.Name, Port: "spare", Lifecycle: []string{"ensure_on"}}}}
+	if err := store.Add(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "spare", "ensure_on"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Remove(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := chip.EnsureOn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeviceLifecyclePort(t.Context(), d.ID, d.LifecycleEpoch, "spare", "ensure_on"); err == nil {
+		t.Fatal("detached target accepted by state store")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("executed %d power requests", calls.Load())
 	}
 }
