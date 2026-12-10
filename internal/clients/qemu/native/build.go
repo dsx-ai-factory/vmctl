@@ -36,6 +36,9 @@ var prepareAST2600I2C string
 //go:embed ast2600-i2c-target-test.inc
 var ast2600I2CTest string
 
+//go:embed prepare-ast2600-dma.py
+var prepareAST2600DMA string
+
 //go:embed arm-platform.h
 var armPlatform string
 
@@ -57,6 +60,7 @@ func runtimeFiles() []struct{ name, data string } {
 		{"prepare.sh", prepareScript}, {"build.sh", buildScript},
 		{"vmctl-pci.c", frontend}, {"prepare-ast2600-i2c.py", prepareAST2600I2C},
 		{"ast2600-i2c-target-test.inc", ast2600I2CTest},
+		{"prepare-ast2600-dma.py", prepareAST2600DMA},
 		{"arm-platform.h", armPlatform}, {"arm-smc.inc", armSMC},
 		{"arm-aml.inc", armAML}, {"prepare-arm.py", prepareArm},
 	}
