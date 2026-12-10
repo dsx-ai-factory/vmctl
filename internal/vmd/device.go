@@ -232,11 +232,6 @@ func (a deviceScope) authorizeSource(ctx context.Context, store *state.Store) er
 	if err := store.CheckStackActive(ctx, a.device.Stack); err != nil {
 		return err
 	}
-	for _, p := range current.Ports {
-		if p.MachineID == "" {
-			return devicePermission("device attachment was removed")
-		}
-	}
 	m, err := store.Resolve(ctx, a.source.MachineID)
 	if err != nil {
 		return err

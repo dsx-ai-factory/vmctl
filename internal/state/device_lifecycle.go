@@ -50,11 +50,6 @@ func (s *Store) DeviceLifecyclePort(ctx context.Context, id, epoch, port, grant 
 			return domain.DevicePort{}, err
 		}
 		for _, p := range d.Ports {
-			if p.MachineID == "" {
-				return domain.DevicePort{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "device lifecycle attachment was removed"}
-			}
-		}
-		for _, p := range d.Ports {
 			if p.Name == port && p.MachineID != "" && d.AllowsOperation(p, grant) {
 				return p, nil
 			}
