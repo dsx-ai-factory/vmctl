@@ -82,6 +82,32 @@ clears the TPM before guest execution. A failed clear blocks startup and remains
 pending for retry. Checkpoint restore preserves and defers the request.
 See [BMC TPM clear](../../../docs/bmc-tpm-clear.md) for effects and recovery.
 
+## Board power commands
+
+A BMC guest that has the vmctl-library board power controller
+(`devices/board_power_controller`) can power cycle every machine of its board,
+not only its bound target. The shim drives that device directly and does not
+use the daemon's BMC protocol for it:
+
+- `vm-bmc-virsh board-full-power-cycle power-target` submits a full cycle
+  (register command 5) and returns when the device reports the board on.
+- `vm-bmc-virsh board-prepare-host-reset power-target` asks the device to turn
+  on the machines the bound target depends on (command 6) and returns when the
+  device reports them ready. A BMC adapter sends it before a host reset or
+  power-on.
+
+The shim maps the controller's BAR0 resource at `/run/vm-board-power`, which
+the BMC launcher bind-mounts into the container when the guest has the device,
+stores the one 32-bit command and polls every 50 ms for up to three minutes.
+While the device reports busy (3) the shim waits; any other status than the
+expected one fails the command with that status. It refuses to write while the
+device is busy with an earlier operation. A lock file,
+`/var/lib/vm-bmc-virsh/board-power.lock`, admits one board command at a time:
+a second invocation fails at once with `board power cycle busy`. The device
+owns both halves of a cycle, so a shim that exits early does not leave the
+board off. Without the device the commands fail because the register is
+absent; every other command is unaffected.
+
 For virtual media, the shim accepts only bmc-mock's `domblklist --details`,
 `update-device`, `attach-device`, and `detach-disk` forms for the fixed
 `power-target`. `attach-device power-target FILE --persistent` validates a

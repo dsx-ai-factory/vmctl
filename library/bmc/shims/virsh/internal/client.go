@@ -110,6 +110,7 @@ type BootAttempt struct {
 }
 
 type command struct {
+	boardCommand    uint32
 	verboseReset    bool
 	request         powerRequest
 	renderState     bool
@@ -124,6 +125,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 	command, err := parseCommand(arguments)
 	if err != nil {
 		return "", err
+	}
+	if command.boardCommand != 0 {
+		return "", runBoardCommand(ctx, command.boardCommand)
 	}
 	if command.domainXML != "" {
 		bootDevice, readErr := bootDeviceFromDomainXML(command.domainXML)
@@ -334,6 +338,10 @@ func parseCommand(arguments []string) (command, error) {
 	}
 	request := powerRequest{Operation: "apply"}
 	switch remaining[0] {
+	case "board-full-power-cycle":
+		return command{boardCommand: boardCycle}, nil
+	case "board-prepare-host-reset":
+		return command{boardCommand: boardPrepareReset}, nil
 	case "tpm-clear-on-reset":
 		return command{request: powerRequest{Version: 1, Operation: "stage_tpm_clear"}}, nil
 	case "boot-selection":
