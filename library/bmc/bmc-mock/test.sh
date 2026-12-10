@@ -36,13 +36,15 @@ for patch_file in \
   once-libvirt-boot-override.patch \
   dpu-config-media.patch \
   boot-once-virtual-media.patch \
-  hpe-warm-reset.patch; do
+  hpe-warm-reset.patch \
+  virtual-media-import-watchdog.patch; do
   patch --batch --fuzz=0 --directory "$source_dir" -p1 \
     <"$script_dir/$patch_file"
 done
 # Compile the library-owned behavior regressions inside the upstream crate so
 # they can exercise its private backend without changing production exports.
-cp "$script_dir/tests/contracts.rs" "$source_dir/crates/bmc-mock/src/libvirt/vm_patch_audit.rs"
+cat "$script_dir/tests/contracts.rs" "$script_dir/tests/media_import.rs" \
+  >"$source_dir/crates/bmc-mock/src/libvirt/vm_patch_audit.rs"
 printf '\n#[cfg(test)]\nmod vm_patch_audit;\n' >>"$source_dir/crates/bmc-mock/src/libvirt/mod.rs"
 cat "$script_dir/tests/command_line.rs" >>"$source_dir/crates/bmc-mock/src/command_line.rs"
 (

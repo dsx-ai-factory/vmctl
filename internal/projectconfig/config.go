@@ -59,6 +59,20 @@ type fileSnapshotConfig struct {
 	CaptureWorkers        *int               `yaml:"capture-workers,omitempty"`
 }
 
+// virtualMediaMiB rejects fractions, which YAML's integer decoder truncates.
+type virtualMediaMiB int64
+
+func (m *virtualMediaMiB) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!int" {
+		return fmt.Errorf("virtual-media.max-upload-mib must be an integer, received %q", node.Value)
+	}
+	return node.Decode((*int64)(m))
+}
+
+type fileVirtualMediaConfig struct {
+	MaxUploadMiB *virtualMediaMiB `yaml:"max-upload-mib,omitempty"`
+}
+
 type fileReconciliationConfig struct {
 	Interval yaml.Node `yaml:"interval"`
 }
@@ -87,6 +101,7 @@ type fileConfig struct {
 	Timeouts        map[string]string         `yaml:"timeouts,omitempty"`
 	SSH             *fileSSHConfig            `yaml:"ssh,omitempty"`
 	Reconciliation  *fileReconciliationConfig `yaml:"reconciliation,omitempty"`
+	VirtualMedia    *fileVirtualMediaConfig   `yaml:"virtual-media,omitempty"`
 }
 
 type fileSSHConfig struct {
@@ -200,6 +215,12 @@ func Load(path string) (_ Config, returnErr error) {
 	if raw.Snapshot != nil && raw.Snapshot.CaptureWorkers != nil {
 		config.VMDConfig.SnapshotCaptureWorkers = *raw.Snapshot.CaptureWorkers
 	}
+	if raw.VirtualMedia != nil && raw.VirtualMedia.MaxUploadMiB != nil {
+		config.VMDConfig.VirtualMediaMaxUploadMiB = int64(*raw.VirtualMedia.MaxUploadMiB)
+		if config.VMDConfig.VirtualMediaMaxUploadMiB < 1 || config.VMDConfig.VirtualMediaMaxUploadMiB > vmdconfig.MaximumVirtualMediaUploadMiB {
+			return Config{}, invalidConfig(path, fmt.Sprintf("virtual-media.max-upload-mib must be an integer between 1 and %d", vmdconfig.MaximumVirtualMediaUploadMiB), nil)
+		}
+	}
 	if raw.Compression != nil {
 		c := &config.VMDConfig.Compression
 		if raw.Compression.Level != nil {
@@ -266,6 +287,9 @@ func Load(path string) (_ Config, returnErr error) {
 			return Config{}, invalidConfig(path, "timeouts."+key+" is not supported", nil)
 		}
 	}
+	if _, set := raw.Timeouts["virtual-media-import"]; !set {
+		config.VMDConfig.VirtualMediaImportTimeout = vmdconfig.DefaultVirtualMediaImportTimeout(config.VMDConfig.ActionTimeout)
+	}
 	if err := config.VMDConfig.Validate(); err != nil {
 		return Config{}, invalidConfig(path, "timeout settings are inconsistent", err)
 	}
@@ -316,6 +340,8 @@ func setTimeout(config *vmdconfig.VMDConfig, name string, duration time.Duration
 		config.PublicationTimeout = duration
 	case "power-request":
 		config.PowerRequestTimeout = duration
+	case "virtual-media-import":
+		config.VirtualMediaImportTimeout = duration
 	case "cleanup":
 		config.CleanupTimeout = duration
 	case "finalization":

@@ -63,6 +63,7 @@ func TestClientAttachesConfigMediaThroughDaemon(t *testing.T) {
 	content := "dpf configuration media"
 	digest := sha256.Sum256([]byte(content))
 	dialer := newSequenceDialer(t,
+		describeExchange(t, nil),
 		mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices()}),
 		func(connection net.Conn) error {
 			reader := bufio.NewReader(connection)
@@ -127,7 +128,7 @@ func TestClientDetachesAndDestroysConfigMediaThroughDaemon(t *testing.T) {
 func TestIdenticalMediaRetryRetainsItsBootIdentity(t *testing.T) {
 	content := "same installation operation"
 	digest := sha256.Sum256([]byte(content))
-	dialer := newSequenceDialer(t, mediaExchange(t, "list", mediaResponse{
+	dialer := newSequenceDialer(t, describeExchange(t, nil), mediaExchange(t, "list", mediaResponse{
 		Version: 1, Media: mediaDevices(mediaDevice{ID: "original-id", Inserted: true,
 			SHA256: hex.EncodeToString(digest[:]), SizeBytes: int64(len(content))}),
 	}))
@@ -140,6 +141,60 @@ func TestIdenticalMediaRetryRetainsItsBootIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	dialer.wait()
+}
+
+// A lost insert reply leaves the insert's outcome unknown. Cleanup destroys the
+// new medium, and when the daemon refuses because the insert committed, it
+// ejects the medium and destroys it again.
+func TestLostInsertReplyDestroysTheNewMedium(t *testing.T) {
+	ok := mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}
+	for _, testCase := range []struct {
+		name    string
+		cleanup []func(net.Conn) error
+	}{
+		{name: "insert not committed", cleanup: []func(net.Conn) error{
+			mediaExchangeWithID(t, "destroy", "media-1", ok),
+		}},
+		{name: "insert committed", cleanup: []func(net.Conn) error{
+			mediaExchangeWithID(t, "destroy", "media-1", mediaResponse{Version: mediaProtocolVersion, Error: "virtual media cannot be destroyed while inserted"}),
+			mediaExchangeWithID(t, "eject", "media-1", ok),
+			mediaExchangeWithID(t, "destroy", "media-1", ok),
+		}},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			content := "installer"
+			path := testMediaSlots(t)
+			dialer := newSequenceDialer(t, append([]func(net.Conn) error{
+				describeExchange(t, nil),
+				mediaExchange(t, "list", mediaResponse{Version: mediaProtocolVersion, Media: mediaDevices()}),
+				mediaCreateExchange(&mediaResponse{Version: mediaProtocolVersion, Device: &mediaDevice{ID: "media-1"}}),
+				// The daemon reads the insert and closes without a reply.
+				func(connection net.Conn) error {
+					var request mediaRequest
+					if err := json.NewDecoder(connection).Decode(&request); err != nil {
+						return err
+					}
+					if request.Operation != "insert" || request.MediaID != "media-1" {
+						return errors.New("unexpected media request " + request.Operation)
+					}
+					return nil
+				},
+			}, testCase.cleanup...)...)
+			client := Client{Dialer: dialer, Deadline: time.Second, MediaSlotsPath: path,
+				HTTPClient: httpDoerFunc(func(*http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(content)), Body: io.NopCloser(strings.NewReader(content))}, nil
+				}),
+			}
+			_, err := client.Run(t.Context(), []string{"attach-device", PowerTargetDomain, writeMediaXML(t, OSMediaTarget, true), "--persistent"})
+			if err == nil || strings.Contains(err.Error(), "unexpected daemon connection") {
+				t.Fatalf("Run error = %v, want only the lost insert reply", err)
+			}
+			dialer.wait()
+			if slots, err := loadMediaSlots(path); err != nil || len(slots) != 0 {
+				t.Fatalf("slots = %v (err %v), want none", slots, err)
+			}
+		})
+	}
 }
 
 func TestClientRendersBoundedMediaDaemonRejection(t *testing.T) {
@@ -205,6 +260,32 @@ func mediaExchange(t *testing.T, operation string, response mediaResponse) func(
 			return errors.New("unexpected media operation " + request.Operation)
 		}
 		return json.NewEncoder(connection).Encode(response)
+	}
+}
+
+// mediaCreateExchange reads a create request and its body, then sends reply.
+// A nil reply closes the connection without one.
+func mediaCreateExchange(reply *mediaResponse) func(net.Conn) error {
+	return func(connection net.Conn) error {
+		reader := bufio.NewReader(connection)
+		header, err := reader.ReadBytes('\n')
+		if err != nil {
+			return err
+		}
+		var request mediaRequest
+		if err := json.Unmarshal(header, &request); err != nil {
+			return err
+		}
+		if request.Operation != "create" {
+			return errors.New("unexpected media operation " + request.Operation)
+		}
+		if _, err := io.CopyN(io.Discard, reader, request.SizeBytes); err != nil {
+			return err
+		}
+		if reply == nil {
+			return nil
+		}
+		return json.NewEncoder(connection).Encode(reply)
 	}
 }
 

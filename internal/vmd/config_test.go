@@ -46,7 +46,7 @@ func TestConfigurationSnapshotRoundTripsInRequest(t *testing.T) {
 func TestConfigurationSnapshotRejectsPreviousIntervalVersion(t *testing.T) {
 	snapshot := configurationSnapshot{Version: 5, Value: vmdconfig.Default()}
 	err := snapshot.validate()
-	want := "vm daemon configuration version does not match\n  received version: 5\n  expected version: 6\n  hint: restart vm-daemon.service so it uses the same vm executable"
+	want := "vm daemon configuration version does not match\n  received version: 5\n  expected version: 7\n  hint: restart vm-daemon.service so it uses the same vm executable"
 	if err == nil || err.Error() != want {
 		t.Fatalf("validate() error = %v, want %s", err, want)
 	}

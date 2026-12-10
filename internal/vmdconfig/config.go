@@ -19,6 +19,13 @@ import (
 	"github.com/NVIDIA/vmctl/internal/registryhost"
 )
 
+// Upper bounds of the BMC virtual media settings: the largest image a BMC may
+// upload, and the daemon's fixed upload deadline.
+const (
+	MaximumVirtualMediaUploadMiB     = 8192
+	MaximumVirtualMediaImportTimeout = 30 * time.Minute
+)
+
 // VMDConfig contains request-scoped daemon behavior, including logging, the
 // optional default image registry, last-resort request and action ceilings,
 // and the smaller budgets owned by individual daemon phases.
@@ -62,8 +69,15 @@ type VMDConfig struct {
 	DatabaseLockTimeout           time.Duration     `json:"database_lock_timeout"`
 	PublicationTimeout            time.Duration     `json:"publication_timeout"`
 	PowerRequestTimeout           time.Duration     `json:"power_request_timeout"`
-	CleanupTimeout                time.Duration     `json:"cleanup_timeout"`
-	FinalizationTimeout           time.Duration     `json:"finalization_timeout"`
+	// VirtualMediaImportTimeout is the budget a BMC adapter gets for one virtual
+	// media import (download, upload and insert). The daemon reports it to the
+	// BMC; it does not shorten the daemon's own upload deadline.
+	VirtualMediaImportTimeout time.Duration `json:"virtual_media_import_timeout"`
+	// VirtualMediaMaxUploadMiB caps one BMC virtual media upload. Native-device
+	// media keep their fixed limit.
+	VirtualMediaMaxUploadMiB int64         `json:"virtual_media_max_upload_mib"`
+	CleanupTimeout           time.Duration `json:"cleanup_timeout"`
+	FinalizationTimeout      time.Duration `json:"finalization_timeout"`
 	// StrictHostKeyChecking makes vm shell, vm cp, and SSH readiness probes
 	// verify guest host keys against the managed known_hosts file. Off by
 	// default: guest host keys are neither verified nor recorded.
@@ -101,9 +115,17 @@ func Default() VMDConfig {
 		DatabaseLockTimeout:           5 * time.Second,
 		PublicationTimeout:            30 * time.Second,
 		PowerRequestTimeout:           5 * time.Minute,
+		VirtualMediaImportTimeout:     30 * time.Second,
+		VirtualMediaMaxUploadMiB:      4096,
 		CleanupTimeout:                2 * time.Minute,
 		FinalizationTimeout:           30 * time.Second,
 	}
+}
+
+// DefaultVirtualMediaImportTimeout is the import budget of a configuration that
+// does not set one: 30 seconds, or the action timeout when that is shorter.
+func DefaultVirtualMediaImportTimeout(action time.Duration) time.Duration {
+	return min(Default().VirtualMediaImportTimeout, action)
 }
 
 // Validate rejects incomplete snapshots and budgets that escape their owning
@@ -181,6 +203,7 @@ func (c VMDConfig) Validate() error {
 		{name: "database_lock_timeout", duration: c.DatabaseLockTimeout},
 		{name: "publication_timeout", duration: c.PublicationTimeout},
 		{name: "power_request_timeout", duration: c.PowerRequestTimeout},
+		{name: "virtual_media_import_timeout", duration: c.VirtualMediaImportTimeout},
 		{name: "cleanup_timeout", duration: c.CleanupTimeout},
 		{name: "finalization_timeout", duration: c.FinalizationTimeout},
 	}
@@ -195,6 +218,19 @@ func (c VMDConfig) Validate() error {
 	for _, value := range values[2:] {
 		if value.duration > c.ActionTimeout {
 			return invalidTimeout(value, "no greater than action_timeout ("+c.ActionTimeout.String()+")")
+		}
+	}
+	if c.VirtualMediaImportTimeout > MaximumVirtualMediaImportTimeout {
+		return invalidTimeout(timeoutValue{name: "virtual_media_import_timeout", duration: c.VirtualMediaImportTimeout}, "no greater than "+MaximumVirtualMediaImportTimeout.String())
+	}
+	if c.VirtualMediaMaxUploadMiB < 1 || c.VirtualMediaMaxUploadMiB > MaximumVirtualMediaUploadMiB {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "setting", Value: "virtual_media_max_upload_mib"},
+				{Label: "received value", Value: strconv.FormatInt(c.VirtualMediaMaxUploadMiB, 10)},
+				{Label: "expected", Value: "an integer between 1 and " + strconv.Itoa(MaximumVirtualMediaUploadMiB) + " MiB"},
+			},
 		}
 	}
 	if c.ReconciliationInterval <= 0 {
