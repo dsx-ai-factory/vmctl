@@ -4,10 +4,12 @@
 package virsh
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
@@ -111,8 +113,9 @@ func ensureMediaSlotsDir(path string) error {
 // lockMediaSlots serializes the commands that change the target record.
 // bmc-mock can run two virsh commands at once, and each one reads the record,
 // changes the daemon's media and rewrites the record. The returned function
-// releases the lock.
-func lockMediaSlots(path string) (func() error, error) {
+// releases the lock. Waiting for another command's lock ends when ctx does, so
+// an import's deadline also bounds the wait.
+func lockMediaSlots(ctx context.Context, path string) (func() error, error) {
 	if err := ensureMediaSlotsDir(path); err != nil {
 		return nil, err
 	}
@@ -122,8 +125,12 @@ func lockMediaSlots(path string) (func() error, error) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media targets cannot be locked",
 			Fields: []diagnostic.Field{{Label: "expected path", Value: lockPath}}, Cause: err}
 	}
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
-		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virtual media targets cannot be locked",
+	if err := flockExclusive(ctx, file); err != nil {
+		code := diagnostic.CodeUnavailable
+		if errors.Is(err, context.DeadlineExceeded) {
+			code = diagnostic.CodeTimeout
+		}
+		return nil, errors.Join(&diagnostic.Error{Code: code, Summary: "BMC virtual media targets cannot be locked",
 			Fields: []diagnostic.Field{{Label: "expected path", Value: lockPath}}, Cause: err}, file.Close())
 	}
 	return func() error {
@@ -133,6 +140,30 @@ func lockMediaSlots(path string) (func() error, error) {
 		}
 		return nil
 	}, nil
+}
+
+// mediaSlotsLockPoll is how often a waiting command retries the record lock.
+const mediaSlotsLockPoll = 20 * time.Millisecond
+
+// flockExclusive takes an exclusive lock on file, retrying a held lock until it
+// is released or ctx ends. A blocking flock would ignore ctx.
+func flockExclusive(ctx context.Context, file *os.File) error {
+	for {
+		err := unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
+			return err
+		}
+		timer := time.NewTimer(mediaSlotsLockPoll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
 
 // targetFor returns the bmc-mock target recorded for a media ID. Unrecorded media

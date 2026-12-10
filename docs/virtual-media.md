@@ -17,8 +17,8 @@ not partition, format, mount, label, or interpret a filesystem. A BMC adapter
 that accepts individual files is responsible for constructing the complete
 filesystem image before calling this API.
 
-Each upload is limited to 4 GiB. Retained media is limited to eight objects and
-8 GiB per BMC, and 64 objects and 32 GiB across each state directory. The daemon
+Each BMC upload is limited to 4 GiB unless [configured](#upload-limits).
+Retained media is limited to eight objects and 8 GiB per BMC, and 64 objects and 32 GiB across each state directory. The daemon
 reserves the declared size before reading the upload body; concurrent uploads
 and media awaiting deletion count toward these limits. Capacity becomes
 available after storage cleanup and removal of the media record. Existing
@@ -26,6 +26,53 @@ media above a limit remains readable and removable, but new uploads are rejected
 until enough capacity is released. Delete unused media before retrying a rejected
 upload. These limits bound guest consumption; they do not reserve host free space
 or combine usage across separate state directories.
+
+## Upload limits
+
+The project's `.vm.cfg` sets the per-upload limit and the BMC import budget
+(see [project configuration](project-config.md#bmc-virtual-media-limits)):
+
+```yaml
+virtual-media:
+  max-upload-mib: 8192
+timeouts:
+  virtual-media-import: 3m
+```
+
+The defaults are 4096 MiB and 30 seconds; the bounds are 8192 MiB and 30
+minutes. A BMC reads the effective values of its state directory with
+`describe` (see [Protocol](#protocol)). The daemon refuses a `create` above the
+limit, and the reply names the setting. Its own upload deadline stays 30 minutes, and
+BMC firmware staging does not change.
+
+The library BMC adapter (`vm-bmc-virsh`) calls `describe` before each insert,
+through `attach-device` or `update-device`, and spends one import budget,
+starting with `describe`, on the download, upload and insert. It refuses an image above the limit before it
+removes the drive's medium. A failed insert has a separate five-second cleanup.
+When the budget runs out, the error says the import budget expired. A daemon
+without `describe` gets today's 4 GiB and 30 seconds. When `describe`
+gets no answer within five seconds, the adapter tries once more before it stops
+the insert; a refusal is not retried. It applies at
+most 8 GiB and 30 minutes when a daemon reports more. `vm-bmc-virsh
+media-limits power-target` prints the values the adapter uses. A BMC image
+keeps the adapter it was built with: rebuild existing BMC images to use these
+limits.
+
+The library bmc-mock asks the adapter for those values before each insert and
+kills an adapter still running ten seconds after the budget, a margin for its
+startup and cleanup; with the defaults that is 40 seconds, where it used to be
+30. Other commands keep their 30-second deadline, but the mock runs virsh
+commands one at a time, so a power command can wait behind an import. Use the
+smallest budget that fits the image.
+
+Aggregate quotas above and native-device upload limits do not change. The
+per-BMC quota counts both drives, so one drive can take at most 8 GiB minus the
+BMC's other retained media, normally the other drive's medium. So an image near
+the upload limit can pass the adapter's size check and still be refused at
+`create` while the BMC's other drive holds media. A state directory's 32 GiB
+holds seven retained images of 4.25 GiB, not eight. The
+adapter removes the drive's previous medium before it uploads, so a quota
+refusal, like any failed upload, leaves that drive empty.
 
 ## Protocol
 
@@ -41,6 +88,7 @@ Responses are newline-terminated JSON. Protocol version 1 supports:
 | `insert` | `media_id` | Selects a detached volume as read-only attachment intent. |
 | `eject` | `media_id` | Removes attachment intent without deleting the volume. |
 | `destroy` | `media_id` | Deletes an ejected volume and its backing storage. |
+| `describe` | none | Reports `endpoint`: `protocol_version`, `max_upload_bytes` and `import_timeout_ms` (rounded up to whole milliseconds) for the caller's state directory. |
 
 For example, a create header is:
 
@@ -58,10 +106,11 @@ The response deliberately omits the generated volume name, host storage path,
 and owner UUIDs. Errors contain a safe summary in `error`; detailed structured
 diagnostics remain in the daemon log.
 
-Version 1 accepts images up to 4 GiB and gives an upload at most 30 minutes.
-There is no streaming or partial-file operation. An incomplete body, checksum
-mismatch, unknown operation, or malformed field fails the request and removes
-the incomplete creation intent.
+Version 1 gives an upload at most 30 minutes. A daemon that predates
+`describe` answers it with `BMC virtual media operation is not supported` and
+accepts at most 4 GiB. There is no streaming or partial-file operation. An
+incomplete body, checksum mismatch, unknown operation, or malformed field fails
+the request and removes the incomplete creation intent.
 
 ## Attachment and ownership behavior
 

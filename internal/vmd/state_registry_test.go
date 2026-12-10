@@ -113,6 +113,50 @@ func TestFileStateRegistryMigratesReconciliationInterval(t *testing.T) {
 	}
 }
 
+func TestFileStateRegistryMigratesVirtualMediaLimits(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	old := vmdconfig.Default()
+	old.VirtualMediaImportTimeout, old.VirtualMediaMaxUploadMiB = 0, 0
+	old.ImagePackTimeout = 73 * time.Minute
+	// A short action timeout caps every phase timeout, the import budget too.
+	capped := func(action time.Duration) vmdconfig.VMDConfig {
+		short := old
+		short.ActionTimeout = action
+		for _, timeout := range []*time.Duration{&short.ReconciliationTimeout, &short.StartupReconciliationTimeout, &short.ImageValidationTimeout, &short.ImageBuildTimeout, &short.ImagePackTimeout, &short.ImageUnpackTimeout, &short.ImagePullTimeout, &short.ImagePushTimeout, &short.DiskCloneTimeout, &short.RuntimeLaunchTimeout, &short.GracefulShutdownTimeout, &short.ForcedShutdownTimeout, &short.RuntimeControlTimeout, &short.RuntimeObservationTimeout, &short.NetworkOperationTimeout, &short.NetworkNamespaceStopTimeout, &short.DatabaseLockTimeout, &short.PublicationTimeout, &short.PowerRequestTimeout, &short.CleanupTimeout, &short.FinalizationTimeout} {
+			*timeout = min(*timeout, action)
+		}
+		return short
+	}
+	for _, tc := range []struct {
+		old        vmdconfig.VMDConfig
+		wantImport time.Duration
+	}{
+		{old: old, wantImport: 30 * time.Second},
+		{old: capped(5 * time.Second), wantImport: 5 * time.Second},
+		// A valid version-6 action timeout below 1ms still migrates.
+		{old: capped(500 * time.Microsecond), wantImport: 500 * time.Microsecond},
+	} {
+		payload, err := json.Marshal(stateRegistryDocument{Version: stateRegistryVersion, Registrations: []stateRegistration{{Directory: directory, Configuration: configurationSnapshot{Version: 6, Value: tc.old}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := (&FileStateRegistry{Path: path}).Configuration(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tc.old
+		want.VirtualMediaImportTimeout, want.VirtualMediaMaxUploadMiB = tc.wantImport, 4096
+		if got != want {
+			t.Fatalf("migration = %+v, want %+v", got, want)
+		}
+	}
+}
+
 func TestFileStateRegistryReadsVersionOneWithDefaults(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "daemon-state-dirs.json")

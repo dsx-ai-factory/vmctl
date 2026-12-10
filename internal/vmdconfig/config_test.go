@@ -63,6 +63,30 @@ func TestValidateReconciliationInterval(t *testing.T) {
 	}
 }
 
+func TestValidateVirtualMediaLimits(t *testing.T) {
+	for _, tc := range []struct {
+		mib     int64
+		timeout time.Duration
+		want    string
+	}{
+		{mib: 8192, timeout: 30 * time.Minute},
+		{mib: 0, timeout: time.Second, want: "vm daemon configuration is invalid\n  setting: virtual_media_max_upload_mib\n  received value: 0\n  expected: an integer between 1 and 8192 MiB"},
+		{mib: 8193, timeout: time.Second, want: "vm daemon configuration is invalid\n  setting: virtual_media_max_upload_mib\n  received value: 8193\n  expected: an integer between 1 and 8192 MiB"},
+		{mib: 1, timeout: 30*time.Minute + time.Millisecond, want: "vm daemon configuration is invalid\n  setting: virtual_media_import_timeout\n  received timeout: 30m0.001s\n  expected: no greater than 30m0s"},
+		{mib: 1, timeout: time.Millisecond},
+		// Like every other timeout, any duration above zero; describe rounds it up to 1ms.
+		{mib: 1, timeout: time.Millisecond - 1},
+		{mib: 1, timeout: 0, want: "vm daemon configuration is invalid\n  setting: virtual_media_import_timeout\n  received timeout: 0s\n  expected: a duration greater than zero"},
+	} {
+		config := Default()
+		config.VirtualMediaMaxUploadMiB, config.VirtualMediaImportTimeout = tc.mib, tc.timeout
+		err := config.Validate()
+		if (tc.want == "" && err != nil) || (tc.want != "" && (err == nil || err.Error() != tc.want)) {
+			t.Fatalf("Validate(%d MiB, %s) = %v, want %q", tc.mib, tc.timeout, err, tc.want)
+		}
+	}
+}
+
 func TestValidateRejectsInvalidDefaultImageRegistry(t *testing.T) {
 	config := Default()
 	config.DefaultImageRegistry = "https://registry.example.com/team"
