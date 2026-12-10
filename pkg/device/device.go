@@ -61,7 +61,8 @@ type PCIIdentity struct {
 // have one level INTx interrupt unless NoINTx is set. MSI-X reserves BAR5 for
 // the frontend-owned table and pending-bit array. The model owns register behavior.
 type PCIInterface struct {
-	I2C *I2CTarget `json:"i2c,omitempty"`
+	Platform *ArmPlatform `json:"arm_platform,omitempty"`
+	I2C      *I2CTarget   `json:"i2c,omitempty"`
 	// USBParameter selects USB when the named device parameter is true.
 	// An empty selector on a USB endpoint declares a USB-only port.
 	USBParameter string `json:"usb_parameter,omitempty"`
@@ -81,16 +82,18 @@ type PCIInterface struct {
 	PCI  PCIIdentity `json:"pci,omitzero"`
 	BARs []uint64    `json:"bars,omitempty"`
 	// BAR64Mask marks prefetchable 64-bit BARs. The following slot must be zero.
-	BAR64Mask      uint8  `json:"bar64_mask,omitempty"`
-	DMA            bool   `json:"dma,omitempty"`
-	Events         bool   `json:"events,omitempty"`
-	NoINTx         bool   `json:"no_intx,omitempty"`
-	MSIXVectors    uint32 `json:"msix_vectors,omitempty"`
-	DeferredReady  bool   `json:"deferred_ready,omitempty"`
-	SRIOV          *SRIOV `json:"sriov,omitempty"`
-	PCIVendorBytes uint32 `json:"pci_vendor_bytes,omitempty"`
-	PCIVPDBytes    uint32 `json:"pci_vpd_bytes,omitempty"`
-	PCIROMBytes    uint32 `json:"pci_rom_bytes,omitempty"`
+	BAR64Mask   uint8  `json:"bar64_mask,omitempty"`
+	DMA         bool   `json:"dma,omitempty"`
+	Events      bool   `json:"events,omitempty"`
+	NoINTx      bool   `json:"no_intx,omitempty"`
+	MSIXVectors uint32 `json:"msix_vectors,omitempty"`
+	// VFMSIXBARMinSize is the minimum VF MSI-X aperture in bytes. Zero uses the frontend default.
+	VFMSIXBARMinSize uint64 `json:"vf_msix_bar_min_size,omitempty"`
+	DeferredReady    bool   `json:"deferred_ready,omitempty"`
+	SRIOV            *SRIOV `json:"sriov,omitempty"`
+	PCIVendorBytes   uint32 `json:"pci_vendor_bytes,omitempty"`
+	PCIVPDBytes      uint32 `json:"pci_vpd_bytes,omitempty"`
+	PCIROMBytes      uint32 `json:"pci_rom_bytes,omitempty"`
 }
 
 // PCIROMModel exposes immutable PCI expansion ROM bytes. The frontend owns

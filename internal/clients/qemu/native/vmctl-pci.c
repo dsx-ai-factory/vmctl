@@ -26,6 +26,8 @@
 #include "qemu/rcu.h"
 #include "migration/vmstate.h"
 #include <gmodule.h>
+#include "hw/vmctl-arm-platform.h"
+#include "system/address-spaces.h"
 
 #define TYPE_VMCTL_PCI "vmctl-pci"
 #define TYPE_VMCTL_VF "vmctl-vf"
@@ -53,6 +55,10 @@ typedef struct VMCTLReadMemory {
 
 struct VMCTLPCI {
     PCIDevice parent_obj;
+    char *platform_name, *platform_hid;
+    uint32_t platform_base, platform_regions, smc_ids[8];
+    MemoryRegion platform_window;
+    int (*smc)(uint64_t, uint32_t, uint64_t *, uint64_t *);
     bool checkpoint_enabled;
     bool checkpoint_restore;
     uint64_t (*open_frozen)(char *, VMCTLDMATransfer, VMCTLNotify, uintptr_t, char *, uint32_t);
@@ -87,6 +93,7 @@ struct VMCTLPCI {
     bool dma;
     bool no_intx;
     uint32_t msix_vectors;
+    uint64_t vf_msix_bar_min_size;
     bool msix_initialized;
 
     uint32_t pci_vendor_bytes;
@@ -819,14 +826,99 @@ static uint32_t vmctl_vf_msix_pba_offset(uint32_t vectors)
     return MAX(2048U, vectors * PCI_MSIX_ENTRY_SIZE);
 }
 
-static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors)
+static uint64_t vmctl_vf_msix_bar_size(uint32_t vectors, uint64_t minimum)
 {
     uint64_t end = vmctl_vf_msix_pba_offset(vectors) + ((vectors + 63) / 64) * 8;
-    uint64_t size = 4096;
+    uint64_t size = MAX(UINT64_C(4096), minimum);
     while (size < end) {
         size <<= 1;
     }
     return size;
+}
+
+/* Boot-time registrations are immutable while vCPUs run. */
+static GSList *arm_platforms;
+int (*vmctl_install_smc)(uint32_t);
+
+void vmctl_visit_platforms(VMCTLPlatformVisitor visit, void *context)
+{
+    for (GSList *node = arm_platforms; node; node = node->next) {
+        VMCTLPCI *s = node->data;
+        visit(context, s->platform_name, s->platform_hid, s->platform_base,
+              s->bar_sizes[0], s->platform_regions);
+    }
+}
+
+static VMCTLPCI *vmctl_smc_owner(uint32_t id)
+{
+    for (GSList *node = arm_platforms; id && node; node = node->next) {
+        VMCTLPCI *s = node->data;
+        for (unsigned i = 0; i < ARRAY_SIZE(s->smc_ids); i++) {
+            if (s->smc_ids[i] == id) {
+                return s;
+            }
+        }
+    }
+    return NULL;
+}
+
+bool vmctl_has_smc(uint32_t id)
+{
+    return vmctl_smc_owner(id) != NULL;
+}
+
+int vmctl_dispatch_smc(uint32_t id, uint64_t args[7], uint64_t results[4])
+{
+    VMCTLPCI *s = vmctl_smc_owner(id);
+    return s ? s->smc(s->handle, id, args, results) : -ENOENT;
+}
+
+static bool vmctl_attach_platform(VMCTLPCI *s, GModule *module, Error **errp)
+{
+    if (!s->platform_hid || !s->platform_regions ||
+        s->platform_regions > 16 || s->bar_sizes[0] % s->platform_regions ||
+        s->bar_sizes[0] + s->platform_base > (1ULL << 32)) {
+        error_setg(errp, "invalid vmctl Arm KVM platform declaration");
+        return false;
+    }
+    for (GSList *node = arm_platforms; node; node = node->next) {
+        VMCTLPCI *other = node->data;
+        if (!strcmp(s->platform_name, other->platform_name)) {
+            error_setg(errp, "duplicate vmctl ACPI name %s", s->platform_name);
+            return false;
+        }
+    }
+    MemoryRegionSection occupied = memory_region_find(get_system_memory(),
+                                    s->platform_base, s->bar_sizes[0]);
+    if (occupied.mr) {
+        memory_region_unref(occupied.mr);
+        error_setg(errp, "vmctl ACPI MMIO range at 0x%x overlaps existing memory", s->platform_base);
+        return false;
+    }
+    for (unsigned i = 0; i < ARRAY_SIZE(s->smc_ids); i++) {
+        uint32_t id = s->smc_ids[i];
+        if (!id) {
+            continue;
+        }
+        if (!vmctl_install_smc) {
+            error_setg(errp, "vmctl firmware function 0x%x requires Arm KVM", id);
+            return false;
+        }
+        if (!g_module_symbol(module, "VMDeviceArmSMC1", (gpointer *)&s->smc)) {
+            error_setg(errp, "device library lacks VMDeviceArmSMC1");
+            return false;
+        }
+        int rc = vmctl_install_smc(id);
+        if (rc < 0) {
+            error_setg_errno(errp, -rc, "register vmctl Arm firmware function 0x%x", id);
+            return false;
+        }
+    }
+    memory_region_init_alias(&s->platform_window, OBJECT(s), "vmctl-acpi-mmio",
+                             &s->bars[0].region, 0, s->bar_sizes[0]);
+    memory_region_add_subregion(get_system_memory(), s->platform_base, &s->platform_window);
+    arm_platforms = g_slist_prepend(arm_platforms, s);
+    return true;
 }
 
 static void vmctl_realize(PCIDevice *pdev, Error **errp)
@@ -850,6 +942,7 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         s->checkpoint_enabled = pf->checkpoint_enabled;
         s->checkpoint_restore = pf->checkpoint_restore;
         s->msix_vectors = pf->msix_vectors;
+        s->vf_msix_bar_min_size = pf->vf_msix_bar_min_size;
         s->dma = true;
         memcpy(s->bar_sizes, pf->bar_sizes, sizeof(s->bar_sizes));
         s->bar64_mask = pf->bar64_mask;
@@ -888,6 +981,13 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
     if (s->msix_vectors > 2048 || (s->msix_vectors &&
         (!s->no_intx || s->bar_sizes[5] || (s->bar64_mask & (1u << 4))))) {
         error_setg(errp, "vmctl-pci MSI-X requires 1 to 2048 vectors, no INTx and an unused BAR5");
+        return;
+    }
+    uint64_t vf_msix_min = s->vf_msix_bar_min_size;
+    if (vf_msix_min && (!s->msix_vectors || (!is_vf && !s->sriov_vfs) ||
+        vf_msix_min < 4096 || vf_msix_min > (1ULL << 30) ||
+        (vf_msix_min & (vf_msix_min - 1)))) {
+        error_setg(errp, "vmctl-pci VF MSI-X minimum aperture requires SR-IOV, MSI-X and a power of two from 4 KiB to 1 GiB");
         return;
     }
     if (s->pci_vendor_bytes && (is_vf || s->pci_vendor_bytes < 4 ||
@@ -1083,7 +1183,8 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
         int result;
         if (is_vf) {
             memory_region_init(&pdev->msix_exclusive_bar, OBJECT(s), "vmctl-vf-msix",
-                               vmctl_vf_msix_bar_size(s->msix_vectors));
+                               vmctl_vf_msix_bar_size(s->msix_vectors,
+                                                      s->vf_msix_bar_min_size));
             result = msix_init(pdev, s->msix_vectors,
                               &pdev->msix_exclusive_bar, 5, 0,
                               &pdev->msix_exclusive_bar, 5,
@@ -1124,7 +1225,13 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
                                     s->bar_sizes[i]);
         }
         pcie_sriov_pf_init_vf_bar(pdev, 5, PCI_BASE_ADDRESS_SPACE_MEMORY,
-                                  vmctl_vf_msix_bar_size(s->msix_vectors));
+                                  vmctl_vf_msix_bar_size(s->msix_vectors,
+                                                      s->vf_msix_bar_min_size));
+    }
+    if (s->platform_name && !vmctl_attach_platform(s, module, errp)) {
+        vmctl_close_model(s);
+        pcie_cap_exit(pdev);
+        return;
     }
     if (s->coalesced_uar || (!s->events && (!s->no_intx || s->msix_vectors))) {
         s->timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, vmctl_poll, s);
@@ -1135,6 +1242,10 @@ static void vmctl_realize(PCIDevice *pdev, Error **errp)
 static void vmctl_exit(PCIDevice *pdev)
 {
     VMCTLPCI *s = VMCTL_PCI(pdev);
+    if (s->platform_name) {
+        arm_platforms = g_slist_remove(arm_platforms, s);
+        memory_region_del_subregion(get_system_memory(), &s->platform_window);
+    }
     if (s->sriov_vfs) {
         /* QEMU owns the full preallocated array, including hidden VFs. */
         pci_set_word(pdev->config + 0x100 + PCI_SRIOV_TOTAL_VF, s->sriov_vfs);
@@ -1155,6 +1266,18 @@ static void vmctl_exit(PCIDevice *pdev)
 static const Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("checkpoint-restore", VMCTLPCI, checkpoint_restore, false),
     DEFINE_PROP_BOOL("checkpoint", VMCTLPCI, checkpoint_enabled, false),
+    DEFINE_PROP_STRING("platform-name", VMCTLPCI, platform_name),
+    DEFINE_PROP_STRING("platform-hid", VMCTLPCI, platform_hid),
+    DEFINE_PROP_UINT32("platform-base", VMCTLPCI, platform_base, 0),
+    DEFINE_PROP_UINT32("platform-regions", VMCTLPCI, platform_regions, 0),
+    DEFINE_PROP_UINT32("smc0", VMCTLPCI, smc_ids[0], 0),
+    DEFINE_PROP_UINT32("smc1", VMCTLPCI, smc_ids[1], 0),
+    DEFINE_PROP_UINT32("smc2", VMCTLPCI, smc_ids[2], 0),
+    DEFINE_PROP_UINT32("smc3", VMCTLPCI, smc_ids[3], 0),
+    DEFINE_PROP_UINT32("smc4", VMCTLPCI, smc_ids[4], 0),
+    DEFINE_PROP_UINT32("smc5", VMCTLPCI, smc_ids[5], 0),
+    DEFINE_PROP_UINT32("smc6", VMCTLPCI, smc_ids[6], 0),
+    DEFINE_PROP_UINT32("smc7", VMCTLPCI, smc_ids[7], 0),
     DEFINE_PROP_STRING("library", VMCTLPCI, library),
     DEFINE_PROP_STRING("config", VMCTLPCI, config),
     DEFINE_PROP_BOOL("dma", VMCTLPCI, dma, false),
@@ -1166,6 +1289,7 @@ static const Property vmctl_properties[] = {
     DEFINE_PROP_BOOL("deferred-ready", VMCTLPCI, deferred_ready, false),
     DEFINE_PROP_BOOL("dynamic-vfs", VMCTLPCI, dynamic_vfs, false),
     DEFINE_PROP_UINT32("msix-vectors", VMCTLPCI, msix_vectors, 0),
+    DEFINE_PROP_UINT64("vf-msix-bar-min-size", VMCTLPCI, vf_msix_bar_min_size, 0),
 
     DEFINE_PROP_UINT32("pci-vendor-bytes", VMCTLPCI, pci_vendor_bytes, 0),
     DEFINE_PROP_UINT32("pci-vpd-bytes", VMCTLPCI, pci_vpd_bytes, 0),

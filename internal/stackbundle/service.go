@@ -475,10 +475,10 @@ func readBundleManifest(ctx context.Context, directory string, verify func(File)
 // Restore validates all chunks and conflicts before registering any resources.
 // All restored machines remain paused until the complete group has loaded.
 func (s Service) Restore(ctx context.Context, directory string) error {
-	return s.restoreDirectory(ctx, directory, false)
+	return s.restoreDirectory(ctx, directory, nil)
 }
 
-func (s Service) restoreDirectory(ctx context.Context, directory string, persistYAML bool) (resultErr error) {
+func (s Service) restoreDirectory(ctx context.Context, directory string, verifiedStaging *Bundle) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("stack bundle restore failed", resultErr)
@@ -488,9 +488,15 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 	if err != nil {
 		return err
 	}
-	b, err := Read(ctx, directory)
-	if err != nil {
-		return err
+	privateStaging := verifiedStaging != nil
+	var b Bundle
+	if privateStaging {
+		b = *verifiedStaging
+	} else {
+		b, err = Read(ctx, directory)
+		if err != nil {
+			return err
+		}
 	}
 	if b.Protection != nil {
 		return failure("snapshot requires a password", nil)
@@ -583,12 +589,12 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, persist
 		ids = append(ids, chunk.Spec.ID)
 	}
 	if s.WithClaims != nil {
-		return s.WithClaims(ctx, ids, func(ctx context.Context) error { return s.restore(ctx, directory, b, names, persistYAML) })
+		return s.WithClaims(ctx, ids, func(ctx context.Context) error { return s.restore(ctx, directory, b, names, privateStaging) })
 	}
-	return s.restore(ctx, directory, b, names, persistYAML)
+	return s.restore(ctx, directory, b, names, privateStaging)
 }
 
-func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string, persistYAML bool) (resultErr error) {
+func (s Service) restore(ctx context.Context, directory string, b Bundle, names []string, privateStaging bool) (resultErr error) {
 	bindings, err := checkpointPowerBindings(ctx, directory, b)
 	if err != nil {
 		return err
@@ -615,7 +621,7 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	slices.Sort(names)
 	if b.StackYAML != nil {
 		b.Stack.Source = filepath.Join(directory, "stack.yaml")
-		if persistYAML {
+		if privateStaging {
 			yamlDir, err := os.MkdirTemp(s.Store.Dir(), "stack-manifest-")
 			if err != nil {
 				return err
@@ -649,7 +655,7 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 	if err := s.Store.UpsertStackRegistration(ctx, b.Stack); err != nil {
 		return err
 	}
-	if persistYAML && b.StackYAML != nil {
+	if privateStaging && b.StackYAML != nil {
 		delete(unregistered, filepath.Dir(b.Stack.Source))
 	}
 	// Retain partial restores under the stack registration for normal stack down
@@ -680,6 +686,23 @@ func (s Service) restore(ctx context.Context, directory string, b Bundle, names 
 			target := filepath.Join(dir, key)
 			if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 				return err
+			}
+			// Protected restore owns these verified, already fsynced regular
+			// files. Install them directly unless machines is a separate mount.
+			if privateStaging {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				err := unix.Renameat2(unix.AT_FDCWD, filepath.Join(directory, file.Path), unix.AT_FDCWD, target, unix.RENAME_NOREPLACE)
+				if err == nil {
+					if err := syncDir(filepath.Dir(target)); err != nil {
+						return err
+					}
+					continue
+				}
+				if !errors.Is(err, unix.EXDEV) {
+					return err
+				}
 			}
 			if err := copyChunk(ctx, root, file, target); err != nil {
 				return err

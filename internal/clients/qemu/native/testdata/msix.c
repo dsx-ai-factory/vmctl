@@ -214,12 +214,16 @@ int main(void)
     const unsigned vectors[] = {1, 64, 128, 129, 228, 256, 2048};
     for (unsigned i = 0; i < ARRAY_SIZE(vectors); i++) {
         uint64_t pba = vmctl_vf_msix_pba_offset(vectors[i]);
-        uint64_t size = vmctl_vf_msix_bar_size(vectors[i]);
+        uint64_t size = vmctl_vf_msix_bar_size(vectors[i], 0);
         assert(pba >= vectors[i] * PCI_MSIX_ENTRY_SIZE);
         assert((pba & 7) == 0);
         assert(pba + ((vectors[i] + 63) / 64) * 8 <= size);
         assert(size >= 4096 && (size & (size - 1)) == 0);
     }
+
+    assert(vmctl_vf_msix_bar_size(228, 0) == 4096);
+    assert(vmctl_vf_msix_bar_size(228, 64 * 1024) == 64 * 1024);
+    assert(vmctl_vf_msix_bar_size(2048, 4096) == 64 * 1024);
 
     VMCTLPCI device = {0}, previous = {0};
     uint8_t config[PCI_CONFIG_SPACE_SIZE] = {0};

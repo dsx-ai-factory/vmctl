@@ -268,7 +268,12 @@ func (w *countWriter) Write(p []byte) (int, error) {
 
 // Unprotect authenticates the complete stream and validates all original asset
 // hashes before publishing plaintext. Failed decryptions leave no partial output.
-func Unprotect(ctx context.Context, directory, output, password string) (resultErr error) {
+func Unprotect(ctx context.Context, directory, output, password string) error {
+	var verified Bundle
+	return unprotect(ctx, directory, output, password, &verified)
+}
+
+func unprotect(ctx context.Context, directory, output, password string, verified *Bundle) (resultErr error) {
 	defer func() {
 		if resultErr != nil {
 			resultErr = failure("snapshot decryption failed", resultErr)
@@ -331,6 +336,9 @@ func Unprotect(ctx context.Context, directory, output, password string) (resultE
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
 	archive := tar.NewReader(compressed)
+	// Fresh captures put the manifest last. Record the bytes extracted so
+	// manifests in either position can be checked after stream authentication.
+	extracted := make(map[string]File)
 	for {
 		h, err := archive.Next()
 		if err == io.EOF {
@@ -342,9 +350,11 @@ func Unprotect(ctx context.Context, directory, output, password string) (resultE
 		if h.Typeflag != tar.TypeReg || !filepath.IsLocal(h.Name) || filepath.ToSlash(filepath.Clean(h.Name)) != h.Name {
 			return failure("encrypted snapshot contains an invalid asset path or type", nil)
 		}
-		if err := extractProtectedFile(ctx, staging, h, archive); err != nil {
+		hash := sha256.New()
+		if err := extractProtectedFile(ctx, staging, h, io.TeeReader(archive, hash)); err != nil {
 			return err
 		}
+		extracted[h.Name] = File{Path: h.Name, Size: h.Size, SHA256: hex.EncodeToString(hash.Sum(nil))}
 	}
 	// tar EOF is not age EOF. Consume the compression footer and final age tag,
 	// rejecting hidden trailing archive content and truncated authentication tags.
@@ -363,7 +373,12 @@ func Unprotect(ctx context.Context, directory, output, password string) (resultE
 	if ciphertextCount.n != envelope.Protection.Payload.Size || hex.EncodeToString(ciphertextHash.Sum(nil)) != envelope.Protection.Payload.SHA256 {
 		return failure("protected snapshot checksum or size does not match", nil)
 	}
-	plain, err := Read(ctx, staging)
+	plain, err := readBundleManifest(ctx, staging, func(expected File) error {
+		if actual, ok := extracted[expected.Path]; !ok || actual != expected {
+			return failure("bundle chunk checksum or size does not match", fmt.Errorf("%s", expected.Path))
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
@@ -373,7 +388,11 @@ func Unprotect(ctx context.Context, directory, output, password string) (resultE
 	if err := unix.Renameat2(unix.AT_FDCWD, staging, unix.AT_FDCWD, output, unix.RENAME_NOREPLACE); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(output))
+	if err := syncDir(filepath.Dir(output)); err != nil {
+		return err
+	}
+	*verified = plain
+	return nil
 }
 
 func extractProtectedFile(ctx context.Context, staging string, h *tar.Header, r io.Reader) (resultErr error) {
@@ -432,8 +451,9 @@ func (s Service) RestoreProtected(ctx context.Context, directory, password strin
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.RemoveAll(staging)) }()
 	plain := filepath.Join(staging, "plain")
-	if err := Unprotect(ctx, directory, plain, password); err != nil {
+	var verified Bundle
+	if err := unprotect(ctx, directory, plain, password, &verified); err != nil {
 		return err
 	}
-	return s.restoreDirectory(ctx, plain, true)
+	return s.restoreDirectory(ctx, plain, &verified)
 }

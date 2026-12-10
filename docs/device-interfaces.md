@@ -57,6 +57,7 @@ func main() {
 | `INTx(level)` | Register the optional interrupt-level callback. |
 | `MSIX(vectors, pending)` | Declare up to 64 MSI-X vectors and their notification callback. |
 | `MSIXWords(vectors, pending)` | Declare up to 2048 MSI-X vectors with a callback per 64-vector word. |
+| `MSIXWordsWithOptions(vectors, pending, options)` | Declare MSI-X with an optional minimum VF aperture. |
 | `NoInterrupts()` | Declare a PCI function with neither INTx nor MSI-X. |
 | `EnableDMA()` | Opt this port into `Host().Memory()` guest-memory access. |
 | `UseFilesystem()` | Set the device-level `filesystem: true` manifest declaration. |
@@ -300,6 +301,14 @@ check them when the guest enables MSI-X, without requiring another device event.
 receives a zero-based word index, consumes notifications only for that word,
 and returns a 64-bit mask. The frontend polls each declared word; unused bits
 in the last word are masked by the SDK.
+
+An SR-IOV device can use `setup.MSIXWordsWithOptions(vectorCount, pendingWord,
+native.MSIXOptions{MinVFBarSize: 64 << 10})` to request a VF MSI-X aperture of at
+least 64 KiB. Use the same declaration for the PF and its VFs. The minimum is
+specified in bytes and must be a power of two between 4 KiB and 1 GiB. A zero
+minimum uses the frontend's existing sizing. The PF aperture and the table and
+pending-bit offsets are unaffected. A nonzero minimum requires a frontend
+that supports `vf-msix-bar-min-size`.
 
 MSI-X reserves BAR5, so model BARs must fit BAR0 through BAR4. Declaring INTx
 and MSI-X together is an error. The existing INTx default is unchanged for
@@ -545,3 +554,25 @@ does not retry it.
 Reset and close cancel queued or in-flight replies. These cases do not report
 delivery failure to the model, so requester timeouts and retries must handle
 missing replies.
+
+## Arm ACPI companion and firmware calls
+
+On the Arm `virt` machine, a PCI attachment can also expose its BAR0 registers
+at a fixed guest physical address. Call `Setup.ArmPlatform` during setup and
+declare the BAR and its read/write callbacks normally. The ACPI companion's
+`_HID` identifies the platform driver, its `_UID` is the MMIO base, and its
+`_CRS` lists the requested number of equal, consecutive memory resources.
+Both mappings access the same model. Companions appear under `\_SB.VMCT`.
+Choose a unique name within that scope and an unused MMIO range for each
+companion on the machine.
+
+For example, a 16 KiB BAR0 with `Regions: 4` presents four 4 KiB resources.
+An attachment can additionally declare up to eight distinct SiP or OEM SMCCC
+function IDs. Arm KVM forwards those functions to the owning attachment.
+The synchronous handler receives the function number and x1–x7 and supplies
+x0–x3. For a declared call to a closed model or one gated for checkpointing,
+the guest receives `SMCCC_RET_NOT_SUPPORTED` in x0 and zero in x1–x3.
+Device-specific return values, reset state and peer notifications belong in
+the device model. An empty function list takes a nil handler and supports
+MMIO-only operation. Firmware forwarding requires a host kernel supporting
+`KVM_ARM_VM_SMCCC_FILTER` and KVM acceleration.

@@ -24,6 +24,7 @@ type SetupFunc func(*Setup) error
 // Attach freezes registration and returns immediately. QEMU subsequently owns
 // callback dispatch; setup and handlers must never block its execution thread.
 type Setup struct {
+	smc              func(uint32, [7]uint64) [4]uint64
 	i2c              device.I2CHandler
 	checkpointer     device.Checkpointer
 	parameters       map[string]string
@@ -212,9 +213,23 @@ func (s *Setup) MSIX(vectors uint32, pending func() uint64) error {
 	return nil
 }
 
+// MSIXOptions controls the PCI frontend's MSI-X layout.
+type MSIXOptions struct {
+	// MinVFBarSize is the minimum VF MSI-X aperture in bytes. Use a power
+	// of two between 4 KiB and 1 GiB. Zero uses the frontend default.
+	MinVFBarSize uint64
+}
+
 // MSIXWords declares up to 2048 vectors. Each callback consumes one 64-vector
 // pending word; word 0 contains vectors 0..63. The frontend polls words in order.
 func (s *Setup) MSIXWords(vectors uint32, pending func(uint32) uint64) error {
+	return s.MSIXWordsWithOptions(vectors, pending, MSIXOptions{})
+}
+
+// MSIXWordsWithOptions declares MSI-X vectors, a pending-word callback, and
+// layout options. An SR-IOV device must use the same options in its PF and VF
+// declarations. The frontend leaves the PF aperture and MSI-X offsets unchanged.
+func (s *Setup) MSIXWordsWithOptions(vectors uint32, pending func(uint32) uint64, options MSIXOptions) error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
@@ -229,6 +244,7 @@ func (s *Setup) MSIXWords(vectors uint32, pending func(uint32) uint64) error {
 	}
 	s.layout.NoINTx = true
 	s.layout.MSIXVectors, s.msix = vectors, pending
+	s.layout.VFMSIXBARMinSize = options.MinVFBarSize
 	return nil
 }
 
@@ -496,6 +512,11 @@ func (m *attachedModel) Close() error {
 func (m *attachedModel) description() device.PCIInterface {
 	d := m.layout
 	d.BARs = slices.Clone(d.BARs)
+	if d.Platform != nil {
+		platform := *d.Platform
+		platform.Functions = slices.Clone(platform.Functions)
+		d.Platform = &platform
+	}
 	if d.SRIOV != nil {
 		value := *d.SRIOV
 		d.SRIOV = &value
