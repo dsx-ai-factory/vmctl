@@ -6,6 +6,9 @@ The receive path covers packet-buffer mode with RX DMA disabled. A parked
 receiver must arm the RX buffer before clearing packet done to acknowledge
 the sender. Raw byte-mode receive and inactive timeout recovery are outside
 the scope of this patch.
+A reset also returns the controller's global control and clock divider
+registers to their defaults, so firmware that uses the legacy register layout
+works after a guest that selected the new one.
 
 --- a/hw/i2c/aspeed_i2c.c
 +++ b/hw/i2c/aspeed_i2c.c
@@ -106,7 +109,17 @@ the scope of this patch.
          break;
      case A_I2CS_DMA_LEN_STS:
          bus->regs[R_I2CS_DMA_LEN_STS] = 0;
-@@ -1370,6 +1367,48 @@
+@@ -1163,6 +1157,9 @@
+     AspeedI2CState *s = ASPEED_I2C(obj);
+ 
+     s->intr_status = 0;
++    /* A SoC reset returns the controller to its default register layout. */
++    s->ctrl_global = 0;
++    s->new_clk_divider = 0;
+ }
+ 
+ static void aspeed_i2c_instance_init(Object *obj)
+@@ -1370,6 +1370,48 @@
      dc->desc = "Aspeed I2C Controller";
  }
  
@@ -155,7 +168,7 @@ the scope of this patch.
  static int aspeed_i2c_bus_new_slave_event(AspeedI2CBus *bus,
                                            enum i2c_event event)
  {
-@@ -1377,6 +1416,12 @@
+@@ -1377,6 +1419,12 @@
  
      switch (event) {
      case I2C_START_SEND_ASYNC:
@@ -168,7 +181,7 @@ the scope of this patch.
          if (!SHARED_ARRAY_FIELD_EX32(bus->regs, R_I2CS_CMD, RX_DMA_EN)) {
              qemu_log_mask(LOG_GUEST_ERROR,
                            "%s: Slave mode RX DMA is not enabled\n", __func__);
-@@ -1392,10 +1437,12 @@
+@@ -1392,10 +1440,12 @@
          break;
      case I2C_FINISH:
          ARRAY_FIELD_DP32(bus->regs, I2CS_INTR_STS, PKT_CMD_DONE, 1);
@@ -183,7 +196,7 @@ the scope of this patch.
          break;
      default:
          qemu_log_mask(LOG_UNIMP, "%s: i2c event %d unimplemented\n",
-@@ -1450,6 +1497,24 @@
+@@ -1450,6 +1500,24 @@
  
  static void aspeed_i2c_bus_new_slave_send_async(AspeedI2CBus *bus, uint8_t data)
  {
@@ -208,7 +221,7 @@ the scope of this patch.
      assert(address_space_write(&bus->controller->dram_as,
                                 bus->dma_dram_offset,
                                 MEMTXATTRS_UNSPECIFIED, &data, 1) == MEMTX_OK);
-@@ -1487,6 +1552,7 @@
+@@ -1487,6 +1555,7 @@
      dc->desc = "Aspeed I2C Bus Slave";
  
      sc->event = aspeed_i2c_bus_slave_event;
@@ -232,7 +245,7 @@ the scope of this patch.
     'ast2700-smc-test']
 --- /dev/null
 +++ b/tests/qtest/aspeed_i2c-target-test.c
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,108 @@
 +/*
 + * AST2600 multi-address target reception using the QEMU I2C echo device.
 + * SPDX-License-Identifier: GPL-2.0-or-later
@@ -309,11 +322,35 @@ the scope of this patch.
 +    qtest_quit(s);
 +}
 +
++/*
++ * Firmware that drives the legacy register layout must find it after a
++ * reset, whatever layout the previous boot selected.
++ */
++static void test_reset_restores_register_layout(void)
++{
++    QTestState *s = qtest_init("-machine ast2600-evb");
++
++    qtest_writel(s, GLOBAL + 0xc, 6);
++    qtest_writel(s, GLOBAL + 0x10, 0x1234);
++    g_assert_cmphex(qtest_readl(s, GLOBAL + 0xc), ==, 6);
++    g_assert_cmphex(qtest_readl(s, GLOBAL + 0x10), ==, 0x1234);
++    qtest_system_reset(s);
++    g_assert_cmphex(qtest_readl(s, GLOBAL + 0xc), ==, 0);
++    /* The clock divider is readable in the new layout only. */
++    qtest_writel(s, GLOBAL + 0xc, 4);
++    g_assert_cmphex(qtest_readl(s, GLOBAL + 0x10), ==, 0);
++    qtest_quit(s);
++}
++
 +int main(int argc, char **argv)
 +{
 +    g_test_init(&argc, &argv, NULL);
 +    if (qtest_has_device("i2c-echo") && qtest_has_machine("ast2600-evb")) {
 +        qtest_add_func("/aspeed/i2c/slot3-packet-receive", test_slot3_receive);
++    }
++    if (qtest_has_machine("ast2600-evb")) {
++        qtest_add_func("/aspeed/i2c/reset-register-layout",
++                       test_reset_restores_register_layout);
 +    }
 +    return g_test_run();
 +}

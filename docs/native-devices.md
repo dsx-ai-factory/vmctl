@@ -331,6 +331,10 @@ buffer before clearing packet-done to acknowledge the sender. Clearing it first
 can leave the transfer waiting. Raw byte-mode receive is outside this patch's
 coverage.
 
+A guest reset returns the AST2600 I²C controller to its default (legacy)
+register layout, so boot firmware that drives the legacy layout can use the bus
+after an operating system that selected the new one.
+
 ### Building a custom frontend for development
 
 Run `python3 internal/clients/qemu/native/test_build.py` to check release

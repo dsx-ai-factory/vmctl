@@ -33,6 +33,16 @@ support contract.
   10 seconds, so with default settings it now fires after 40 seconds instead
   of 30.
 
+### Fixed
+
+- A guest reset returns the native AST2600 I²C controller's global control and
+  clock divider registers to their defaults. Before, a guest that selected the
+  new register layout left it selected across a reboot, and boot firmware that
+  drives the legacy layout could not use the bus: the BlueField-3 BMC boot
+  loader could not read its MAC address from the board EEPROM after a warm
+  reboot. The embedded patch changes the runtime build ID. Hosts rebuild native
+  QEMU on their next `vm host setup --apply --native-devices`.
+
 ## [0.1.0-alpha.1]
 
 First vmctl core alpha for evaluation. See the [user guides](docs/user/index.md)
