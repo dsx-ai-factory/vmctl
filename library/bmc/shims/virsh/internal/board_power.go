@@ -5,11 +5,13 @@ package virsh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 	"unsafe"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,6 +36,9 @@ var (
 	boardPollInterval = 50 * time.Millisecond
 )
 
+// boardFlock takes the transaction lock. A variable for tests.
+var boardFlock = unix.Flock
+
 // boardRegister is the controller's 32-bit command and status register. A
 // store submits a command; a load returns the device's status, not the value
 // stored.
@@ -52,28 +57,51 @@ func (r mappedBoardRegister) store(command uint32) { *r.word = command }
 // runBoardCommand writes one command to the board power controller and waits
 // for the device to acknowledge it. It does not use the vm daemon's BMC
 // protocol: the device holds the power handles of the board's machines.
-func runBoardCommand(ctx context.Context, command uint32) error {
+func runBoardCommand(ctx context.Context, command uint32) (resultErr error) {
 	// Serialize the off/on transaction across shim invocations.
-	lock, err := os.OpenFile(boardLockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- fixed lock path in the BMC container; a variable only for tests
+	unlock, err := lockBoardPower()
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fmt.Errorf("board power cycle busy: %w", err)
-	}
+	defer func() { resultErr = errors.Join(resultErr, unlock()) }()
 	bar, err := os.OpenFile(boardRegisterPath, os.O_RDWR|unix.O_SYNC, 0) // #nosec G304 -- fixed register path in the BMC container; a variable only for tests
 	if err != nil {
 		return err
 	}
-	defer bar.Close()
+	defer func() { resultErr = errors.Join(resultErr, bar.Close()) }()
 	page, err := unix.Mmap(int(bar.Fd()), 0, 4096, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = unix.Munmap(page) }()
+	defer func() { resultErr = errors.Join(resultErr, unix.Munmap(page)) }()
 	word := (*uint32)(unsafe.Pointer(&page[0])) // #nosec G103 -- first word of the page-aligned 4096-byte mapping made above
 	return submitBoardCommand(ctx, mappedBoardRegister{word: word}, command)
+}
+
+// lockBoardPower takes the transaction lock without waiting and returns its
+// release. Only a lock that another invocation holds reads "board power cycle
+// busy"; any other failure names the lock path and keeps its cause, so that
+// a broken lock is not mistaken for a command in flight.
+func lockBoardPower() (func() error, error) {
+	file, err := os.OpenFile(boardLockPath, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- fixed lock path in the BMC container; a variable only for tests
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "board power lock cannot be opened",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: boardLockPath}}, Cause: err}
+	}
+	if err := boardFlock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, errors.Join(fmt.Errorf("board power cycle busy: %w", err), file.Close())
+		}
+		return nil, errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "board power lock cannot be taken",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: boardLockPath}}, Cause: err}, file.Close())
+	}
+	return func() error {
+		if err := errors.Join(unix.Flock(int(file.Fd()), unix.LOCK_UN), file.Close()); err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "board power lock cannot be released",
+				Fields: []diagnostic.Field{{Label: "expected path", Value: boardLockPath}}, Cause: err}
+		}
+		return nil
+	}, nil
 }
 
 // submitBoardCommand stores command unless the device is busy, then polls

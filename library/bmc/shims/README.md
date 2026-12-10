@@ -103,7 +103,9 @@ While the device reports busy (3) the shim waits; any other status than the
 expected one fails the command with that status. It refuses to write while the
 device is busy with an earlier operation. A lock file,
 `/var/lib/vm-bmc-virsh/board-power.lock`, admits one board command at a time:
-a second invocation fails at once with `board power cycle busy`. The device
+a second invocation fails at once with `board power cycle busy`. Only a lock
+that another invocation holds reads that way; a lock that cannot be opened,
+taken or released is reported with the lock's path and the cause. The device
 owns both halves of a cycle, so a shim that exits early does not leave the
 board off. Without the device the commands fail because the register is
 absent; every other command is unaffected.

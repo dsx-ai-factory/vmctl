@@ -217,6 +217,35 @@ func TestBoardCommandsAreSerializedAcrossInvocations(t *testing.T) {
 	}
 }
 
+// Only a held lock is contention. A lock that cannot be taken for another
+// reason names the lock and keeps its cause, and writes no command.
+func TestBoardLockFailureIsNotReportedAsBusy(t *testing.T) {
+	register := boardFiles(t, 1)
+	oldFlock := boardFlock
+	boardFlock = func(int, int) error { return unix.ENOLCK }
+	t.Cleanup(func() { boardFlock = oldFlock })
+	err := runBoardCommand(t.Context(), boardCycle)
+	if err == nil || strings.Contains(err.Error(), "busy") || !errors.Is(err, unix.ENOLCK) {
+		t.Fatalf("error = %v, want a lock failure that wraps ENOLCK and is not contention", err)
+	}
+	if !strings.Contains(err.Error(), "board power lock cannot be taken") || !strings.Contains(err.Error(), boardLockPath) {
+		t.Fatalf("error = %v, want the lock path named", err)
+	}
+	if got := boardFileWord(t, register); got != 1 {
+		t.Fatalf("register = %d: a command was written without the lock", got)
+	}
+}
+
+// A lock path that cannot be opened is reported as such, with its cause.
+func TestBoardLockThatCannotBeOpenedNamesItsPath(t *testing.T) {
+	boardFiles(t, 1)
+	boardLockPath = filepath.Join(t.TempDir(), "absent", "board-power.lock")
+	err := runBoardCommand(t.Context(), boardCycle)
+	if err == nil || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "board power lock cannot be opened") {
+		t.Fatalf("error = %v, want an unopened lock that wraps the cause", err)
+	}
+}
+
 func TestBoardCommandFailsWithoutTheDevice(t *testing.T) {
 	boardFiles(t, 1)
 	boardRegisterPath = filepath.Join(t.TempDir(), "absent")
