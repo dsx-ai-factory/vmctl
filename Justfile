@@ -300,7 +300,7 @@ check-release-packaging:
 [group("check")]
 check-ci: actionlint check-fmt check-repository test-examples test check-static
 
-# Verify MIT SPDX headers on first-party source and documentation.
+# Verify MIT license metadata for every tracked file.
 [group("check")]
 check-license:
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"

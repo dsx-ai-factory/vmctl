@@ -16,13 +16,20 @@ import (
 	"github.com/NVIDIA/vmctl/internal/subprocess"
 )
 
-func TestBuildIDChangesWithAST2600Patch(t *testing.T) {
-	original := ast2600I2CPatch
-	t.Cleanup(func() { ast2600I2CPatch = original })
-	before := (Builder{}).BuildID()
-	ast2600I2CPatch += "\nchanged patch contents\n"
-	if (Builder{}).BuildID() == before {
-		t.Fatal("changing the AST2600 patch reused the native runtime build ID")
+func TestBuildIDChangesWithAST2600I2CInputs(t *testing.T) {
+	for name, input := range map[string]*string{
+		"transformation":  &prepareAST2600I2C,
+		"regression test": &ast2600I2CTest,
+	} {
+		t.Run(name, func(t *testing.T) {
+			original := *input
+			t.Cleanup(func() { *input = original })
+			before := (Builder{}).BuildID()
+			*input += "\nchanged I2C build input\n"
+			if (Builder{}).BuildID() == before {
+				t.Fatal("changing an AST2600 I2C build input reused the native runtime build ID")
+			}
+		})
 	}
 }
 
@@ -44,7 +51,7 @@ func TestBuildUsesEmbeddedSourcesAndCleansUpOnFailure(t *testing.T) {
 				t.Fatalf("build invocation = %#v", spec)
 			}
 			sourceDir = filepath.Dir(spec.Arguments[0])
-			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c", "ast2600-i2c.patch", "arm-platform.h", "arm-smc.inc", "arm-aml.inc", "prepare-arm.py"} {
+			for _, name := range []string{"prepare.sh", "build.sh", "vmctl-pci.c", "prepare-ast2600-i2c.py", "ast2600-i2c-target-test.inc", "arm-platform.h", "arm-smc.inc", "arm-aml.inc", "prepare-arm.py"} {
 				if data, err := os.ReadFile(filepath.Join(sourceDir, name)); err != nil || len(data) == 0 {
 					t.Fatalf("embedded %s = %d bytes, %v", name, len(data), err)
 				}

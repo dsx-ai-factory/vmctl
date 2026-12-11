@@ -16,13 +16,16 @@ class BuildTests(unittest.TestCase):
             root = Path(directory)
             recipe = root / 'recipe'
             shutil.copytree(ROOT / 'bmc-mock', recipe)
+            (recipe / 'prepare-source.py').write_text(
+                'import sys\nfrom pathlib import Path\n'
+                'assert (Path(sys.argv[1]) / "crates/bmc-mock/Dockerfile").is_file()\n'
+                '(Path(sys.argv[1]) / "prepared").touch()\n')
             (recipe / 'source.env').write_text('BMC_MOCK_UPSTREAM_COMMIT=test\nBMC_MOCK_UPSTREAM_ARCHIVE_URL=https://unused.invalid/source\nBMC_MOCK_UPSTREAM_ARCHIVE_SHA256=test\n')
             commands = {
                 'curl': 'import sys\nfrom pathlib import Path\nPath(sys.argv[sys.argv.index("--output")+1]).touch()',
                 'sha256sum': 'import sys\nsys.stdin.read()',
-                'patch': 'import sys\nsys.stdin.read()',
                 'tar': 'import sys\nfrom pathlib import Path\np=Path(sys.argv[sys.argv.index("-C")+1])/"infra-controller-test/crates/bmc-mock/Dockerfile"\np.parent.mkdir(parents=True)\np.touch()',
-                'docker': 'import os,sys,json\nwith open(os.environ["CALL_LOG"],"a") as f: f.write(json.dumps(sys.argv[1:])+"\\n")\nif os.environ.get("FAIL_BUILD") and sys.argv[1]=="buildx": sys.exit(1)',
+                'docker': 'import os,sys,json\nfrom pathlib import Path\nif sys.argv[1] in ("build", "buildx"): assert (Path(sys.argv[-1]) / "prepared").is_file()\nwith open(os.environ["CALL_LOG"],"a") as f: f.write(json.dumps(sys.argv[1:])+"\\n")\nif os.environ.get("FAIL_BUILD") and sys.argv[1]=="buildx": sys.exit(1)',
             }
             commands['podman'] = commands['docker'].replace('=="buildx"', 'in ("buildx", "build")')
             for name, code in commands.items():

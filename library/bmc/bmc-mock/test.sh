@@ -7,7 +7,7 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$script_dir/source.env"
 
-for command_name in cargo curl patch sha256sum tar; do
+for command_name in cargo curl python3 sha256sum tar; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is unavailable: $command_name" >&2
     exit 1
@@ -31,16 +31,7 @@ printf '%s  %s\n' "$BMC_MOCK_UPSTREAM_ARCHIVE_SHA256" "$archive" | \
 tar -xzf "$archive" -C "$work_dir"
 
 source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
-for patch_file in \
-  persistent-libvirt-boot-order.patch \
-  once-libvirt-boot-override.patch \
-  dpu-config-media.patch \
-  boot-once-virtual-media.patch \
-  hpe-warm-reset.patch \
-  virtual-media-import-watchdog.patch; do
-  patch --batch --fuzz=0 --directory "$source_dir" -p1 \
-    <"$script_dir/$patch_file"
-done
+python3 "$script_dir/prepare-source.py" "$source_dir"
 # Compile the library-owned behavior regressions inside the upstream crate so
 # they can exercise its private backend without changing production exports.
 cat "$script_dir/tests/contracts.rs" "$script_dir/tests/media_import.rs" \
