@@ -13,6 +13,14 @@ import (
 	"github.com/NVIDIA/vmctl/internal/identifier"
 )
 
+type ActiveDevicePowerConflict struct {
+	Operation domain.PowerOperation
+	Problem   *diagnostic.Error
+}
+
+func (e *ActiveDevicePowerConflict) Error() string { return e.Problem.Error() }
+func (e *ActiveDevicePowerConflict) Unwrap() error { return e.Problem }
+
 // EnsureDeviceOn rechecks scoped authority under the same machine claim used
 // by start, shutdown, restart and removal. The caller also holds its stack claim.
 func (s MachineService) EnsureDeviceOn(ctx context.Context, target string, authorize func(context.Context) error) (domain.Machine, error) {
@@ -30,9 +38,9 @@ func (s MachineService) EnsureDeviceOn(ctx context.Context, target string, autho
 		if pending, ok := s.store.(interface {
 			ActivePowerOperation(context.Context, string) (domain.PowerOperation, error)
 		}); ok {
-			_, err := pending.ActivePowerOperation(ctx, id)
+			active, err := pending.ActivePowerOperation(ctx, id)
 			if err == nil {
-				return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power request conflicts with an active management operation"}
+				return domain.Machine{}, &ActiveDevicePowerConflict{active, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power request conflicts with an active management operation"}}
 			}
 			if !errors.Is(err, identifier.ErrNotFound) {
 				return domain.Machine{}, err
@@ -71,19 +79,19 @@ func (s MachineService) UseDeviceMachine(ctx context.Context, target string, aut
 			return domain.Machine{}, err
 		}
 		if action == "reset" || action == "power_off" {
-			if machine.BootIntent != nil || machine.Runtime != nil && machine.Runtime.Phase != domain.RuntimeRunning {
-				return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power control conflicts with a machine transition", Fields: []diagnostic.Field{{Label: "operation", Value: action}}}
-			}
 			if pending, ok := s.store.(interface {
 				ActivePowerOperation(context.Context, string) (domain.PowerOperation, error)
 			}); ok {
-				_, err := pending.ActivePowerOperation(ctx, id)
+				active, err := pending.ActivePowerOperation(ctx, id)
 				if err == nil {
-					return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power control conflicts with an active management operation", Fields: []diagnostic.Field{{Label: "operation", Value: action}}}
+					return domain.Machine{}, &ActiveDevicePowerConflict{active, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power control conflicts with an active management operation", Fields: []diagnostic.Field{{Label: "operation", Value: action}}}}
 				}
 				if !errors.Is(err, identifier.ErrNotFound) {
 					return domain.Machine{}, err
 				}
+			}
+			if machine.BootIntent != nil || machine.Runtime != nil && machine.Runtime.Phase != domain.RuntimeRunning {
+				return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power control conflicts with a machine transition", Fields: []diagnostic.Field{{Label: "operation", Value: action}}}
 			}
 			if action == "power_off" {
 				if machine.State == domain.MachineStopped && machine.Runtime == nil {

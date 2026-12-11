@@ -13,7 +13,11 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
+	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/pkg/device"
 )
@@ -21,6 +25,120 @@ import (
 type controlExecutor struct {
 	devicePowerFunc
 	run func(context.Context, string, func(context.Context) error) (device.ChipState, io.ReadWriteCloser, error)
+}
+
+func TestDevicePowerWaitsForActiveOperation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		action    domain.PowerAction
+		cancel    bool
+		wantCalls int
+	}{
+		{"join on", domain.PowerActionOn, false, 0},
+		{"wait for restart", domain.PowerActionForceRestart, false, 1},
+		{"cancel while waiting", domain.PowerActionForceRestart, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store, _ := nativeStore(t)
+			calls := 0
+			server, config, _ := deviceTestServer(t, store, func(ctx context.Context, _, _ string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) error {
+				calls++
+				if _, err := store.ActivePowerOperation(ctx, "chip"); !errors.Is(err, identifier.ErrNotFound) {
+					return fmt.Errorf("executor ran before the previous command finished: %v", err)
+				}
+				return authorize(ctx)
+			})
+			scope, err := server.attachDevice(t.Context(), config.Attachment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now()
+			op := domain.PowerOperation{ID: "active", SourceBMCMachineID: "host", TargetMachineID: "chip", Action: tc.action, Status: domain.PowerOperationRunning, CreatedAt: now, UpdatedAt: now}
+			if err := store.AddPowerOperation(t.Context(), op); err != nil {
+				t.Fatal(err)
+			}
+			checked := make(chan struct{}, 1)
+			server.devices.open = func(string, vmdconfig.VMDConfig) (*state.Store, func() error, error) {
+				return store, func() error {
+					select {
+					case checked <- struct{}{}:
+					default:
+					}
+					return nil
+				}, nil
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- server.ensureDeviceOn(ctx, scope, "chip") }()
+			select {
+			case <-checked:
+			case <-time.After(time.Second):
+				t.Fatal("request did not check active operation")
+			}
+			if tc.cancel {
+				cancel()
+			} else if err := store.CompletePowerOperation(ctx, op.ID, now.Format(time.RFC3339Nano)); err != nil {
+				t.Fatal(err)
+			}
+			err = <-done
+			if tc.cancel && !errors.Is(err, context.Canceled) || !tc.cancel && err != nil || calls != tc.wantCalls {
+				t.Fatalf("calls=%d error=%v", calls, err)
+			}
+		})
+	}
+}
+
+func TestDevicePowerLeavesBMCAdmissionAvailable(t *testing.T) {
+	store, _ := nativeStore(t)
+	var broker *PowerBroker
+	server, config, _ := deviceTestServer(t, store, func(ctx context.Context, _, target string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		admission, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		release, err := broker.acquireTarget(admission, target)
+		if err == nil {
+			release()
+		}
+		return err
+	})
+	broker = server.Power.(*PowerService).Broker.(*PowerBroker)
+	scope, err := server.attachDevice(t.Context(), config.Attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.ensureDeviceOn(t.Context(), scope, "chip"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDevicePowerJoinsOperationAdmittedDuringHandoff(t *testing.T) {
+	store, _ := nativeStore(t)
+	calls := 0
+	server, config, _ := deviceTestServer(t, store, func(ctx context.Context, _, target string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		calls++
+		now := time.Now()
+		op := domain.PowerOperation{ID: "joined", SourceBMCMachineID: "host", TargetMachineID: target, Action: domain.PowerActionOn, Status: domain.PowerOperationRunning, CreatedAt: now, UpdatedAt: now}
+		if err := store.AddPowerOperation(ctx, op); err != nil {
+			return err
+		}
+		if err := store.CompletePowerOperation(ctx, op.ID, now.Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		return &lifecycle.ActiveDevicePowerConflict{Operation: op, Problem: &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "active management operation"}}
+	})
+	scope, err := server.attachDevice(t.Context(), config.Attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.ensureDeviceOn(t.Context(), scope, "chip"); err != nil || calls != 1 {
+		t.Fatalf("calls=%d error=%v", calls, err)
+	}
 }
 
 func (e controlExecutor) ControlDevice(ctx context.Context, _, target, action string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) (device.ChipState, io.ReadWriteCloser, error) {
