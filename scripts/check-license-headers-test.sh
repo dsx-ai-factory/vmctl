@@ -13,7 +13,6 @@ copyright='SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFIL
 license='SPDX-License-Identifier: MIT'
 cp "$script_dir/../LICENSE" "$fixture/"
 printf '%s\n' 'This project is currently not accepting contributions.' > "$fixture/CONTRIBUTING.md"
-printf '%s\n%s\n' "$copyright" "$license" > "$fixture/CONTRIBUTING.md.license"
 printf '# %s\n# %s\n' "$copyright" "$license" > "$fixture/packaging/apparmor/usr.local.bin.vm"
 config="$fixture/library/network/tor/frr.conf"
 
@@ -32,6 +31,21 @@ assert_rejected() {
     exit 1
   fi
 }
+
+mkdir -p "$fixture/docs" "$fixture/integration/tests/example" \
+  "$fixture/internal/installermedia/testdata"
+printf '\211PNG\r\n\032\n' > "$fixture/docs/diagram.png"
+printf 'module example.invalid/test\n' > "$fixture/go.mod"
+printf 'version = 1\n' > "$fixture/docs/uv.lock"
+printf 'launcher\n' > "$fixture/integration/tests/example/l1-topology"
+printf '4d5a\n' > "$fixture/internal/installermedia/testdata/installer.efi.hex"
+bash "$fixture/scripts/check-license-headers.sh"
+printf 'SPDX-License-Identifier: GPL-2.0-or-later\n' >> "$fixture/go.mod"
+assert_rejected 'conflicting SPDX metadata on a module manifest' go.mod
+printf 'module example.invalid/test\n' > "$fixture/go.mod"
+printf 'int main(void) { return 0; }\n' > "$fixture/internal/installermedia/testdata/helper.c"
+assert_rejected 'source code in a test-data directory without a header' internal/installermedia/testdata/helper.c
+rm "$fixture/internal/installermedia/testdata/helper.c"
 
 printf '! %s\n' "$copyright" > "$config"
 assert_rejected 'an FRR header without a license' library/network/tor/frr.conf

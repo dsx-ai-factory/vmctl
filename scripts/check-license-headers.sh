@@ -101,8 +101,22 @@ source_files() {
   fi
 }
 
+check_optional_header() {
+  local declaration
+  declaration=$(LC_ALL=C head -c 4096 -- "$1" | sed -nE '1,12 {
+    s/^.*SPDX-License-Identifier:[[:space:]]*//
+    t license
+    b
+    :license
+    s/[[:space:]]*(\*\/|-->)[[:space:]]*$//
+    s/[[:space:]]*$//
+    p
+  }') || return 1
+  [[ -z "$declaration" || "$declaration" == MIT ]]
+}
+
 check_file() {
-  local relative=$1 file=$REPOSITORY_DIR/$1 sidecar=$1.license declaration
+  local relative=$1 file=$REPOSITORY_DIR/$1 sidecar=$1.license
   case "$relative" in
     LICENSE)
       [[ -f "$file" && ! -L "$file" ]] \
@@ -120,16 +134,7 @@ check_file() {
     # The sidecar is checked as its own file. A contradictory declaration
     # in a text file's header cannot be overridden by an adjacent sidecar.
     if [[ ! -L "$file" && -f "$file" ]]; then
-      declaration=$(LC_ALL=C head -c 4096 -- "$file" | sed -nE '1,12 {
-        s/^.*SPDX-License-Identifier:[[:space:]]*//
-        t license
-        b
-        :license
-        s/[[:space:]]*(\*\/|-->)[[:space:]]*$//
-        s/[[:space:]]*$//
-        p
-      }')
-      [[ -z "$declaration" || "$declaration" == MIT ]] || return 1
+      check_optional_header "$file" || return 1
     fi
     [[ -f "$file" || -L "$file" ]]
     return
@@ -137,6 +142,16 @@ check_file() {
 
   [[ -f "$file" && ! -L "$file" ]] || return 1
   case "$relative" in
+    # Images, dependency metadata, and the contribution notice do not
+    # require source headers. Check any SPDX declaration they carry.
+    CONTRIBUTING.md|*.png|go.mod|*/go.mod|go.sum|*/go.sum|docs/uv.lock)
+      check_optional_header "$file"
+      ;;
+    # Test inputs consumed as data or used as presence markers.
+    internal/installermedia/testdata/installer.efi.hex|internal/projectconfig/testdata/default-registry/.vm.cfg|\
+    integration/tests/*/l1-topology|library/bmc/tests/*/requires-power-daemon)
+      check_optional_header "$file"
+      ;;
     */frr.conf) check_frr_header "$file" ;;
     *.go|*.rs) check_slash_header "$file" ;;
     *.c|*.h|*.inc|*.css|*.svg) check_comment_header "$file" ;;
