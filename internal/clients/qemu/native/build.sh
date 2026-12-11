@@ -14,7 +14,7 @@ prefix=$(realpath -m "$2")
 device_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 [[ $(cat "$source_dir/VERSION") == 11.1.0 ]] || { echo 'expected QEMU 11.1.0 release source' >&2; exit 1; }
 [[ ! -e $source_dir/.git ]] || { echo 'use a release tarball without Git metadata' >&2; exit 1; }
-patch --batch --forward --fuzz=0 -d "$source_dir" -p1 < "$device_dir/ast2600-i2c.patch"
+python3 "$device_dir/prepare-ast2600-i2c.py" "$source_dir"
 python3 "$device_dir/prepare-arm.py" "$source_dir"
 cp "$device_dir/vmctl-pci.c" "$source_dir/hw/misc/vmctl-pci.c"
 # prepare.sh always extracts a fresh, pinned QEMU release archive.

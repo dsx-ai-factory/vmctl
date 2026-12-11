@@ -12,16 +12,17 @@ This pin is independent of any controller revision a consumer deploys.
 
 Upstream now supplies all five DPU firmware CLI options and account persistence.
 The former `configurable-dpu-firmware.patch` and `persistent-accounts.patch` have
-been removed. Six downstream patches remain:
+been removed. [The source preparation script](prepare-source.py) applies the
+following integrations to the verified upstream snapshot:
 
-| Patch | Behavior retained | Regression |
+| Integration | Behavior retained | Regression |
 |---|---|---|
-| [`persistent-libvirt-boot-order.patch`](persistent-libvirt-boot-order.patch) | Reapply boot selection before resets as well as cold starts on `vm:///system` | Consecutive network-first resets |
-| [`once-libvirt-boot-override.patch`](once-libvirt-boot-override.patch) | Consume a one-time override after a successful VM reset/reboot and restore persistent order | All boot actions, following disk boot, continuous overrides, failed reset, and power-off |
-| [`dpu-config-media.patch`](dpu-config-media.patch) | Expose the DPU's read-only `ConfigCd` with the libvirt backend | Generated DPU media selection |
-| [`boot-once-virtual-media.patch`](boot-once-virtual-media.patch) | Boot an exact inserted medium through the VM adapter | Identity checks, retry states, cancellation and boot failures, and Redfish-to-actor completion |
-| [`hpe-warm-reset.patch`](hpe-warm-reset.patch) | Translate HPE `GracefulRestart` to backend `ForceRestart` | HPE host, Dell host, and BlueField-in-HPE reset/shutdown semantics |
-| [`virtual-media-import-watchdog.patch`](virtual-media-import-watchdog.patch) | Give the VM adapter's media insert the import budget it reports (`media-limits`) plus ten seconds | Reported budget, unchanged non-import deadline, and no insert without a budget |
+| Persistent boot order | Reapply boot selection before resets as well as cold starts on `vm:///system` | Consecutive network-first resets |
+| One-time boot override | Consume a one-time override after a successful VM reset/reboot and restore persistent order | All boot actions, following disk boot, continuous overrides, failed reset, and power-off |
+| DPU configuration media | Expose the DPU's read-only `ConfigCd` with the libvirt backend | Generated DPU media selection |
+| Boot exact virtual media | Boot an exact inserted medium through the VM adapter | Identity checks, retry states, cancellation and boot failures, and Redfish-to-actor completion |
+| HPE warm reset | Translate HPE `GracefulRestart` to backend `ForceRestart` | HPE host, Dell host, and BlueField-in-HPE reset/shutdown semantics |
+| Media import watchdog | Give the VM adapter's media insert the import budget it reports (`media-limits`) plus ten seconds | Reported budget, unchanged non-import deadline, and no insert without a budget |
 
 The boot-order adaptations are scoped to `vm:///system`. Native libvirt retains
 upstream's reset/reboot behavior. The mock's asynchronous actor owns backend

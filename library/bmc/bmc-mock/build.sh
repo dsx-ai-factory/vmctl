@@ -39,7 +39,7 @@ script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 engine=${BMC_MOCK_CONTAINER_ENGINE:-docker}
 case $engine in docker|podman) ;; *) echo 'unsupported BMC container engine' >&2; exit 2;; esac
-for command_name in curl sha256sum tar patch "$engine"; do
+for command_name in curl sha256sum tar python3 "$engine"; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "required command is unavailable: $command_name" >&2
     exit 1
@@ -67,16 +67,7 @@ source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
   echo "pinned archive is missing crates/bmc-mock/Dockerfile" >&2
   exit 1
 }
-for patch_file in \
-  persistent-libvirt-boot-order.patch \
-  once-libvirt-boot-override.patch \
-  dpu-config-media.patch \
-  boot-once-virtual-media.patch \
-  hpe-warm-reset.patch \
-  virtual-media-import-watchdog.patch; do
-  patch --batch --fuzz=0 --directory "$source_dir" -p1 \
-    <"$script_dir/$patch_file"
-done
+python3 "$script_dir/prepare-source.py" "$source_dir"
 
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
 output_archive=

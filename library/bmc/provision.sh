@@ -8,7 +8,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 cloud-init status --wait
 apt-get update
-apt-get install -y --no-install-recommends curl podman patch ca-certificates
+apt-get install -y --no-install-recommends curl podman python3 ca-certificates
 
 bash /tmp/bmc-source/build-guest.sh
 
