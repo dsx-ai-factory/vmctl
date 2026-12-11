@@ -137,7 +137,7 @@ func (c Config) decodeV1Machine(name string, original map[string]any, base strin
 		wire["image"] = image
 		delete(wire, "build")
 	}
-	for _, field := range []string{"smbios", "netboot", "tpm"} {
+	for _, field := range []string{"smbios", "netboot", "tpm", "ipmi"} {
 		if value, exists := wire[field]; exists {
 			wire[field] = v1Object(value)
 		}

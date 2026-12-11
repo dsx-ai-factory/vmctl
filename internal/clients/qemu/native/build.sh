@@ -20,6 +20,9 @@ python3 "$device_dir/prepare-arm.py" "$source_dir"
 cp "$device_dir/vmctl-pci.c" "$source_dir/hw/misc/vmctl-pci.c"
 # prepare.sh always extracts a fresh, pinned QEMU release archive.
 printf "\nsystem_ss.add(when: 'CONFIG_PCI', if_true: files('vmctl-pci.c'))\n" >> "$source_dir/hw/misc/meson.build"
+# AArch64 virt does not select QEMU's IPMI devices; x86 machines already do.
+# Build ipmi-bmc-sim and pci-ipmi-kcs so a VM can expose an in-band BMC.
+printf 'CONFIG_PCI_IPMI_KCS=y\n' >> "$source_dir/configs/devices/aarch64-softmmu/default.mak"
 mkdir -p "$source_dir/build-vmctl"
 cd "$source_dir/build-vmctl"
 ../configure --prefix="$prefix" --target-list=x86_64-softmmu,aarch64-softmmu \

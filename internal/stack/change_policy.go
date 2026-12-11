@@ -31,6 +31,7 @@ var machineSpecStackFields = map[machinespec.Field]string{
 	machinespec.FieldHugetlbBacked:      "HugetlbBacked",
 	machinespec.FieldMemoryMerge:        "MemoryMerge",
 	machinespec.FieldTPM:                "TPM",
+	machinespec.FieldIPMI:               "IPMI",
 	machinespec.FieldMemory:             "MemoryMiB",
 	machinespec.FieldNICModel:           "NICModel",
 	machinespec.FieldDiskController:     "Disk",

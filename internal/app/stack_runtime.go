@@ -218,8 +218,8 @@ func (r *stackRuntime) UpdateMachineResources(ctx context.Context, target, stack
 	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	return r.config.UpdateMachineResources(opCtx, target, stack,
-		lifecycle.StackMachineResources{QEMU: expected.QEMU, MachineType: expected.MachineType, CPUs: expected.CPUs, MemoryMiB: expected.MemoryMiB, HugetlbBacked: expected.HugetlbBacked, MemoryMergeDisabled: expected.MemoryMergeDisabled, TPM: expected.TPM},
-		lifecycle.StackMachineResources{QEMU: desired.QEMU, MachineType: desired.MachineType, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB, HugetlbBacked: desired.HugetlbBacked, MemoryMergeDisabled: desired.MemoryMergeDisabled, TPM: desired.TPM},
+		lifecycle.StackMachineResources{QEMU: expected.QEMU, MachineType: expected.MachineType, CPUs: expected.CPUs, MemoryMiB: expected.MemoryMiB, HugetlbBacked: expected.HugetlbBacked, MemoryMergeDisabled: expected.MemoryMergeDisabled, TPM: expected.TPM, IPMI: expected.IPMI},
+		lifecycle.StackMachineResources{QEMU: desired.QEMU, MachineType: desired.MachineType, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB, HugetlbBacked: desired.HugetlbBacked, MemoryMergeDisabled: desired.MemoryMergeDisabled, TPM: desired.TPM, IPMI: desired.IPMI},
 	)
 }
 

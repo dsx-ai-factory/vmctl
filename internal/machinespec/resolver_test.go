@@ -369,3 +369,27 @@ func TestResolveTPM(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveIPMI(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		spec, err := Resolve(Input{Name: "node", Overrides: Overrides{IPMI: enabled, Source: SourceStack}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if spec.IPMI != enabled {
+			t.Fatalf("IPMI=%t want=%t", spec.IPMI, enabled)
+		}
+		wantSource := SourcePlatform
+		if enabled {
+			wantSource = SourceStack
+		}
+		if got := spec.Provenance.Fields[FieldIPMI]; got != wantSource {
+			t.Fatalf("enabled=%t provenance=%v want=%v", enabled, got, wantSource)
+		}
+		machine := domain.Machine{IPMI: !enabled}
+		spec = ResolvedMachineSpec{IPMI: enabled}
+		if got := MachineDifferences(spec, machine); !reflect.DeepEqual(got, []Field{FieldIPMI}) {
+			t.Fatalf("differences=%v", got)
+		}
+	}
+}

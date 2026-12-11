@@ -630,6 +630,16 @@ class SchemaContractTests(unittest.TestCase):
             with self.subTest(tpm=tpm):
                 self.assertInvalid(self.stack(tpm=tpm))
 
+    def test_ipmi_is_optional_and_enabled_by_a_mapping(self):
+        self.assertValid(self.stack(ipmi={}))
+        self.assertValid(self.stack(ipmi={"x-metadata": {"name": 42, "notes": [None, True]}}))
+
+    def test_ipmi_rejects_scalars_lists_and_unknown_settings(self):
+        for ipmi in (True, False, 1, None, "{}", [], {"interface": "kcs"}, {"enabled": True},
+                     {"x-metadata": "notes"}):
+            with self.subTest(ipmi=ipmi):
+                self.assertInvalid(self.stack(ipmi=ipmi))
+
     def test_netboot_protocols_are_a_set_with_http_required(self):
         for protocols in (["http"], ["pxe", "http"], ["http", "pxe"]):
             with self.subTest(protocols=protocols):

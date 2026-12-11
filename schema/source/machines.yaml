@@ -120,6 +120,12 @@ $defs:
           Attach a persistent software TPM 2.0 when this mapping is present, including
           tpm: {}. Omission means no TPM. Adding or removing it requires a machine restart.
         $ref: '#/$defs/tpm'
+      ipmi:
+        description: >-
+          Attach a simulated BMC with an in-band PCI KCS IPMI interface when this mapping
+          is present, including ipmi: {}. Omission means no IPMI interface. Adding or
+          removing it requires a machine restart.
+        $ref: '#/$defs/ipmi'
       cpus:
         description: Integer vCPU override, not a container quota. Zero or omission inherits defaults; the effective count must be positive. Changes require restart.
         type: integer
@@ -295,6 +301,23 @@ $defs:
     examples:
       - {}
       - x-metadata: {_purpose: guest-attestation}
+
+  ipmi:
+    title: In-band IPMI interface
+    description: >-
+      QEMU's simulated BMC behind a PCI KCS interface, which a Linux guest exposes as
+      /dev/ipmi0 for tools such as ipmitool. An empty mapping attaches it; metadata is
+      optional and does not configure the interface. The simulated BMC keeps no state
+      across machine restarts and is separate from any network BMC that manages the VM.
+    type: object
+    additionalProperties: false
+    properties:
+      x-metadata:
+        description: User-defined IPMI notes with no effect on its configuration.
+        $ref: 'shared.yaml#/$defs/metadata'
+    examples:
+      - {}
+      - x-metadata: {_purpose: in-band-bmc}
 
   netboot:
     title: Network boot

@@ -691,3 +691,25 @@ TPM state directory without vmctl's manufacturing record is treated as
 unfinished and manufactured again. If the record exists but is damaged, the VM
 does not start; remove the TPM state directory to manufacture a new TPM, which
 changes the machine's TPM identity.
+
+## In-band IPMI
+
+Set `vms.<name>.ipmi: {}` to give a VM a simulated BMC that the guest reaches
+in-band, as a server's host OS reaches its BMC through the KCS interface. Omit
+`ipmi` for a VM without one. Like `tpm`, `ipmi` is a mapping; booleans and
+unknown keys are rejected.
+
+```yaml
+vms:
+  host:
+    image: ubuntu
+    ipmi: {}
+```
+
+`vm` attaches QEMU's `ipmi-bmc-sim` behind a `pci-ipmi-kcs` device, so a Linux
+guest's `ipmi_si` driver binds without extra configuration and creates
+`/dev/ipmi0`. In-band tools such as `ipmitool mc info` and `ipmitool chassis
+power status` then succeed. The simulated BMC keeps no state across restarts
+and does not control the VM; use the stack's network BMCs for power and boot
+control. Adding or removing `ipmi` restarts the VM while preserving its
+identity and disk.

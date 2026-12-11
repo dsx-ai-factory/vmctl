@@ -67,4 +67,9 @@ func TestBlueFieldBoardConflictDiagnostics(t *testing.T) {
 	if err := vm.validateBoard(); err == nil || err.Error() != "bluefield3-bmc does not support tpm" {
 		t.Fatalf("TPM diagnostic: %v", err)
 	}
+	vm.TPM = nil
+	vm.IPMI = &IPMIConfig{}
+	if err := vm.validateBoard(); err == nil || err.Error() != "bluefield3-bmc does not support ipmi" {
+		t.Fatalf("IPMI diagnostic: %v", err)
+	}
 }

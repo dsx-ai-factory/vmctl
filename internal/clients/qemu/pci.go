@@ -103,6 +103,9 @@ func planHardwareForHost(request StartRequest, host string) (StartRequest, error
 	if request.GuestAgent {
 		inventory = append(inventory, pciplan.Device{ID: "guest-agent"})
 	}
+	if request.IPMI {
+		inventory = append(inventory, pciplan.Device{ID: "ipmi"})
+	}
 	platform := "q35"
 	if isa == architecture.AArch64 {
 		platform = "virt"

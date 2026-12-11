@@ -84,6 +84,7 @@ type Machine struct {
 	HugetlbBacked        bool               `json:"hugetlb_backed,omitempty"`
 	MemoryMergeDisabled  bool               `json:"memory_merge_disabled,omitempty"`
 	TPM                  bool               `json:"tpm,omitempty"`
+	IPMI                 bool               `json:"ipmi,omitempty"`
 	MemoryMiB            int                `json:"memory_mib"`
 	NICs                 []MachineNIC       `json:"nics"`
 	Devices              []DeviceAttachment `json:"devices,omitempty"`

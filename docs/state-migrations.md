@@ -282,3 +282,6 @@ steps of its power transitions, and the triggers on `machine_runtimes` that
 maintain it. Existing machines start at zero, whether running or stopped, and
 their runtimes are unchanged; the first transition after the upgrade is
 counted. See [power generation](operations.md#power-generation).
+
+Migration 75 adds `machine_ipmi`, recording which machines have a simulated BMC
+with an in-band IPMI interface. Existing machines default to no IPMI interface.
