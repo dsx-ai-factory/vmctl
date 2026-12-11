@@ -19,6 +19,9 @@ const (
 
 // ChipPower is a daemon-owned capability for one locally attached chip VM.
 // It remains usable while that VM is off. It cannot address other machines.
+// Chip power requests join a matching active management operation and wait
+// for a conflicting operation to finish before applying their own action.
+// Canceling a waiter leaves the active management operation running.
 type ChipPower interface {
 	// EnsureOn starts an off chip with its existing configuration. A running or
 	// paused chip is unchanged. Success means the power operation completed,
