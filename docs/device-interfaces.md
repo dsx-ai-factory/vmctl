@@ -532,6 +532,10 @@ I/O or waiting for workers in these callbacks:
 | `NACK()` | Controller NACKed a received byte. |
 | `Stop()` | Transfer finished. |
 
+If the target NACKs the initial START, the model receives no `Write` or
+`Stop` callbacks for that rejected transfer. A NACK on a repeated START
+leaves the previously accepted transfer active until STOP.
+
 For a register read, a controller can start a write, send an offset, and
 issue a repeated START for reading. Preserve the device's register pointer
 across those two starts. Each attachment gets a separate model and a matching

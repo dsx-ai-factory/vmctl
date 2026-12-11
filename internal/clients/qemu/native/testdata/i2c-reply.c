@@ -169,6 +169,13 @@ int main(void)
     assert(!vmctl_i2c_event(dev, I2C_FINISH));
     assert(starts == 3 + queued && stops == starts && replies == starts);
 
+    /* A stale receive flag must not let FINISH overwrite a queued reply. */
+    s.receiving = true;
+    request = 99;
+    assert(!vmctl_i2c_event(dev, I2C_FINISH));
+    assert(s.reply_count == queued && replies == starts);
+    assert(s.replies[s.reply_head].data[0] == 10);
+
     /* A reply address NACK frees its slot and lets the next reply proceed. */
     requester.reject_reply_address = true;
     drain(&s);
