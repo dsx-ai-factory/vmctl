@@ -62,6 +62,9 @@ func (s *Store) CompleteBoot(ctx context.Context, id, intentID string, complete 
 				return fmt.Errorf("complete accepted power operation: %w", err)
 			}
 		}
+		if err := loadPowerGeneration(ctx, conn, &machine); err != nil {
+			return err
+		}
 		result = machine
 		return nil
 	})

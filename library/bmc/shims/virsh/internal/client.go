@@ -51,6 +51,9 @@ type Client struct {
 	// EscalationPollInterval and Now are test seams for the watcher.
 	EscalationPollInterval time.Duration
 	Now                    func() time.Time
+	// Warnings receives a problem that does not fail the command. Nil selects
+	// the process's standard error.
+	Warnings io.Writer
 }
 
 type powerRequest struct {
@@ -67,9 +70,17 @@ type powerResponse struct {
 	Version         int             `json:"version,omitempty"`
 	Selection       *BootSelection  `json:"selection,omitempty"`
 	PowerState      string          `json:"power_state,omitempty"`
+	PowerGeneration *int64          `json:"power_generation,omitempty"`
 	BootDevice      string          `json:"boot_device,omitempty"`
 	Operation       *PowerOperation `json:"operation,omitempty"`
 	Error           string          `json:"error,omitempty"`
+}
+
+// PowerGeneration is the bound target's power state and the daemon's count of
+// its power transitions, read from one saved snapshot.
+type PowerGeneration struct {
+	PowerState      string `json:"power_state"`
+	PowerGeneration int64  `json:"power_generation"`
 }
 
 // PowerOperation is the durable host power operation observed by its BMC.
@@ -110,15 +121,19 @@ type BootAttempt struct {
 }
 
 type command struct {
-	boardCommand    uint32
-	verboseReset    bool
-	request         powerRequest
-	renderState     bool
-	renderOperation bool
-	renderXML       bool
-	domainXML       string
-	renderSelection bool
-	media           *mediaCommand
+	boardCommand uint32
+	// reportGeneration prints the target's power generation after a completed
+	// board command.
+	reportGeneration bool
+	renderGeneration bool
+	verboseReset     bool
+	request          powerRequest
+	renderState      bool
+	renderOperation  bool
+	renderXML        bool
+	domainXML        string
+	renderSelection  bool
+	media            *mediaCommand
 }
 
 func (c Client) Run(ctx context.Context, arguments []string) (stdout string, returnErr error) {
@@ -127,7 +142,20 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 		return "", err
 	}
 	if command.boardCommand != 0 {
-		return "", runBoardCommand(ctx, command.boardCommand)
+		if err := boardCommandRunner(ctx, command.boardCommand); err != nil {
+			return "", err
+		}
+		if !command.reportGeneration {
+			return "", nil
+		}
+		report, err := c.Run(ctx, []string{"power-generation", PowerTargetDomain})
+		if err != nil {
+			// The board command completed; only its report is missing. Failing
+			// here would tell the caller to repeat a completed power cycle.
+			return "", c.warn(&diagnostic.Error{Code: diagnostic.CodeUnavailable,
+				Summary: "board power command completed but the power generation could not be read", Cause: err})
+		}
+		return report, nil
 	}
 	if command.domainXML != "" {
 		bootDevice, readErr := bootDeviceFromDomainXML(command.domainXML)
@@ -218,6 +246,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 	}
 	if command.renderOperation {
 		return renderPowerOperation(command.request, response)
+	}
+	if command.renderGeneration {
+		return renderPowerGeneration(response)
 	}
 	if command.renderXML {
 		return renderDomainXML(response.BootDevice)
@@ -330,6 +361,9 @@ func parseCommand(arguments []string) (command, error) {
 	if len(remaining) == 3 && remaining[0] == "reset" && remaining[1] == "--verbose" && remaining[2] == PowerTargetDomain {
 		return command{request: powerRequest{Operation: "apply", Action: "ForceRestart"}, verboseReset: true}, nil
 	}
+	if len(remaining) == 3 && remaining[0] == "board-full-power-cycle" && remaining[1] == "--power-generation" && remaining[2] == PowerTargetDomain {
+		return command{boardCommand: boardCycle, reportGeneration: true}, nil
+	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")
 	}
@@ -342,6 +376,8 @@ func parseCommand(arguments []string) (command, error) {
 		return command{boardCommand: boardCycle}, nil
 	case "board-prepare-host-reset":
 		return command{boardCommand: boardPrepareReset}, nil
+	case "power-generation":
+		return command{request: powerRequest{Version: 1, Operation: "power_generation"}, renderGeneration: true}, nil
 	case "tpm-clear-on-reset":
 		return command{request: powerRequest{Version: 1, Operation: "stage_tpm_clear"}}, nil
 	case "boot-selection":
@@ -428,6 +464,47 @@ func renderPowerOperation(request powerRequest, response powerResponse) (string,
 		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "BMC power operation cannot be encoded", Cause: err}
 	}
 	return string(encoded) + "\n", nil
+}
+
+func renderPowerGeneration(response powerResponse) (string, error) {
+	invalid := func(reason string) (string, error) {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "BMC power generation response is invalid",
+			Fields: []diagnostic.Field{{Label: "reason", Value: reason}},
+		}
+	}
+	if response.Version != 1 {
+		return invalid("unsupported protocol version")
+	}
+	switch response.PowerState {
+	case "on", "off", "unknown":
+	default:
+		return invalid("invalid physical power state")
+	}
+	if response.PowerGeneration == nil {
+		return invalid("power generation is missing")
+	}
+	if *response.PowerGeneration < 0 {
+		return invalid("power generation is negative")
+	}
+	encoded, err := json.Marshal(PowerGeneration{PowerState: response.PowerState, PowerGeneration: *response.PowerGeneration})
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "BMC power generation cannot be encoded", Cause: err}
+	}
+	return string(encoded) + "\n", nil
+}
+
+// warn renders a recoverable problem once and continues. It fails only when
+// the warning itself cannot be written.
+func (c Client) warn(problem error) error {
+	warnings := c.Warnings
+	if warnings == nil {
+		warnings = os.Stderr
+	}
+	if _, err := fmt.Fprintf(warnings, "vm-bmc-virsh: warning: %s\n", problem); err != nil {
+		return errors.Join(problem, err)
+	}
+	return nil
 }
 
 func validateBootSelectionResponse(request powerRequest, response powerResponse) error {

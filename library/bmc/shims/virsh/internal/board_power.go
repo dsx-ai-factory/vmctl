@@ -39,6 +39,9 @@ var (
 // boardFlock takes the transaction lock. A variable for tests.
 var boardFlock = unix.Flock
 
+// boardCommandRunner submits one board command. A variable for tests.
+var boardCommandRunner = runBoardCommand
+
 // boardRegister is the controller's 32-bit command and status register. A
 // store submits a command; a load returns the device's status, not the value
 // stored.

@@ -39,7 +39,7 @@ func run(arguments []string, stdout, stderr io.Writer) int {
 		}
 		return 1
 	}
-	client := virsh.Client{Dialer: vsock.Dialer{}}
+	client := virsh.Client{Dialer: vsock.Dialer{}, Warnings: stderr}
 	if file, ok := stdout.(*os.File); ok {
 		client.ShowAcknowledgment = term.IsTerminal(int(file.Fd()))
 	}

@@ -59,6 +59,49 @@ and holds it across observation, cleanup, and the saved-state update so it
 cannot mix observations from one runtime generation with another generation's
 catalog record.
 
+## Power generation
+
+Each machine has a power generation: a number that only grows and that changes
+whenever the machine's power changes, whoever asked. It answers one question
+for a caller that remembers the result of an earlier power operation: has
+anything changed this machine's power since? If the number is the same, nothing
+has.
+
+The count follows the saved runtime, which lifecycle writes before it touches
+QEMU. It advances, in the transaction that records the step, when:
+
+- a runtime is saved before launch, marked launching, and committed as
+  executing (a start, or the second half of a restart);
+- a runtime is marked cleaning before QEMU is asked to stop or is killed, and
+  removed once the machine is off (a stop, a forced stop, or the first half of
+  a restart);
+- reconciliation records that QEMU exited on its own, for example after the
+  guest powered itself off, or cleans up an unfinished launch.
+
+It does not matter where the request came from: `vm` commands, a BMC guest's
+power requests, a native device's chip power control, stack operations and
+daemon recovery all write the same runtime record. One transition advances the
+count more than once, so only equality and order are meaningful, not the
+amount. A transition that fails after it began is counted, because it may have
+changed power. A request that is refused, or that finds the machine already in
+the requested state, is not. Accepting a request, joining it to an active
+one, or discarding it for a forced action before it began does not change the
+count either: it moves when a transition is carried out, not when one is
+requested. Pause and resume, a reset that the guest performs inside a running
+QEMU, settings changes, and a daemon restart that finds its machines as it
+left them are not power transitions and are not counted.
+
+The count is stored in the state database and survives daemon restarts and
+upgrades. It is part of `vm inspect` JSON output as `power_generation`. A BMC
+guest reads its bound target's count with `vm-bmc-virsh power-generation
+power-target` (see the [BMC guest shims](../library/bmc/shims/README.md)), and
+a native device reads its chip's count in `ChipState.PowerGeneration`. Both
+read only the machine they are already allowed to control.
+
+A reader that compares two values learns about every transition whose first
+step was committed before the second read. A transition that is still waiting
+for its first step when the count is read is concurrent with that read.
+
 ## Machine operations
 
 | Operation | Ordering and checks | Failure behavior |

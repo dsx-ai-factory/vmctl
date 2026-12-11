@@ -38,6 +38,15 @@ func (s *Store) MachineReconcileKeys(ctx context.Context) ([]string, error) {
 	})
 }
 
+// loadPowerGeneration rereads the count after a write in the same
+// transaction, so a returned machine carries the value its own commit produced.
+func loadPowerGeneration(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	if err := r.QueryRowContext(ctx, "SELECT power_generation FROM machines WHERE id=?", machine.ID).Scan(&machine.PowerGeneration); err != nil {
+		return fmt.Errorf("read machine power generation: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) MachineDesiredRevision(ctx context.Context, id string) (int64, error) {
 	return readStore(ctx, s, func(r sqlRunner) (int64, error) {
 		var revision int64
@@ -375,6 +384,9 @@ func (s *Store) updateMachineIntent(ctx context.Context, target, owner string, u
 			}
 			if err := updateMachine(ctx, conn, oldID, machine); err != nil {
 				return fmt.Errorf("update machine %q: %w", machine.Name, err)
+			}
+			if err := loadPowerGeneration(ctx, conn, &machine); err != nil {
+				return err
 			}
 			result = machine
 			return nil

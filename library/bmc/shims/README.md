@@ -110,6 +110,36 @@ owns both halves of a cycle, so a shim that exits early does not leave the
 board off. Without the device the commands fail because the register is
 absent; every other command is unaffected.
 
+## Power generation
+
+`vm-bmc-virsh power-generation power-target` prints the bound target's power
+state and the daemon's count of its power transitions as one JSON line:
+
+```json
+{"power_state":"on","power_generation":17}
+```
+
+`power_state` is `on`, `off`, or `unknown` while a transition is in progress.
+`power_generation` only grows, survives daemon restarts, and changes whenever
+the target's power changes, whoever asked: this BMC, a native device, a `vm`
+command, or a guest that powered itself off. A BMC adapter that remembers the
+result of a power operation can keep answering from it for exactly as long as
+the number is unchanged. See
+[power generation](../../../docs/operations.md#power-generation) for what is
+counted. A daemon that predates the count rejects the request, and the command
+fails.
+
+`vm-bmc-virsh board-full-power-cycle --power-generation power-target` runs the
+board cycle described above and, once the device reports the board on, prints
+the same line. The count is read after the cycle ended and before the command
+returns, so every later change to the target's power is a change from the
+printed value; a change made while the command was still running is concurrent
+with the cycle. The cycle's own result is unchanged: a failed cycle fails as
+before and prints nothing, and a completed cycle whose count cannot be read
+still succeeds, prints nothing, and writes a warning to standard error. The
+count covers the bound target only, not the board's other machines. Without
+`--power-generation` the command behaves exactly as before.
+
 For virtual media, the shim accepts only bmc-mock's `domblklist --details`,
 `update-device`, `attach-device`, and `detach-disk` forms for the fixed
 `power-target`. `attach-device power-target FILE --persistent` validates a

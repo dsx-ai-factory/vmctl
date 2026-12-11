@@ -276,3 +276,9 @@ Migration 73 clears a conflicting boot intent when a stopped target still has
 a matching active BMC ForceOff request. This also repairs databases that
 already applied migrations 70 through 72. The force-stop request stays pending
 for the daemon to complete.
+
+Migration 74 adds each machine's power generation, a count of the committed
+steps of its power transitions, and the triggers on `machine_runtimes` that
+maintain it. Existing machines start at zero, whether running or stopped, and
+their runtimes are unchanged; the first transition after the upgrade is
+counted. See [power generation](operations.md#power-generation).

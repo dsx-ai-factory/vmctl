@@ -32,6 +32,18 @@ support contract.
   register, not the daemon's BMC protocol, and fail when the guest has no such
   device. [BMC guest shims](library/bmc/shims/README.md#board-power-commands)
 
+- Each machine has a power generation: a persistent count that changes
+  whenever the machine's power changes, whether through a `vm` command, a BMC
+  guest, a native device, recovery, or the guest powering itself off. A caller
+  that remembers the result of a power operation can tell whether anything has
+  changed the machine's power since. It appears in `vm inspect` as
+  `power_generation`, in a native device's `ChipState.PowerGeneration`, and to
+  a BMC guest through the new `power_generation` request, which
+  `vm-bmc-virsh power-generation` and `board-full-power-cycle
+  --power-generation` print. State schema 74 adds the count; older `vm`
+  versions refuse the migrated database. No power operation changes behavior.
+  [Power generation](docs/operations.md#power-generation)
+
 ### Changed
 
 - The library bmc-mock import watchdog follows the reported import budget plus

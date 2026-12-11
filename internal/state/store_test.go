@@ -715,6 +715,8 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Saving the machine with its runtime is one counted power step.
+	wantMachine.PowerGeneration = 1
 	assertJSONEqual(t, gotMachine, wantMachine)
 	if !reflect.DeepEqual(gotMachine.BootIntent, wantMachine.BootIntent) {
 		t.Fatalf("restart intent = %#v, want %#v", gotMachine.BootIntent, wantMachine.BootIntent)
