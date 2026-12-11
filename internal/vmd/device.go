@@ -15,6 +15,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
@@ -272,18 +273,6 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 			if err := authorize(ctx); err != nil {
 				return err
 			}
-			if service, ok := s.Power.(*PowerService); ok {
-				if broker, ok := service.Broker.(*PowerBroker); ok {
-					gate := broker.targetLock(target)
-					select {
-					case <-gate:
-						defer func() { gate <- struct{}{} }()
-					default:
-						wait = true
-						return nil
-					}
-				}
-			}
 			if joined != "" {
 				active, err := store.PowerOperation(ctx, joined)
 				if err != nil {
@@ -300,7 +289,11 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 			}
 			active, err := store.ActivePowerOperation(ctx, target)
 			if errors.Is(err, identifier.ErrNotFound) {
-				return operation(ctx, target, authorize, config)
+				var conflict *lifecycle.ActiveDevicePowerConflict
+				if err := operation(ctx, target, authorize, config); !errors.As(err, &conflict) {
+					return err
+				}
+				active, err = conflict.Operation, nil
 			}
 			if err != nil {
 				return err

@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/NVIDIA/vmctl/internal/deviceipc"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/pkg/device"
@@ -84,6 +86,58 @@ func TestDevicePowerWaitsForActiveOperation(t *testing.T) {
 				t.Fatalf("calls=%d error=%v", calls, err)
 			}
 		})
+	}
+}
+
+func TestDevicePowerLeavesBMCAdmissionAvailable(t *testing.T) {
+	store, _ := nativeStore(t)
+	var broker *PowerBroker
+	server, config, _ := deviceTestServer(t, store, func(ctx context.Context, _, target string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		admission, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		release, err := broker.acquireTarget(admission, target)
+		if err == nil {
+			release()
+		}
+		return err
+	})
+	broker = server.Power.(*PowerService).Broker.(*PowerBroker)
+	scope, err := server.attachDevice(t.Context(), config.Attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.ensureDeviceOn(t.Context(), scope, "chip"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDevicePowerJoinsOperationAdmittedDuringHandoff(t *testing.T) {
+	store, _ := nativeStore(t)
+	calls := 0
+	server, config, _ := deviceTestServer(t, store, func(ctx context.Context, _, target string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) error {
+		if err := authorize(ctx); err != nil {
+			return err
+		}
+		calls++
+		now := time.Now()
+		op := domain.PowerOperation{ID: "joined", SourceBMCMachineID: "host", TargetMachineID: target, Action: domain.PowerActionOn, Status: domain.PowerOperationRunning, CreatedAt: now, UpdatedAt: now}
+		if err := store.AddPowerOperation(ctx, op); err != nil {
+			return err
+		}
+		if err := store.CompletePowerOperation(ctx, op.ID, now.Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+		return &lifecycle.ActiveDevicePowerConflict{Operation: op, Problem: &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "active management operation"}}
+	})
+	scope, err := server.attachDevice(t.Context(), config.Attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.ensureDeviceOn(t.Context(), scope, "chip"); err != nil || calls != 1 {
+		t.Fatalf("calls=%d error=%v", calls, err)
 	}
 }
 
