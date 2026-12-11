@@ -9,13 +9,12 @@ readonly COPYRIGHT='SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATIO
 readonly LICENSE_ID='SPDX-License-Identifier: MIT'
 
 line() {
-  sed -n "${2}p" "$1"
+  sed -n "${2}{p;q;}" "$1"
 }
 
 report_missing() {
   printf 'Missing or misplaced MIT header: %s\n' \
-    "${1#"$REPOSITORY_DIR"/}" >&2
-  return 1
+    "$1" >&2
 }
 
 check_hash_header() {
@@ -70,63 +69,100 @@ check_sql_header() {
     && [[ "$(line "$file" 2)" == "-- $LICENSE_ID" ]]
 }
 
-source_files() {
-  find "$REPOSITORY_DIR" \
-    \( -path "$REPOSITORY_DIR/.git" \
-      -o -path "$REPOSITORY_DIR/.state" \
-      -o -path "$REPOSITORY_DIR/build" \
-      -o -path "$REPOSITORY_DIR/integration/.work" \) -prune \
-    -o -type f \
-    \( -name '*.go' -o -name '*.sh' -o -name '*.py' \
-      -o -name '*.yaml' -o -name '*.yml' -o -name '*.hcl' \
-      -o -name '*.md' -o -name '*.sql' -o -name '*.service' \
-      -o -name '*.conf' -o -name '*.network' -o -name '*.in' \
-      -o -name '*.ipxe' -o -name '*.toml' -o -name '*.html' \
-      -o -name Dockerfile -o -name Justfile \) \
-    -print0
-  printf '%s\0' "$REPOSITORY_DIR/packaging/apparmor/usr.local.bin.vm"
+# C and XML permit SPDX tags inside block comments. Normalize only the
+# opening header so tags in sample code or fixture payloads do not count.
+check_comment_header() {
+  local header
+  header=$(sed -nE '1,12 {
+    s/^[[:space:]]*(\/\*|\*|\/\/|<!--)[[:space:]]*//
+    s/[[:space:]]*(\*\/|-->)[[:space:]]*$//
+    s/\&amp;/\&/g
+    p
+  }' "$1")
+  grep -Fxq "$COPYRIGHT" <<<"$header" \
+    && [[ "$(grep -F 'SPDX-License-Identifier:' <<<"$header")" == "$LICENSE_ID" ]]
 }
 
-status=0
-while IFS= read -r -d '' file; do
-  # The closed-contributions policy is a complete single-line document.
-  if [[ "$file" == "$REPOSITORY_DIR/CONTRIBUTING.md" ]] \
-      && [[ "$(cat -- "$file")" == 'This project is currently not accepting contributions.' ]]; then
-    continue
+check_tla_header() {
+  local file=$1 offset=0
+  if [[ "$file" == *.tla ]]; then
+    offset=1
   fi
-  # JSON cannot carry comments, and upstream fixtures must stay byte-for-byte
-  # intact. An adjacent SPDX sidecar records their license without changing them.
-  if [[ -f "$file.license" ]]; then
-    check_sidecar_header "$file.license" || { report_missing "$file.license"; status=1; }
-    continue
+  [[ "$(line "$file" $((offset + 1)))" == "\* $COPYRIGHT" ]] \
+    && [[ "$(line "$file" $((offset + 2)))" == "\* $LICENSE_ID" ]]
+}
+
+source_files() {
+  if [[ -e "$REPOSITORY_DIR/.git" ]]; then
+    git -C "$REPOSITORY_DIR" ls-files --cached -z
+  else
+    # Source archives have no Git index. Check every file they contain.
+    (cd "$REPOSITORY_DIR" && find . \( -type f -o -type l \) -printf '%P\0')
   fi
-  case "$file" in
-    */frr.conf)
-      check_frr_header "$file" || { report_missing "$file"; status=1; }
+}
+
+check_file() {
+  local relative=$1 file=$REPOSITORY_DIR/$1 sidecar=$1.license declaration
+  case "$relative" in
+    LICENSE)
+      [[ -f "$file" && ! -L "$file" ]] \
+        && [[ "$(line "$file" 1)" == "${COPYRIGHT#SPDX-FileCopyrightText: }" ]] \
+        && grep -Fxq 'Permission is hereby granted, free of charge, to any person obtaining a' "$file"
+      return
       ;;
-    *.go)
-      check_slash_header "$file" || { report_missing "$file"; status=1; }
-      ;;
-    */SKILL.md)
-      check_skill_header "$file" || { report_missing "$file"; status=1; }
-      ;;
-    *.md|*.html)
-      check_markdown_header "$file" || { report_missing "$file"; status=1; }
-      ;;
-    *.sql)
-      check_sql_header "$file" || { report_missing "$file"; status=1; }
-      ;;
-    *)
-      check_hash_header "$file" || { report_missing "$file"; status=1; }
+    *.license)
+      [[ -f "$file" && ! -L "$file" ]] && check_sidecar_header "$file"
+      return
       ;;
   esac
-done < <(source_files)
 
-if [[ "$(line "$REPOSITORY_DIR/LICENSE" 1)" \
-    != 'Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.' ]]; then
-  printf 'LICENSE is missing the NVIDIA copyright notice.\n' >&2
-  status=1
-fi
+  if [[ -n "${tracked[$sidecar]+present}" ]]; then
+    # The sidecar is checked as its own file. A contradictory declaration
+    # in a text file's header cannot be overridden by an adjacent sidecar.
+    if [[ ! -L "$file" && -f "$file" ]]; then
+      declaration=$(LC_ALL=C head -c 4096 -- "$file" | sed -nE '1,12 {
+        s/^.*SPDX-License-Identifier:[[:space:]]*//
+        t license
+        b
+        :license
+        s/[[:space:]]*(\*\/|-->)[[:space:]]*$//
+        s/[[:space:]]*$//
+        p
+      }')
+      [[ -z "$declaration" || "$declaration" == MIT ]] || return 1
+    fi
+    [[ -f "$file" || -L "$file" ]]
+    return
+  fi
+
+  [[ -f "$file" && ! -L "$file" ]] || return 1
+  case "$relative" in
+    */frr.conf) check_frr_header "$file" ;;
+    *.go|*.rs) check_slash_header "$file" ;;
+    *.c|*.h|*.inc|*.css|*.svg) check_comment_header "$file" ;;
+    */SKILL.md) check_skill_header "$file" ;;
+    *.md|*.html) check_markdown_header "$file" ;;
+    *.sql) check_sql_header "$file" ;;
+    *.tla|spec/lifecycle/*.cfg) check_tla_header "$file" ;;
+    *) check_hash_header "$file" ;;
+  esac
+}
+
+inventory=$(mktemp)
+trap 'rm -f -- "$inventory"' EXIT
+source_files > "$inventory"
+declare -A tracked=()
+while IFS= read -r -d '' relative; do
+  tracked["$relative"]=1
+done < "$inventory"
+
+status=0
+while IFS= read -r -d '' relative; do
+  if ! check_file "$relative"; then
+    report_missing "$relative"
+    status=1
+  fi
+done < "$inventory"
 
 if [[ "$status" != 0 ]]; then
   exit "$status"

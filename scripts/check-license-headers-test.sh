@@ -4,14 +4,16 @@
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-fixture=$(mktemp -d)
-trap 'rm -rf -- "$fixture"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+fixture="$scratch/repo"
 mkdir -p "$fixture/scripts" "$fixture/packaging/apparmor" "$fixture/library/network/tor"
 cp "$script_dir/check-license-headers.sh" "$fixture/scripts/"
 copyright='SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.'
 license='SPDX-License-Identifier: MIT'
-printf '%s\n' "${copyright#SPDX-FileCopyrightText: }" > "$fixture/LICENSE"
+cp "$script_dir/../LICENSE" "$fixture/"
 printf '%s\n' 'This project is currently not accepting contributions.' > "$fixture/CONTRIBUTING.md"
+printf '%s\n%s\n' "$copyright" "$license" > "$fixture/CONTRIBUTING.md.license"
 printf '# %s\n# %s\n' "$copyright" "$license" > "$fixture/packaging/apparmor/usr.local.bin.vm"
 config="$fixture/library/network/tor/frr.conf"
 
@@ -21,12 +23,12 @@ for prefix in '!' '#'; do
 done
 
 assert_rejected() {
-  if bash "$fixture/scripts/check-license-headers.sh" > "$fixture/output" 2>&1; then
+  if bash "$fixture/scripts/check-license-headers.sh" > "$scratch/output" 2>&1; then
     printf 'License check accepted %s\n' "$1" >&2
     exit 1
   fi
-  if ! grep -Fq "Missing or misplaced MIT header: $2" "$fixture/output"; then
-    cat "$fixture/output" >&2
+  if ! grep -Fq "Missing or misplaced MIT header: $2" "$scratch/output"; then
+    cat "$scratch/output" >&2
     exit 1
   fi
 }
@@ -62,4 +64,42 @@ for name in docs.toml template.html; do
   bash "$fixture/scripts/check-license-headers.sh"
   rm "$file"
 done
+for name in source.c source.h source.inc source.patch '.arbitrary file'; do
+  printf 'unlicensed fixture\n' > "$fixture/$name"
+  assert_rejected 'a previously skipped file without a license' "$name"
+  case "$name" in
+    source.c|source.h|source.inc)
+      printf '/*\n * %s\n * %s\n */\n' "$copyright" "$license" > "$fixture/$name"
+      ;;
+    *)
+      printf '%s\n%s\n' "$copyright" "$license" > "$fixture/$name.license"
+      ;;
+  esac
+  bash "$fixture/scripts/check-license-headers.sh"
+done
+printf '# %s\n# SPDX-License-Identifier: GPL-2.0-or-later\n' "$copyright" > "$fixture/source.patch"
+assert_rejected 'a GPL patch with a contradictory MIT sidecar' source.patch
+rm "$fixture/source.patch" "$fixture/source.patch.license"
+
+ln -s source.c "$fixture/source-link"
+assert_rejected 'a symlink without its own license sidecar' source-link
+printf '%s\n%s\n' "$copyright" "$license" > "$fixture/source-link.license"
+bash "$fixture/scripts/check-license-headers.sh"
+
+# Exercise index mode without a Git repository in this fixture.
+mkdir "$fixture/.git" "$scratch/bin"
+cat > "$scratch/bin/git" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 5 && $1 == -C && $3 == ls-files && $4 == --cached && $5 == -z ]]
+cat -- "$(dirname -- "$2")/index"
+EOF
+chmod +x "$scratch/bin/git"
+export PATH="$scratch/bin:$PATH"
+printf '%s\0' LICENSE scripts/check-license-headers.sh '.arbitrary file' > "$scratch/index"
+assert_rejected 'an untracked sidecar for a tracked file' '.arbitrary file'
+printf '%s\0' '.arbitrary file.license' >> "$scratch/index"
+printf 'unlicensed untracked output\n' > "$fixture/untracked-output"
+bash "$fixture/scripts/check-license-headers.sh"
+
 printf '%s\n' 'License header format regression tests passed.'
