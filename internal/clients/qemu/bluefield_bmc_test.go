@@ -80,6 +80,14 @@ func TestPackageDeclaredI2CTarget(t *testing.T) {
 	if !slices.Contains(args, "vmctl-i2c-target,bus=aspeed.i2c.bus.2,address=80,library=/lib/fru.so,config=/run/test/device-0.json") {
 		t.Fatal(args)
 	}
+	r.Devices[0].Interface.I2C.ReplyQueueDepth = 16
+	_, args, err = commandForHostKVM(r, Runtime{PIDFile: "/run/test/qemu.pid"}, "arm64", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(args, "vmctl-i2c-target,bus=aspeed.i2c.bus.2,address=80,library=/lib/fru.so,config=/run/test/device-0.json,reply-queue-depth=16") {
+		t.Fatal(args)
+	}
 	r.Devices = append(r.Devices, r.Devices[0])
 	if _, _, err := commandForHostKVM(r, Runtime{}, "arm64", false); err == nil {
 		t.Fatal("duplicate target accepted")

@@ -24,7 +24,7 @@ func TestI2CSharedLibraryTransfer(t *testing.T) {
 	if err := godevice.Build(t.Context(), src, library); err != nil {
 		t.Fatal(err)
 	}
-	config := devicecore.Configuration{Configuration: transport.Configuration{Port: "target"}, Interface: &device.PCIInterface{I2C: &device.I2CTarget{Bus: 2, Address: 0x50}}, Parameters: map[string]string{"value": "A"}}
+	config := devicecore.Configuration{Configuration: transport.Configuration{Port: "target"}, Interface: &device.PCIInterface{I2C: &device.I2CTarget{Bus: 2, Address: 0x50, ReplyQueueDepth: 3}}, Parameters: map[string]string{"value": "A"}}
 	data, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
