@@ -539,18 +539,19 @@ close callback when registered. Register an `OnReset` handler to restore the
 register pointer and other volatile model state when the guest resets.
 I²C target checkpointing is unsupported.
 
-An IPMB-style target can also implement `device.I2CResponder`. After
-`Stop`, the runtime calls `I2CReply` when no earlier reply is pending. Return
-the requester's seven-bit address and up to 255 payload bytes to initiate a
+An IPMB-style target can also implement `device.I2CResponder`. After an
+accepted transfer's `Stop`, the runtime calls `I2CReply`. Return the
+requester's seven-bit address and up to 255 payload bytes to initiate a
 separate write on the same bus. An empty payload completes the request without
 a return write. The receiving controller must support asynchronous target writes.
 
-Each attachment can have one reply queued or in flight. A STOP received during
-that time still calls `Stop`, but does not call `I2CReply` or queue another
-reply. Replies with destination 0, the target's own address, an address above
-0x7f, or more than 255 payload bytes are discarded without sending. If the
-receiving controller NACKs the address, the reply is discarded; the runtime
-does not retry it.
+Each attachment can have up to eight replies queued or in flight. The runtime
+reserves room for a reply at START and NACKs the address when the queue is full.
+Replies are sent asynchronously in order. Replies with destination 0, the
+target's own address, an address above 0x7f, or more than 255 payload bytes are
+discarded without sending. If the receiving controller NACKs the address, the
+reply is discarded and the runtime proceeds to the next queued reply.
+
 Reset and close cancel queued or in-flight replies. These cases do not report
 delivery failure to the model, so requester timeouts and retries must handle
 missing replies.
