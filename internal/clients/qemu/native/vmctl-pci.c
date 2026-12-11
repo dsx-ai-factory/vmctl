@@ -1743,7 +1743,7 @@ static int vmctl_i2c_event(I2CSlave *dev, enum i2c_event event)
     case I2C_START_SEND:
     case I2C_START_RECV: {
         /* Reserve room for the reply through STOP, including repeated STARTs. */
-        if (!s->receiving && s->reply_count == VMCTL_I2C_REPLY_DEPTH) {
+        if (!s->receiving && s->reply_count >= VMCTL_I2C_REPLY_DEPTH) {
             return 1;
         }
         uint32_t operation = event == I2C_START_SEND ?
@@ -1763,7 +1763,8 @@ static int vmctl_i2c_event(I2CSlave *dev, enum i2c_event event)
         }
         s->receiving = false;
         s->transfer(s->handle, VMCTL_I2C_STOP, 0);
-        if (s->reply) {
+        /* Check capacity again in case the controller lost a STOP. */
+        if (s->reply && s->reply_count < VMCTL_I2C_REPLY_DEPTH) {
             unsigned tail = (s->reply_head + s->reply_count) % VMCTL_I2C_REPLY_DEPTH;
             VMCTLI2CReply *reply = &s->replies[tail];
             unsigned len = s->reply(s->handle, &reply->dest, reply->data,
