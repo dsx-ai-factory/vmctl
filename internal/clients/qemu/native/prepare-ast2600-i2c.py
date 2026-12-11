@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Enable AST2600 packet-buffer I2C receive and register its QEMU test."""
+"""Enable AST2600 packet-buffer I2C receive, reset the controller's global registers, and register the QEMU test."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -94,6 +94,13 @@ static void aspeed_i2c_bus_update_packet_irq(AspeedI2CBus *bus)
             )),
             (809, 814, (
                 """        aspeed_i2c_bus_update_packet_irq(bus);
+""",
+            )),
+            # Return the controller to its default register layout on a reset.
+            (1166, 1166, (
+                """    /* A SoC reset returns the controller to its default register layout. */
+    s->ctrl_global = 0;
+    s->new_clk_divider = 0;
 """,
             )),
             # Match enabled target addresses and select packet-buffer receive.

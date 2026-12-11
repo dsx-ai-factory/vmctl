@@ -64,6 +64,14 @@ class ReleaseBuildTest(unittest.TestCase):
     def test_rejects_old_release_without_arm_nested_kvm(self):
         self.run_recipe("9.2.4")
 
+    def test_i2c_preparation_resets_the_global_registers(self):
+        here = pathlib.Path(__file__)
+        preparation = here.with_name("prepare-ast2600-i2c.py").read_text()
+        for line in ("    s->ctrl_global = 0;\n", "    s->new_clk_divider = 0;\n"):
+            self.assertIn(line, preparation)
+        self.assertIn('        qtest_add_func("/aspeed/i2c/reset-register-layout",\n',
+                      here.with_name("ast2600-i2c-target-test.inc").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

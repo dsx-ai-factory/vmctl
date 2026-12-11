@@ -1,5 +1,6 @@
 /*
- * AST2600 multi-address target reception using the QEMU I2C echo device.
+ * AST2600 multi-address target reception using the QEMU I2C echo device,
+ * and the controller's register layout after a reset.
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: MIT
  */
@@ -75,11 +76,35 @@ static void test_slot3_receive(void)
     qtest_quit(s);
 }
 
+/*
+ * Firmware that drives the legacy register layout must find it after a
+ * reset, whatever layout the previous boot selected.
+ */
+static void test_reset_restores_register_layout(void)
+{
+    QTestState *s = qtest_init("-machine ast2600-evb");
+
+    qtest_writel(s, GLOBAL + 0xc, 6);
+    qtest_writel(s, GLOBAL + 0x10, 0x1234);
+    g_assert_cmphex(qtest_readl(s, GLOBAL + 0xc), ==, 6);
+    g_assert_cmphex(qtest_readl(s, GLOBAL + 0x10), ==, 0x1234);
+    qtest_system_reset(s);
+    g_assert_cmphex(qtest_readl(s, GLOBAL + 0xc), ==, 0);
+    /* The clock divider is readable in the new layout only. */
+    qtest_writel(s, GLOBAL + 0xc, 4);
+    g_assert_cmphex(qtest_readl(s, GLOBAL + 0x10), ==, 0);
+    qtest_quit(s);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     if (qtest_has_device("i2c-echo") && qtest_has_machine("ast2600-evb")) {
         qtest_add_func("/aspeed/i2c/slot3-packet-receive", test_slot3_receive);
+    }
+    if (qtest_has_machine("ast2600-evb")) {
+        qtest_add_func("/aspeed/i2c/reset-register-layout",
+                       test_reset_restores_register_layout);
     }
     return g_test_run();
 }
