@@ -1651,7 +1651,7 @@ static const TypeInfo vmctl_usb_info = {
 #define TYPE_VMCTL_I2C "vmctl-i2c-target"
 OBJECT_DECLARE_SIMPLE_TYPE(VMCTLI2C, VMCTL_I2C)
 
-#define VMCTL_I2C_REPLY_DEPTH 8
+#define VMCTL_I2C_DEFAULT_REPLY_DEPTH 8
 
 typedef struct VMCTLI2CReply {
     uint8_t dest, data[255];
@@ -1666,7 +1666,8 @@ struct VMCTLI2C {
     uint32_t (*reply)(uint64_t, uint8_t *, uint8_t *, uint32_t);
     I2CBus *bus;
     QEMUBH *reply_bh;
-    VMCTLI2CReply replies[VMCTL_I2C_REPLY_DEPTH];
+    VMCTLI2CReply *replies;
+    uint8_t reply_depth;
     unsigned reply_head, reply_count, reply_pos;
     bool reply_started;
     bool receiving;
@@ -1700,7 +1701,7 @@ static void vmctl_i2c_send_reply(void *opaque)
 
     s->reply_started = false;
     s->reply_pos = 0;
-    s->reply_head = (s->reply_head + 1) % VMCTL_I2C_REPLY_DEPTH;
+    s->reply_head = (s->reply_head + 1) % s->reply_depth;
     if (--s->reply_count) {
         /* Give other pending controllers a chance between replies. */
         i2c_bus_master(s->bus, s->reply_bh);
@@ -1743,7 +1744,7 @@ static int vmctl_i2c_event(I2CSlave *dev, enum i2c_event event)
     case I2C_START_SEND:
     case I2C_START_RECV: {
         /* Reserve room for the reply through STOP, including repeated STARTs. */
-        if (!s->receiving && s->reply_count >= VMCTL_I2C_REPLY_DEPTH) {
+        if (!s->receiving && s->reply_count >= s->reply_depth) {
             return 1;
         }
         uint32_t operation = event == I2C_START_SEND ?
@@ -1764,8 +1765,8 @@ static int vmctl_i2c_event(I2CSlave *dev, enum i2c_event event)
         s->receiving = false;
         s->transfer(s->handle, VMCTL_I2C_STOP, 0);
         /* Check capacity again in case the controller lost a STOP. */
-        if (s->reply && s->reply_count < VMCTL_I2C_REPLY_DEPTH) {
-            unsigned tail = (s->reply_head + s->reply_count) % VMCTL_I2C_REPLY_DEPTH;
+        if (s->reply && s->reply_count < s->reply_depth) {
+            unsigned tail = (s->reply_head + s->reply_count) % s->reply_depth;
             VMCTLI2CReply *reply = &s->replies[tail];
             unsigned len = s->reply(s->handle, &reply->dest, reply->data,
                                     sizeof(reply->data));
@@ -1800,6 +1801,10 @@ static void vmctl_i2c_realize(DeviceState *dev, Error **errp)
     VMCTLI2C *s = VMCTL_I2C(dev);
     uint64_t (*open_device)(char *, char *, uint32_t);
     char message[1024] = { 0 };
+    if (!s->reply_depth) {
+        error_setg(errp, "I2C reply queue depth must be between 1 and 255");
+        return;
+    }
     if (!s->library || !s->config) {
         error_setg(errp, "vmctl-i2c-target requires library and config");
         return;
@@ -1824,6 +1829,7 @@ static void vmctl_i2c_realize(DeviceState *dev, Error **errp)
     if (!s->handle) {
         error_setg(errp, "open I2C target: %.*s", (int)sizeof(message), message);
     } else if (s->reply) {
+        s->replies = g_new0(VMCTLI2CReply, s->reply_depth);
         s->bus = I2C_BUS(qdev_get_parent_bus(dev));
         s->reply_bh = qemu_bh_new(vmctl_i2c_send_reply, s);
     }
@@ -1836,7 +1842,9 @@ static void vmctl_i2c_unrealize(DeviceState *dev)
         vmctl_i2c_cancel_reply(s);
         if (s->reply_bh) {
             qemu_bh_delete(s->reply_bh);
+            s->reply_bh = NULL;
         }
+        g_clear_pointer(&s->replies, g_free);
         s->close(s->handle);
         s->handle = 0;
     }
@@ -1854,6 +1862,8 @@ static void vmctl_i2c_reset(DeviceState *dev)
 static const Property vmctl_i2c_props[] = {
     DEFINE_PROP_STRING("library", VMCTLI2C, library),
     DEFINE_PROP_STRING("config", VMCTLI2C, config),
+    DEFINE_PROP_UINT8("reply-queue-depth", VMCTLI2C, reply_depth,
+                      VMCTL_I2C_DEFAULT_REPLY_DEPTH),
 };
 
 static const VMStateDescription vmctl_i2c_vmstate = {

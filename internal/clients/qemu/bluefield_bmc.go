@@ -40,7 +40,11 @@ func blueFieldBMCCommand(r StartRequest, rt Runtime) (string, []string, error) {
 	for i, d := range r.Devices {
 		if target := d.Interface.I2C; target != nil {
 			config := filepath.Join(filepath.Dir(rt.PIDFile), nativeConfigName(i))
-			a = append(a, "-device", fmt.Sprintf("vmctl-i2c-target,bus=aspeed.i2c.bus.%d,address=%d,library=%s,config=%s", target.Bus, target.Address, escape(d.Library), escape(config)))
+			arg := fmt.Sprintf("vmctl-i2c-target,bus=aspeed.i2c.bus.%d,address=%d,library=%s,config=%s", target.Bus, target.Address, escape(d.Library), escape(config))
+			if target.ReplyQueueDepth != 0 {
+				arg += fmt.Sprintf(",reply-queue-depth=%d", target.ReplyQueueDepth)
+			}
+			a = append(a, "-device", arg)
 			continue
 		}
 		if !d.Interface.UsesUSB(d.Parameters) || d.PCIAddress != "" {

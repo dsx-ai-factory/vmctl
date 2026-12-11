@@ -138,15 +138,18 @@ static void drain(VMCTLI2C *s)
     assert(QSIMPLEQ_EMPTY(&s->bus->pending_masters));
 }
 
-int main(void)
+static void check_reply_queue(uint8_t depth)
 {
+    g_autofree VMCTLI2CReply *slots = g_new0(VMCTLI2CReply, depth);
     I2CBus bus = {0};
     QEMUBH bh = {0};
     VMCTLI2C s = {.transfer = transfer, .reply = reply, .bus = &bus,
-                 .reply_bh = &bh};
+                 .reply_bh = &bh, .replies = slots, .reply_depth = depth};
     I2CSlave *dev = &s.parent_obj;
     dev->address = 0x30;
     QSIMPLEQ_INIT(&bus.pending_masters);
+    starts = stops = replies = 0;
+    requester.used = 0;
 
     write_request(&s, 0);
     write_request(&s, 1);
@@ -165,7 +168,7 @@ int main(void)
         assert(!vmctl_i2c_send(dev, 10 + queued));
         assert(!vmctl_i2c_event(dev, I2C_FINISH));
     }
-    assert(queued == 8);
+    assert(queued == depth);
     assert(!vmctl_i2c_event(dev, I2C_FINISH));
     assert(starts == 3 + queued && stops == starts && replies == starts);
 
@@ -173,7 +176,7 @@ int main(void)
     s.receiving = true;
     request = 99;
     assert(!vmctl_i2c_event(dev, I2C_FINISH));
-    assert(s.reply_count == queued && replies == starts);
+    assert(s.reply_count == depth && replies == starts);
     assert(s.replies[s.reply_head].data[0] == 10);
 
     /* A reply address NACK frees its slot and lets the next reply proceed. */
@@ -203,5 +206,11 @@ int main(void)
     write_request(&s, 33);
     drain(&s);
     assert(requester.received[requester.used - 2] == 33 && requester.received[requester.used - 1] == 33);
+}
+
+int main(void)
+{
+    check_reply_queue(VMCTL_I2C_DEFAULT_REPLY_DEPTH);
+    check_reply_queue(3);
     return 0;
 }

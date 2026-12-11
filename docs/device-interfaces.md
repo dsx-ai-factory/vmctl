@@ -549,11 +549,21 @@ requester's seven-bit address and up to 255 payload bytes to initiate a
 separate write on the same bus. An empty payload completes the request without
 a return write. The receiving controller must support asynchronous target writes.
 
-Each attachment can have up to eight replies queued or in flight. The runtime
-reserves room for a reply at START and NACKs the address when the queue is full.
-Replies are sent asynchronously in order. Replies with destination 0, the
-target's own address, an address above 0x7f, or more than 255 payload bytes are
-discarded without sending. If the receiving controller NACKs the address, the
+The default capacity is eight replies per attachment, including the reply in
+flight. A package can choose a capacity from 1 to 255 in its port declaration:
+
+```go
+s.I2CTargetWithOptions(9, 0x30, handler, native.I2CTargetOptions{ReplyQueueDepth: 16})
+```
+
+The package descriptor records this as `i2c.reply_queue_depth`. Zero or an
+omitted field uses the default. An explicit depth requires a native QEMU build
+that supports the `reply-queue-depth` device property.
+
+The runtime reserves room for a reply at START and NACKs the address when the
+queue is full. Replies are sent asynchronously in order. Replies with
+destination 0, the target's own address, an address above 0x7f, or more than
+255 payload bytes are discarded without sending. If the receiving controller NACKs the address, the
 reply is discarded and the runtime proceeds to the next queued reply.
 
 Reset and close cancel queued or in-flight replies. These cases do not report
