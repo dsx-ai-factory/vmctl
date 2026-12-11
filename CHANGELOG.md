@@ -26,6 +26,11 @@ support contract.
   configuration version 7 carries the new settings. Native-device media,
   retained-media quotas and BMC firmware staging do not change.
   [Virtual media](docs/virtual-media.md#upload-limits)
+- `vm-bmc-virsh board-full-power-cycle` and `board-prepare-host-reset` drive
+  the vmctl-library board power controller from a BMC guest, so a library BMC
+  can power cycle every machine of its board. The commands use the device's
+  register, not the daemon's BMC protocol, and fail when the guest has no such
+  device. [BMC guest shims](library/bmc/shims/README.md#board-power-commands)
 
 ### Changed
 
