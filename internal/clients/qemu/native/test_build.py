@@ -46,7 +46,7 @@ class ReleaseBuildTest(unittest.TestCase):
                 return
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((root / "prepare.args").read_text().splitlines(),
-                             ["prepare-ast2600-i2c.py", "prepare-arm.py"])
+                             ["prepare-ast2600-i2c.py", "prepare-ast2600-dma.py", "prepare-arm.py"])
             self.assertEqual((misc / "vmctl-pci.c").read_bytes(),
                              recipe.with_name("vmctl-pci.c").read_bytes())
             self.assertIn("files('vmctl-pci.c')", (misc / "meson.build").read_text())
