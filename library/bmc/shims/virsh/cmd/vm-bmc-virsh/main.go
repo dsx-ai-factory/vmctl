@@ -26,6 +26,11 @@ const watchCommand = "__watch-graceful-restart"
 const containerLog = "/proc/1/fd/2"
 
 func main() {
+	// Go ends the process on a broken-pipe write to standard output or
+	// standard error. Ignoring the signal makes that write return an error
+	// instead, so a command that already succeeded is not ended by a warning
+	// nobody is reading.
+	signal.Ignore(syscall.SIGPIPE)
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
