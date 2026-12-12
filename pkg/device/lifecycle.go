@@ -56,6 +56,12 @@ type ChipState struct {
 	// Power is on, off, paused, or transitioning.
 	Power      string `json:"power"`
 	Generation string `json:"generation,omitempty"`
+	// PowerGeneration counts the committed steps of the chip's power
+	// transitions, whoever asked for them. It only grows and survives a daemon
+	// restart; it is unchanged exactly while no start, stop, restart, or
+	// observed exit of the chip has begun or finished. Zero from a daemon that
+	// predates the count.
+	PowerGeneration int64 `json:"power_generation,omitempty"`
 }
 
 // BootMedia describes an opaque bootable block image, not a host pathname.

@@ -316,6 +316,12 @@ callers read the outcome from later power-state queries. Restart and
 power-cycle requests are accepted only after their restart intent is durably
 committed; they do not wait for QEMU shutdown or replacement launch.
 
+A `power_generation` request (protocol version 1, no other fields) returns the
+bound target's saved power state and its
+[power generation](operations.md#power-generation) from one snapshot. It takes
+no machine claim and inspects no process, and like every request on this
+listener it can name no target.
+
 Power inspection and synchronous actions call the typed machine application
 services directly. They share the daemon's state stores,
 request deadlines, and runtime monitoring. Their error causes remain available

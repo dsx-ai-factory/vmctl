@@ -21,6 +21,7 @@ func (e powerExecutor) ControlDevice(ctx context.Context, directory, target, act
 		}
 		return runtime.useDeviceMachine(ctx, target, authorize, action, func(ctx context.Context, machine domain.Machine) error {
 			state.Power = "transitioning"
+			state.PowerGeneration = machine.PowerGeneration
 			if machine.Runtime != nil {
 				state.Generation = machine.Runtime.Generation
 			}

@@ -65,9 +65,16 @@ type powerResponse struct {
 	Version         int                    `json:"version,omitempty"`
 	Selection       *bootSelectionResponse `json:"selection,omitempty"`
 	PowerState      string                 `json:"power_state,omitempty"`
+	PowerGeneration *int64                 `json:"power_generation,omitempty"`
 	BootDevice      string                 `json:"boot_device,omitempty"`
 	Operation       *domain.PowerOperation `json:"operation,omitempty"`
 	Error           string                 `json:"error,omitempty"`
+}
+
+const powerGenerationProtocolVersion = 1
+
+type powerGenerationBroker interface {
+	PowerGeneration(context.Context, uint32) (string, int64, error)
 }
 
 type powerOperationBroker interface {
@@ -227,6 +234,25 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 		}
 		return s.respond(connection, powerResponse{
 			Version: powerOperationProtocolVersion, PowerState: powerState, Operation: operation,
+		}, nil)
+	}
+	if request.Operation == "power_generation" {
+		if request != (powerRequest{Version: powerGenerationProtocolVersion, Operation: "power_generation"}) {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power generation request is invalid"}
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		broker, ok := s.Broker.(powerGenerationBroker)
+		if !ok {
+			err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power generation is not supported"}
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		var generation int64
+		powerState, generation, err = broker.PowerGeneration(requestCtx, connection.PeerCID())
+		if err != nil {
+			return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
+		}
+		return s.respond(connection, powerResponse{
+			Version: powerGenerationProtocolVersion, PowerState: powerState, PowerGeneration: &generation,
 		}, nil)
 	}
 	if request.Operation == "stage_tpm_clear" {
@@ -509,6 +535,38 @@ func (b *PowerBroker) Query(ctx context.Context, peerCID uint32, operationID str
 	}
 	operation = &found
 	return powerState, operation, nil
+}
+
+// PowerGeneration reads the bound target's saved power state and power
+// generation from one committed snapshot. It takes no claim and observes no
+// process: the count changes only in the transactions that record a power
+// step, so a caller that sees the same value twice knows that no start, stop,
+// restart, or observed exit was recorded for the target in between.
+func (b *PowerBroker) PowerGeneration(ctx context.Context, peerCID uint32) (powerState string, generation int64, returnErr error) {
+	resolved, err := b.resolveBinding(ctx, peerCID)
+	if err != nil {
+		return "", 0, err
+	}
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() {
+		if closeErr := releaseStore(); closeErr != nil {
+			returnErr = retainCleanup(returnErr, closeErr)
+		}
+	}()
+	target, err := store.Resolve(ctx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return "", 0, err
+	}
+	// A transition in progress has no settled power state; its steps are
+	// already counted.
+	powerState, stateErr := machinePowerState(target)
+	if stateErr != nil {
+		powerState = "unknown"
+	}
+	return powerState, target.PowerGeneration, nil
 }
 
 func (b *PowerBroker) submitOperation(ctx context.Context, resolved resolvedPowerBinding, action domain.PowerAction) (domain.PowerOperation, bool, string, error) {

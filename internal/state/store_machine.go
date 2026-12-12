@@ -38,6 +38,15 @@ func (s *Store) MachineReconcileKeys(ctx context.Context) ([]string, error) {
 	})
 }
 
+// loadPowerGeneration rereads the count after a write in the same
+// transaction, so a returned machine carries the value its own commit produced.
+func loadPowerGeneration(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
+	if err := r.QueryRowContext(ctx, "SELECT power_generation FROM machines WHERE id=?", machine.ID).Scan(&machine.PowerGeneration); err != nil {
+		return fmt.Errorf("read machine power generation: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) MachineDesiredRevision(ctx context.Context, id string) (int64, error) {
 	return readStore(ctx, s, func(r sqlRunner) (int64, error) {
 		var revision int64
@@ -120,7 +129,8 @@ func (s *Store) RegisterMachine(ctx context.Context, machine domain.Machine) (do
 		if err := insertMachine(ctx, conn, machine); err != nil {
 			return fmt.Errorf("add machine %q: %w", machine.Name, err)
 		}
-		return nil
+		// A machine registered with a runtime is counted by the insert itself.
+		return loadPowerGeneration(ctx, conn, &machine)
 	})
 	if err != nil {
 		return domain.Machine{}, err
@@ -286,7 +296,8 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			if err := insertMachine(ctx, conn, result); err != nil {
 				return fmt.Errorf("clone machine %q: %w", clone.Name, err)
 			}
-			return nil
+			// The clone starts its own count; the source's history is not copied.
+			return loadPowerGeneration(ctx, conn, &result)
 		}
 		return identifier.ErrNotFound
 	})
@@ -375,6 +386,9 @@ func (s *Store) updateMachineIntent(ctx context.Context, target, owner string, u
 			}
 			if err := updateMachine(ctx, conn, oldID, machine); err != nil {
 				return fmt.Errorf("update machine %q: %w", machine.Name, err)
+			}
+			if err := loadPowerGeneration(ctx, conn, &machine); err != nil {
+				return err
 			}
 			result = machine
 			return nil
