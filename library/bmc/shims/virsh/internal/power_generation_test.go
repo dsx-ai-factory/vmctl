@@ -148,6 +148,10 @@ func (d recordingDialer) DialContext(ctx context.Context, cid, port uint32) (net
 	return d.Dialer.DialContext(ctx, cid, port)
 }
 
+type closedWriter struct{}
+
+func (closedWriter) Write([]byte) (int, error) { return 0, errors.New("standard error is closed") }
+
 type refusingDialer struct{ dialed *int }
 
 func (d refusingDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) {
@@ -178,6 +182,15 @@ func TestBoardCycleReportLeavesTheCycleResultAlone(t *testing.T) {
 		}
 		if got := warnings.String(); !strings.HasPrefix(got, "vm-bmc-virsh: warning: board power command completed but the power generation could not be read\n") || !strings.Contains(got, "no daemon") {
 			t.Fatalf("warning = %q", got)
+		}
+	})
+	t.Run("a completed cycle still succeeds when the warning cannot be written", func(t *testing.T) {
+		useBoardRunner(t, func(context.Context, uint32) error { return nil })
+		dialed := 0
+		client := Client{Dialer: refusingDialer{dialed: &dialed}, Deadline: time.Second, Warnings: closedWriter{}}
+		stdout, err := client.Run(t.Context(), []string{"board-full-power-cycle", "--power-generation", PowerTargetDomain})
+		if err != nil || stdout != "" || dialed != 1 {
+			t.Fatalf("stdout %q error %v dialed %d", stdout, err, dialed)
 		}
 	})
 	t.Run("the plain cycle never reads the count", func(t *testing.T) {

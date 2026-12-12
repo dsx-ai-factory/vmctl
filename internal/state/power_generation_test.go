@@ -95,6 +95,46 @@ func TestPowerGenerationCountsEachPowerStep(t *testing.T) {
 	}
 }
 
+func TestPowerGenerationReturnedByRegistrationAndCloneMatchesStoredCount(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestResource(t, store) })
+
+	stopped, err := store.RegisterMachine(t.Context(), domain.Machine{ID: "stopped", Name: "stopped", State: domain.MachineStopped})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := powerGeneration(t, store, "stopped"); stopped.PowerGeneration != 0 || saved != 0 {
+		t.Fatalf("stopped registration returned %d, saved %d, want 0", stopped.PowerGeneration, saved)
+	}
+
+	prepared, err := store.RegisterMachine(t.Context(), domain.Machine{ID: "prepared", Name: "prepared", State: domain.MachineStopped, Runtime: testRuntime("first", domain.RuntimePrepared)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := powerGeneration(t, store, "prepared"); prepared.PowerGeneration != 1 || saved != 1 {
+		t.Fatalf("registration with a runtime returned %d, saved %d, want 1", prepared.PowerGeneration, saved)
+	}
+
+	// Give the source a history, then stop it so it can be cloned.
+	if _, err := store.Update(t.Context(), "prepared", func(m *domain.Machine) error { m.Runtime = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	source := powerGeneration(t, store, "prepared")
+	if source < 2 {
+		t.Fatalf("source power generation = %d, want at least 2", source)
+	}
+	clone, err := store.CloneIf(t.Context(), "prepared", domain.Machine{ID: "clone", Name: "clone"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved := powerGeneration(t, store, "clone"); clone.PowerGeneration != 0 || saved != 0 {
+		t.Fatalf("clone returned %d, saved %d, want 0", clone.PowerGeneration, saved)
+	}
+	if after := powerGeneration(t, store, "prepared"); after != source {
+		t.Fatalf("cloning changed the source's power generation from %d to %d", source, after)
+	}
+}
+
 func TestPowerGenerationCountsRuntimeReconciliation(t *testing.T) {
 	store := MustNew(t.TempDir())
 	t.Cleanup(func() { closeTestResource(t, store) })

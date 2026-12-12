@@ -129,7 +129,8 @@ func (s *Store) RegisterMachine(ctx context.Context, machine domain.Machine) (do
 		if err := insertMachine(ctx, conn, machine); err != nil {
 			return fmt.Errorf("add machine %q: %w", machine.Name, err)
 		}
-		return nil
+		// A machine registered with a runtime is counted by the insert itself.
+		return loadPowerGeneration(ctx, conn, &machine)
 	})
 	if err != nil {
 		return domain.Machine{}, err
@@ -295,7 +296,8 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			if err := insertMachine(ctx, conn, result); err != nil {
 				return fmt.Errorf("clone machine %q: %w", clone.Name, err)
 			}
-			return nil
+			// The clone starts its own count; the source's history is not copied.
+			return loadPowerGeneration(ctx, conn, &result)
 		}
 		return identifier.ErrNotFound
 	})

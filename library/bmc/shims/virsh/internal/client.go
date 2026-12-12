@@ -152,8 +152,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 		if err != nil {
 			// The board command completed; only its report is missing. Failing
 			// here would tell the caller to repeat a completed power cycle.
-			return "", c.warn(&diagnostic.Error{Code: diagnostic.CodeUnavailable,
+			c.warn(&diagnostic.Error{Code: diagnostic.CodeUnavailable,
 				Summary: "board power command completed but the power generation could not be read", Cause: err})
+			return "", nil
 		}
 		return report, nil
 	}
@@ -494,17 +495,20 @@ func renderPowerGeneration(response powerResponse) (string, error) {
 	return string(encoded) + "\n", nil
 }
 
-// warn renders a recoverable problem once and continues. It fails only when
-// the warning itself cannot be written.
-func (c Client) warn(problem error) error {
+// warn renders a recoverable problem once and continues. It never fails the
+// command it is called from.
+func (c Client) warn(problem error) {
 	warnings := c.Warnings
 	if warnings == nil {
 		warnings = os.Stderr
 	}
 	if _, err := fmt.Fprintf(warnings, "vm-bmc-virsh: warning: %s\n", problem); err != nil {
-		return errors.Join(problem, err)
+		// A warning has no second channel, and the command it belongs to has
+		// already succeeded. Turning an unwritable warning into a failure
+		// would misreport that command, so the warning is dropped here, as
+		// the process boundary drops a failure line it cannot write.
+		return
 	}
-	return nil
 }
 
 func validateBootSelectionResponse(request powerRequest, response powerResponse) error {
