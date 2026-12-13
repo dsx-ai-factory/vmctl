@@ -69,6 +69,7 @@ type machineRecovery struct {
 	Discover     backend.RuntimeDiscoverer
 	ForceStop    func(context.Context, string, string) (domain.Machine, error)
 	Restart      RestartReconciler
+	Start        func(context.Context, domain.Machine) error
 	Pause        func(context.Context, domain.Machine) error
 	Cleanup      bool
 	ForceCleanup bool
@@ -181,6 +182,30 @@ func (r machineRecovery) ReconcileMachine(ctx context.Context, machineID string)
 		if err != nil {
 			return err
 		}
+		if r.Start != nil && current.DesiredState == domain.MachineRunning {
+			observed, err := r.Store.MachineByID(ctx, current.ID)
+			if err != nil {
+				return err
+			}
+			if observed.Runtime == nil && current.Runtime != nil {
+				// The old runtime was cleared during this pass. Check for an
+				// orphan before starting a replacement.
+				if err := r.reconcileMissingRuntime(ctx, current.ID); err != nil {
+					return err
+				}
+				observed, err = r.Store.MachineByID(ctx, current.ID)
+				if err != nil {
+					return err
+				}
+			}
+			if observed.Runtime == nil && observed.State == domain.MachineStopped &&
+				observed.DesiredState == domain.MachineRunning && observed.DesiredRevision == revision &&
+				observed.BootIntent == nil && observed.ForceStopID == "" {
+				logging.Info(ctx, "starting replacement for missing machine runtime", "machine", observed.Name, "machine_id", observed.ID, "desired_revision", revision)
+				// Start completion acknowledges the new boot's own revision.
+				return r.Start(ctx, current)
+			}
+		}
 		return r.Store.RecordMachineReconciled(ctx, machine.ID, revision)
 	})
 	if err != nil || !restartAppeared {
@@ -205,7 +230,7 @@ func (r machineRecovery) reconcileMissingRuntime(ctx context.Context, machineID 
 		return nil
 	}
 	if r.Discover == nil {
-		if machine.State == domain.MachineStopped {
+		if machine.State == domain.MachineStopped && (r.Start == nil || machine.DesiredState != domain.MachineRunning) {
 			return nil
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime state is unknown", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "reason", Value: "runtime discovery is unavailable"}}, Hint: "retry with the QEMU runtime discovery provider available"}
@@ -639,6 +664,14 @@ func (s MachineService) recovery() machineRecovery {
 			_, err := s.transitions.executeFreeze(ctx, change, machine)
 			return err
 		}
+	}
+	recovery.Start = func(ctx context.Context, previous domain.Machine) error {
+		var options backend.StartOptions
+		if previous.Runtime != nil {
+			options.Accelerator = previous.Runtime.Accelerator
+		}
+		_, err := s.start(ctx, previous.ID, options)
+		return err
 	}
 	recovery.ForceStop = s.ApplyForceStop
 	recovery.Restart = func(ctx context.Context, id string) error {

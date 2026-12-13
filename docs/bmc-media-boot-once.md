@@ -151,7 +151,7 @@ The running runtime, consumption of the reserved one-time selection, removal
 of accepted intent, and completion of an active associated power request commit
 in one transaction. A failed final commit retries observation of the same
 runtime. Completion means guest CPUs are executing; cloud-init, Scout, and OS
-readiness are separate. A later normal guest shutdown stays stopped.
+readiness are separate. Recovery after a later guest shutdown uses the current boot selection if the target is still running.
 
 Media is a source value in this lifecycle. The daemon validates the exact media
 ID, content digest, read-only access, and BMC/target ownership at launch and

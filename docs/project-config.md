@@ -134,7 +134,7 @@ before the first pass. The state column falls back to the saved lifecycle state 
 a pass records an observation. JSON includes `last_observed_state` when available. Use `vm ps --format json --no-disk` to skip per-machine
 disk probes. The default `status` column includes uptime. The timestamp
 advances on a completed reconcile and can stay unchanged for hours on a healthy
-VM. A guest shutdown can leave desired state running and last known state stopped.
+VM. If a VM exits while its desired state is running, recovery starts a replacement. Use a managed stop to keep it stopped.
 
 `vm inspect NAME` returns the current snapshot immediately when the machine
 has no active background job. Otherwise it joins the active worker until it

@@ -138,8 +138,8 @@ they do not run in per-resource systemd units. SQLite records each runtime's
 PID, procfs start time, and host boot ID. Runtime observation and teardown
 require that complete identity to match, preventing an old record from
 controlling a recycled PID. An unexpected QEMU or anchor exit is observed and
-reconciled. A completed boot is never automatically restarted; an unfinished
-accepted boot continues toward execution. Restarting or uninstalling the
+reconciled. When discovery confirms the runtime is absent and the target is running,
+recovery starts a fresh boot. An unfinished accepted boot resumes its reserved boot. Restarting or uninstalling the
 daemon does not stop a successfully launched runtime. Explicit VM or network
 teardown signals only the exact observed owned process.
 
