@@ -259,6 +259,12 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 	})
 }
 
+// A management power cycle includes the restart requested by a device reset.
+func satisfiesDevicePowerRequest(active, requested domain.PowerAction) bool {
+	return coalescesPowerOperation(active, requested) ||
+		requested == domain.PowerActionForceRestart && (active == domain.PowerActionPowerCycle || active == domain.PowerActionACPowerCycle)
+}
+
 func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(context.Context, string, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
 	ctx, cancel := context.WithTimeout(ctx, scope.config.ActionTimeout)
 	defer cancel()
@@ -278,12 +284,23 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 				if err != nil {
 					return err
 				}
+				if active.Status == domain.PowerOperationSuperseded && active.SupersededByOperationID != "" {
+					joined = active.SupersededByOperationID
+					wait = true
+					return nil
+				}
+				if active.TargetMachineID != target || !satisfiesDevicePowerRequest(active.Action, action) {
+					// Return to normal admission for a request the replacement cannot satisfy.
+					joined = ""
+					wait = true
+					return nil
+				}
 				if active.Status.Active() {
 					wait = true
 					return nil
 				}
 				if active.Status != domain.PowerOperationSucceeded {
-					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "joined power operation did not complete successfully", Fields: []diagnostic.Field{{Label: "status", Value: string(active.Status)}}}
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "joined power operation did not complete successfully", Fields: []diagnostic.Field{{Label: "operation", Value: active.ID}, {Label: "status", Value: string(active.Status)}}}
 				}
 				if grant == "reset" || grant == "power_off" {
 					return operation(ctx, target, "observe_state", authorize, config)
@@ -301,7 +318,7 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 			if err != nil {
 				return err
 			}
-			if coalescesPowerOperation(active.Action, action) {
+			if satisfiesDevicePowerRequest(active.Action, action) {
 				joined = active.ID
 			}
 			wait = true

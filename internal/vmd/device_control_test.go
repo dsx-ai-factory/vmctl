@@ -143,14 +143,20 @@ func TestDevicePowerJoinsOperationAdmittedDuringHandoff(t *testing.T) {
 
 func TestJoinedDeviceControlReturnsChipState(t *testing.T) {
 	for _, tc := range []struct {
-		action     string
-		management domain.PowerAction
-		power      string
+		action      string
+		management  domain.PowerAction
+		power       string
+		replacement domain.PowerAction
+		fail        bool
 	}{
-		{"reset", domain.PowerActionForceRestart, "on"},
-		{"power_off", domain.PowerActionForceOff, "off"},
+		{"reset", domain.PowerActionForceRestart, "on", "", false},
+		{"reset", domain.PowerActionPowerCycle, "on", "", false},
+		{"reset", domain.PowerActionACPowerCycle, "on", "", false},
+		{"reset", domain.PowerActionForceRestart, "on", domain.PowerActionPowerCycle, false},
+		{"reset", domain.PowerActionForceRestart, "on", domain.PowerActionPowerCycle, true},
+		{"power_off", domain.PowerActionForceOff, "off", "", false},
 	} {
-		t.Run(tc.action, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/%s/replacement=%s/failure=%t", tc.action, tc.management, tc.replacement, tc.fail), func(t *testing.T) {
 			store, _ := nativeStore(t)
 			if _, err := store.Update(t.Context(), "chip", func(m *domain.Machine) error {
 				m.Devices[0].Lifecycle = []string{tc.action}
@@ -178,7 +184,21 @@ func TestJoinedDeviceControlReturnsChipState(t *testing.T) {
 				if err := store.AddPowerOperation(ctx, op); err != nil {
 					return device.ChipState{}, nil, err
 				}
-				if err := store.CompletePowerOperation(ctx, op.ID, now.Format(time.RFC3339Nano)); err != nil {
+				final := op
+				if tc.replacement != "" {
+					final.ID = "replacement"
+					final.Action = tc.replacement
+					if err := store.ReplacePowerOperation(ctx, op.ID, final); err != nil {
+						return device.ChipState{}, nil, err
+					}
+				}
+				var err error
+				if tc.fail {
+					err = store.FailPowerOperation(ctx, final.ID, "test_failure", "injected failure", "", now.Format(time.RFC3339Nano))
+				} else {
+					err = store.CompletePowerOperation(ctx, final.ID, now.Format(time.RFC3339Nano))
+				}
+				if err != nil {
 					return device.ChipState{}, nil, err
 				}
 				return device.ChipState{}, nil, &lifecycle.ActiveDevicePowerConflict{Operation: op, Problem: &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "active management operation"}}
@@ -188,6 +208,12 @@ func TestJoinedDeviceControlReturnsChipState(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := server.controlDevice(t.Context(), scope, "chip", tc.action)
+			if tc.fail {
+				if err == nil || err.Error() != "joined power operation did not complete successfully\n  operation: replacement\n  status: failed" || reads != 0 || attempts != 1 {
+					t.Fatalf("failed join: reads=%d attempts=%d error=%v", reads, attempts, err)
+				}
+				return
+			}
 			if err != nil || got == nil || *got != want || reads != 1 || attempts != 1 {
 				t.Fatalf("state=%+v reads=%d attempts=%d error=%v", got, reads, attempts, err)
 			}
