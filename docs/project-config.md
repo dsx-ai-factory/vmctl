@@ -134,7 +134,16 @@ before the first pass. The state column falls back to the saved lifecycle state 
 a pass records an observation. JSON includes `last_observed_state` when available. Use `vm ps --format json --no-disk` to skip per-machine
 disk probes. The default `status` column includes uptime. The timestamp
 advances on a completed reconcile and can stay unchanged for hours on a healthy
-VM. If a VM exits while its desired state is running, recovery starts a replacement. Use a managed stop to keep it stopped.
+VM. If a VM exits while its desired state is running, recovery starts a replacement.
+This also applies to a guest that shuts itself down on every boot. Successful
+replacement starts have no dedicated restart delay. Use a managed stop to keep
+the VM stopped.
+
+Recovery reuses the accelerator recorded in the lost runtime when that record
+is available. A VM already recorded as stopped has no runtime record, so its
+replacement uses the normal startup accelerator selection. A frozen target
+whose runtime is gone stays stopped. A fresh boot cannot restore the lost
+guest memory.
 
 `vm inspect NAME` returns the current snapshot immediately when the machine
 has no active background job. Otherwise it joins the active worker until it

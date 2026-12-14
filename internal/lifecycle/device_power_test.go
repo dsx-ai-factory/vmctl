@@ -196,11 +196,10 @@ func TestDevicePowerOffUsesManagedKillAndRechecksAuthorization(t *testing.T) {
 	if _, err := store.Update(t.Context(), "chip", func(m *domain.Machine) error { m.DesiredState = domain.MachineRunning; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	// Boot retry powers off a chip that the preceding rejected upload already
-	// stopped. Recheck authority but do not ask the backend to kill it again.
+	// A device retry must recheck authority and correct the stale running target.
 	authorized := false
 	machine, err = service.UseDeviceMachine(t.Context(), "chip", func(context.Context) error { authorized = true; return nil }, "power_off", nil)
-	if err != nil || !authorized || machine.DesiredState != domain.MachineStopped || machine.State != domain.MachineStopped || join(runtime.commands) != "kill" {
+	if err != nil || !authorized || machine.DesiredState != domain.MachineStopped || machine.State != domain.MachineStopped || machine.Runtime != nil || machine.ForceStopID != "" || len(runtime.commands) != 1 || runtime.commands[0] != "kill" {
 		t.Fatalf("repeated power off=%+v authorized=%v commands=%v error=%v", machine, authorized, runtime.commands, err)
 	}
 	if _, err := service.UseDeviceMachine(t.Context(), "chip", func(context.Context) error { return revoked }, "power_off", nil); !errors.Is(err, revoked) {
@@ -253,6 +252,9 @@ func TestDevicePowerOffRecoveryFinishesFailedKill(t *testing.T) {
 	}
 	if pending.DesiredState != domain.MachineStopped || pending.ForceStopID == "" || pending.Runtime == nil {
 		t.Fatalf("lost pending power-off: %+v", pending)
+	}
+	if _, err := service.UseDeviceMachine(ctx, "target", func(context.Context) error { return nil }, "power_off", nil); err == nil || err.Error() != "device power control conflicts with a machine transition\n  operation: power_off" {
+		t.Fatalf("retry during pending force-stop: %v", err)
 	}
 	runtime.err = nil
 	if err := service.Recover(ctx, "target"); err != nil {

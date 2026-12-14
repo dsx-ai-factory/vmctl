@@ -93,6 +93,8 @@ func (s MachineService) UseDeviceMachine(ctx context.Context, target string, aut
 				if err != nil {
 					return domain.Machine{}, err
 				}
+				// Recovery owns a pending force-stop after a failed kill. A device
+				// retry conflicts until recovery completes that request.
 				if err := s.store.RequestDevicePowerOff(ctx, id, request); err != nil {
 					return domain.Machine{}, err
 				}

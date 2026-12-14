@@ -52,6 +52,10 @@ support contract.
 
 ### Fixed
 
+- On the first reconciliation after upgrade, a stopped VM whose saved target is
+  running boots again. This includes VMs left stopped by an earlier guest
+  shutdown. Use a managed stop to persist a stopped target.
+
 - A guest reset returns the native AST2600 I²C controller's global control and
   clock divider registers to their defaults. Before, a guest that selected the
   new register layout left it selected across a reboot, and boot firmware that
