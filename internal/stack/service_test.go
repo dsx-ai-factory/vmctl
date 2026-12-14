@@ -192,6 +192,7 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 	runtime := &recordingRuntime{}
 	service := deterministicStackService(store, runtime, "network-id", "machine-id")
 	config := Config{
+		Version: FormatVersionV5, VMM: &VMMConfig{BuildID: strings.Repeat("a", 64)},
 		Name: "demo", Source: "/work/vm.yaml", SourceDigest: "manifest-digest",
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
 		VMs:      map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "lab"}}}},
@@ -213,7 +214,7 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if registration.Source != config.Source || registration.SourceDigest != config.SourceDigest ||
+	if registration.Source != config.Source || registration.SourceDigest != config.SourceDigest || registration.VMMBuildID != config.VMM.BuildID ||
 		!reflect.DeepEqual(registration.MachineOrder, []string{"node"}) || !registration.CreatedAt.Equal(time.Unix(1, 0)) {
 		t.Fatalf("stack registration = %#v", registration)
 	}
@@ -547,6 +548,65 @@ func TestStackUpRejectsMachineDriftBeforeCreatingNetwork(t *testing.T) {
 	}
 	if networks, listErr := store.ListNetworks(t.Context()); listErr != nil || len(networks) != 0 {
 		t.Fatalf("networks after failed operation = %#v, %v", networks, listErr)
+	}
+}
+
+func TestStackUpRejectsStaleVMMPinWithoutRestartingGuest(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	old, concurrent, desired := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	machine := matchingStackMachine(domain.MachineRunning, nil)
+	machine.Runtime = &domain.Runtime{BootID: "same-boot", Generation: "generation", Phase: domain.RuntimeRunning,
+		QEMU: &domain.QEMURuntime{BuildID: old, VMMPinned: true}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	registration := domain.StackRegistration{Name: machine.Stack, VMMBuildID: old}
+	if err := store.UpsertStackRegistration(t.Context(), registration); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{store: store}
+	service := NewStackService(store, runtime)
+	config := Config{Version: FormatVersionV7, Name: machine.Stack, VMM: &VMMConfig{BuildID: desired}, VMs: map[string]VMConfig{machine.Name: {}}}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	resolved.Spec.Platform = &domain.ResolvedPlatform{Runtime: domain.QEMURuntime{BuildID: desired, VMMPinned: true}}
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{machine.Name: resolved}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A concurrent update changes only the pin for the next launch.
+	registration.VMMBuildID = concurrent
+	if err := store.UpsertStackRegistration(t.Context(), registration); err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.Up(t.Context(), config, targets, request)
+	want := "stack changed during the operation\n  stack: demo\n  change: VMM build ID changed from \"" + old + "\" to \"" + concurrent + "\"\n  hint: inspect the stack and retry the operation"
+	if !errors.Is(err, ErrStackChanged) || err.Error() != want {
+		t.Fatalf("stale pin error = %v, want %s", err, want)
+	}
+	saved, err := store.StackRegistration(t.Context(), machine.Stack)
+	if err != nil || saved.VMMBuildID != concurrent || len(runtime.events) != 0 {
+		t.Fatalf("stale plan changed state: pin=%q events=%v error=%v", saved.VMMBuildID, runtime.events, err)
+	}
+	targets, err = service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StackVMMBuildID != desired || got.Runtime == nil || got.Runtime.BootID != machine.Runtime.BootID ||
+		got.Runtime.QEMU == nil || got.Runtime.QEMU.BuildID != old || !reflect.DeepEqual(runtime.events, []string{"inspect-exports:demo"}) {
+		t.Fatalf("fresh plan failed to preserve the running guest: pin=%q runtime=%+v events=%v", got.StackVMMBuildID, got.Runtime, runtime.events)
 	}
 }
 

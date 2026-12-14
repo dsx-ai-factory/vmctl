@@ -445,6 +445,77 @@ reports cleanup failures instead of publishing a successful checkpoint. Existing
 persisted configurations gain the 1024 MiB/s default on upgrade; their other
 settings are preserved. This changes `.vm.cfg`, not the stack YAML or bundle format.
 
+## Pin a native-device QEMU build
+
+A VMM is the virtual machine monitor. For a VM that uses native devices,
+`vm` can launch a specific managed QEMU build. To install one from your
+team's mirror, use the build ID and the SHA-256 checksum for your host's
+archive. These are two different values.
+
+```sh
+vm vmm install "$BUILD_ID" --mirror "$ARCHIVE_URL" --sha256 "$ARCHIVE_SHA256"
+vm vmm list --installed
+vm vmm use "$BUILD_ID"
+vm describe lab/host0
+```
+
+Installation works as the state directory owner. It checks the archive
+checksum before extraction, then verifies the build ID, host architecture,
+file inventory and presence of both guest emulators. It uses only the
+supplied archive. A retry verifies an existing installation locally without
+downloading again. The installation is shared across the user's state
+directories. `vm vmm use` changes the selection for one state directory.
+Use `vm --state-dir /path/to/state vmm use default` to clear that selection.
+
+The client sends the project pin in request configuration version 8.
+Upgrade the client and daemon together and restart the daemon. Existing
+registrations keep their settings and start without a project pin. After
+editing `.vm.cfg`, run a command such as `vm ps` for that state directory
+to refresh the configuration used by BMC and recovery starts.
+
+For a reproducible project, set the optional root `vmm` mapping in `.vm.cfg`.
+Its only field, `build-id`, requires 64 lowercase hexadecimal characters.
+Replace the example values with your team's build ID, URL and archive digest.
+
+```yaml
+vmm:
+  build-id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+native-qemu:
+  prebuilt-url: https://mirror.example/qemu-linux-arm64.tar.gz
+  prebuilt-sha256: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+```
+
+With this file, `vm vmm install` reads the project ID and archive settings.
+An explicit build ID takes precedence for that install. Pass both flags
+together to replace the archive settings. Use an HTTPS, HTTP or absolute
+`file://` URL. HTTP redirects must stay on the original scheme and host.
+The prebuilt options are optional for an already installed pin.
+
+New starts of native-device VMs choose the first applicable setting below.
+
+1. The [stack's `vmm.build_id`](stack-file-specification.md#pin-a-vmm-build).
+2. The project's `vmm.build-id`.
+3. The state directory's active build from `vm vmm use`.
+4. An explicitly configured `qemu_runtime_path`, otherwise the installed
+   default recipe shipped with this revision of `vm`. Existing installations
+   without that recipe retain their previous runtime selection.
+
+For each explicit ID, `vm` checks a configured `qemu_runtime_path` whose
+`qemu_runtime_build_id` matches, then
+`$XDG_DATA_HOME/vm/vmm/<build-id>` (default `~/.local/share/vm/vmm/<build-id>`)
+and finally `/usr/local/lib/vm/qemu/<build-id>`. A missing selection or
+damaged installation stops launch. Launch never downloads or builds QEMU.
+Changing the selection leaves running VMs, VMs without native devices and
+power-only bindings alone. Checkpoint restore uses its captured identity.
+
+`vm vmm list` shows the default recipe, installed versions, the state
+selection and the project pin, including missing selections. It reads local
+metadata. Use a `vm` built from the head of `main` for the current default.
+`vm vmm build` explicitly compiles the recipe embedded in `vm` into the user
+registry. See [packaging for your mirror](vmm-packaging.md) to use an earlier
+revision. These commands and `vm describe` support `--format json` for CI.
+Keep installed builds available while VMs and checkpoints reference them.
+
 ## Native QEMU download sources
 
 ```yaml

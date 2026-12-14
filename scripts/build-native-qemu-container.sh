@@ -1,6 +1,42 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: MIT
+
+# Shared with the L1 helper. Read the build ID produced by vm instead of
+# reconstructing it from a second copy of the build recipe.
+native_qemu_artifact_id() {
+  python3 - "$1" <<'PY'
+import json
+import os
+import pathlib
+import re
+import sys
+
+output = pathlib.Path(sys.argv[1])
+if output.is_symlink() or not output.is_dir():
+    raise SystemExit(f"Native QEMU artifacts are unavailable.\n  expected directory: {output}")
+manifests = list(output.glob("*/vmctl-runtime.json"))
+if len(manifests) != 1:
+    raise SystemExit(f"Expected one QEMU runtime manifest.\n  output directory: {output}\n  received count: {len(manifests)}")
+manifest = manifests[0]
+runtime = manifest.parent
+if runtime.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+    raise SystemExit(f"QEMU runtime manifest is unavailable.\n  expected path: {manifest}")
+try:
+    data = json.loads(manifest.read_text())
+except (OSError, ValueError) as exc:
+    raise SystemExit(f"QEMU runtime manifest cannot be read.\n  manifest: {manifest}\n  system error: {exc}")
+if not re.fullmatch("[0-9a-f]{64}", runtime.name) or not isinstance(data, dict) or data.get("build_id") != runtime.name:
+    raise SystemExit(f"QEMU runtime manifest and directory must identify the same valid build.\n  manifest: {manifest}")
+for name in ("qemu-system-x86_64", "qemu-system-aarch64"):
+    binary = runtime / "bin" / name
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise SystemExit(f"QEMU runtime executable is unavailable.\n  expected path: {binary}")
+print(runtime.name)
+PY
+}
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+
 set -euo pipefail
 
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -36,22 +72,8 @@ if [[ "$vm_binary" != */* ]]; then
   }
 fi
 [[ -x "$vm_binary" ]] || { printf 'vm executable is missing or not executable.\n  expected path: %s\n' "$vm_binary" >&2; exit 1; }
-command -v go >/dev/null || { printf 'go is required to calculate the native QEMU BuildID.\n' >&2; exit 1; }
-command -v python3 >/dev/null || { printf 'python3 is required to calculate the native QEMU BuildID.\n' >&2; exit 1; }
-BUILD_ID="$(python3 - "$REPOSITORY_DIR" <<'PY'
-import hashlib
-import pathlib
-import subprocess
-import sys
-root = pathlib.Path(sys.argv[1])
-arch = subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
-parts = [b"runtime-manifest-v1", arch.encode()]
-for name in ("prepare.sh", "build.sh", "vmctl-pci.c", "prepare-ast2600-i2c.py", "ast2600-i2c-target-test.inc", "prepare-ast2600-dma.py", "arm-platform.h", "arm-smc.inc", "arm-aml.inc", "prepare-arm.py"):
-    parts.append((root / "internal/clients/qemu/native" / name).read_bytes())
-print(hashlib.sha256(b"\0".join(parts)).hexdigest())
-PY
-)"
-readonly PASST_VERSION="$(python3 - "$PASST_SOURCE_DIR/install.go" <<'PY'
+command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
+PASST_VERSION="$(python3 - "$PASST_SOURCE_DIR/install.go" <<'PY'
 import pathlib
 import re
 import sys
@@ -62,6 +84,7 @@ if not match:
 print(match.group(1))
 PY
 )"
+readonly PASST_VERSION
 
 mkdir -p -- "$(dirname -- "$2")"
 output_parent=$(cd -- "$(dirname -- "$2")" && pwd)
@@ -87,7 +110,7 @@ trap cleanup EXIT
 
 cp -- "$SOURCE_DIR/Containerfile" "$build_context/"
 cp -- "$vm_binary" "$build_context/vm"
-docker build --network=host --build-arg "BASE_IMAGE=$docker_base" --build-arg "BUILD_ID=$BUILD_ID" \
+docker build --network=host --build-arg "BASE_IMAGE=$docker_base" \
   --build-arg "BUILD_QEMU=$build_qemu" \
   --build-arg "PASST_VERSION=$PASST_VERSION" \
   --file "$build_context/Containerfile" --tag "$image" "$build_context"
@@ -105,9 +128,17 @@ docker exec "${config_args[@]}" "$container" /usr/local/bin/vm host deps "${depe
 install -d -m 0755 "$output_directory"
 if [[ "$build_qemu" == 1 ]]; then
   BUILD_ID=$(docker exec "$container" readlink /usr/local/lib/vm/qemu/current)
+  if [[ ! "$BUILD_ID" =~ ^[0-9a-f]{64}$ ]]; then
+    printf 'Container selected an invalid QEMU build ID.\n  received build ID: %s\n' "$BUILD_ID" >&2
+    exit 1
+  fi
   docker cp "$container:/usr/local/lib/vm/qemu/$BUILD_ID" "$output_directory/$BUILD_ID"
-  test -x "$output_directory/$BUILD_ID/bin/qemu-system-x86_64"
-  test -x "$output_directory/$BUILD_ID/bin/qemu-system-aarch64"
+  artifact_id=$(native_qemu_artifact_id "$output_directory")
+  if [[ "$artifact_id" != "$BUILD_ID" ]]; then
+    printf 'Exported QEMU build does not match the installed runtime.\n  expected build ID: %s\n  received build ID: %s\n' \
+      "$BUILD_ID" "$artifact_id" >&2
+    exit 1
+  fi
 fi
 install -d -m 0755 "$output_directory/passt"
 docker cp "$container:/usr/local/lib/vm/passt/$PASST_VERSION" \

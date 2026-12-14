@@ -18,6 +18,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/deviceartifact"
 	"github.com/NVIDIA/vmctl/internal/deviceartifact/devicetest"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 )
@@ -27,9 +28,9 @@ type versionWarningBackend struct {
 	events *[]string
 }
 
-func (b versionWarningBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+func (b versionWarningBackend) Start(_ context.Context, m domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
 	*b.events = append(*b.events, "start")
-	return &domain.Runtime{QMPPath: "/unused/qmp.sock"}, nil
+	return &domain.Runtime{QMPPath: "/unused/qmp.sock", QEMU: m.QEMU}, nil
 }
 
 func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
@@ -49,15 +50,28 @@ func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
 	}
 	writeErr := errors.New("warning output failed")
 	for _, tc := range []struct {
-		name, version string
-		emitErr       error
-		want          []string
+		name, version, pin string
+		emitErr            error
+		want               []string
 	}{
-		{"match", "9.2.4", nil, []string{"probe", "start"}},
-		{"mismatch", "10.0.0", nil, []string{"probe", "warning", "start"}},
-		{"output failure", "10.0.0", writeErr, []string{"probe", "warning"}},
+		{"match", "9.2.4", "", nil, []string{"probe", "start"}},
+		{"mismatch", "10.0.0", "", nil, []string{"probe", "warning", "start"}},
+		{"pinned runtime", "10.0.0", strings.Repeat("d", 64), nil, []string{"warning", "start"}},
+		{"output failure", "10.0.0", "", writeErr, []string{"probe", "warning"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			config := vmdconfig.Default()
+			if tc.pin != "" {
+				root := t.TempDir()
+				t.Setenv("XDG_DATA_HOME", root)
+				installTestVMM(t, root, tc.pin, tc.version)
+				config.VMMBuildID = tc.pin
+			} else {
+				// Exercise the backend probe even on a host with the default
+				// native build installed.
+				config.QEMURuntimePath = "/mock/backend"
+				config.QEMURuntimeBuildID = strings.Repeat("e", 64)
+			}
 			var events []string
 			factory := NewRuntimeFactory(RuntimeDependencies{
 				HostArchitecture: "amd64", Backend: versionWarningBackend{events: &events},
@@ -69,7 +83,7 @@ func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
 					return tc.version, nil
 				},
 			})
-			runtime, err := factory(t.Context(), Scope{StateDir: t.TempDir(), Emit: func(_ context.Context, event Event) error {
+			runtime, err := factory(t.Context(), Scope{StateDir: t.TempDir(), VMDConfig: config, Emit: func(_ context.Context, event Event) error {
 				if event.Kind != EventDeviceQEMUVersionMismatch || event.Err == nil || !strings.Contains(event.Err.Error(), "selected QEMU version: "+tc.version) {
 					t.Fatalf("unexpected event: %#v", event)
 				}
@@ -91,6 +105,9 @@ func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
 				t.Fatal(err)
 			}
 			machine := domain.Machine{ID: "machine-id", Name: "lab/host0", Stack: "lab", Arch: "x86_64", State: domain.MachineStopped, Devices: []domain.DeviceAttachment{{Name: "simple", DeviceID: d.ID, Source: d.Name, Port: "left", Library: d.Library, Descriptor: d.Descriptor, Policy: d.Ports[0].Policy}}}
+			if tc.pin == "" {
+				machine.QEMU = &domain.QEMURuntime{Directory: config.QEMURuntimePath, BuildID: config.QEMURuntimeBuildID, Version: tc.version}
+			}
 			if err := runtime.Devices.Store.Add(t.Context(), machine); err != nil {
 				t.Fatal(err)
 			}
@@ -100,6 +117,12 @@ func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
 			}
 			if err == nil && response.Machine.State != domain.MachineRunning {
 				t.Fatalf("warning blocked startup: %#v", response.Machine)
+			}
+			if tc.pin != "" {
+				launch := response.Machine.Runtime
+				if launch == nil || launch.QEMU == nil || launch.QEMU.BuildID != tc.pin {
+					t.Fatalf("backend launched the wrong QEMU: %+v", launch)
+				}
 			}
 			if !reflect.DeepEqual(events, tc.want) {
 				t.Fatalf("events = %v, want %v", events, tc.want)

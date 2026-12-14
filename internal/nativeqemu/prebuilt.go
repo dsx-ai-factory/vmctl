@@ -10,26 +10,91 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/NVIDIA/vmctl/internal/clients/runtimearchive"
-	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/NVIDIA/vmctl/internal/clients/runtimearchive"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"github.com/NVIDIA/vmctl/internal/vmm"
+	"golang.org/x/sys/unix"
 )
+
+// InstallUserArchive installs one verified build in the user's runtime registry.
+// It neither executes the downloaded emulators nor changes the active runtime.
+func InstallUserArchive(ctx context.Context, id, mirror, digest string) (_ string, resultErr error) {
+	if err := vmm.ValidateBuildID(id); err != nil {
+		return "", err
+	}
+	if !validDigest(digest) {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "prebuilt QEMU archive requires a SHA-256 digest",
+			Fields: []diagnostic.Field{{Label: "build ID", Value: id}}, Hint: "provide the archive's 64-character hexadecimal SHA-256 digest"}
+	}
+	root, err := UserRoot()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", archiveError("VMM installation directory cannot be created", root, err)
+	}
+	// Coordinate with source builds on the same registry. Closing the descriptor
+	// releases the lock across processes, including after cancellation.
+	lockPath := filepath.Join(root, ".install.lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600) // #nosec G304 -- The lock has a fixed name in the user's registry.
+	if err != nil {
+		return "", archiveError("VMM installation lock cannot be opened", root, err)
+	}
+	defer func() {
+		if err := lock.Close(); err != nil {
+			resultErr = errors.Join(resultErr, archiveError("VMM installation lock cannot be closed", root, err))
+		}
+	}()
+	if err := lockRegistry(ctx, lock); err != nil {
+		return "", archiveError("VMM installation directory cannot be locked", root, err)
+	}
+	installed := filepath.Join(root, id)
+	if _, err := os.Lstat(installed); err == nil {
+		if _, err := ValidateDirectory(ctx, installed, id); err != nil {
+			return "", err
+		}
+		return installed, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", archiveError("installed VMM build cannot be inspected", installed, err)
+	}
+	return storeArchive(ctx, root, mirror, digest, id, runtimearchive.OpenMirror)
+}
+
+func lockRegistry(ctx context.Context, lock *os.File) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if !errors.Is(err, unix.EWOULDBLOCK) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func archiveError(summary, directory string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	if errors.Is(cause, os.ErrPermission) {
+		code = diagnostic.CodePermission
+	}
+	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "runtime directory", Value: directory}}, Cause: cause}
+}
 
 // InstallArchive accepts a self-contained tar.gz whose root is the runtime
 // directory. Check the archive digest before extracting or executing anything.
-func InstallArchive(ctx context.Context, root, source, digest, expected string) (_ string, resultErr error) {
-	defer func() {
-		if resultErr != nil {
-			var structured *diagnostic.Error
-			if !errors.As(resultErr, &structured) {
-				resultErr = installError("QEMU runtime archive could not be installed", root, resultErr)
-			}
-		}
-	}()
+func InstallArchive(ctx context.Context, root, source, digest, expected string) (string, error) {
 	if root == "" {
 		root = Root
 	}
@@ -40,6 +105,24 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return "", installError("QEMU installation directory cannot be created", root, err)
 	}
+	installed, err := storeArchive(ctx, root, source, digest, expected, runtimearchive.Open)
+	if err != nil {
+		return "", err
+	}
+	return Activate(ctx, root, installed, filepath.Base(installed))
+}
+
+// storeArchive performs the same digest, extraction, and manifest checks for
+// both host setup and user installs. Only host setup activates the result.
+func storeArchive(ctx context.Context, root, source, digest, expected string, open func(context.Context, string) (io.ReadCloser, error)) (_ string, resultErr error) {
+	defer func() {
+		if resultErr != nil {
+			var structured *diagnostic.Error
+			if !errors.As(resultErr, &structured) {
+				resultErr = archiveError("QEMU runtime archive could not be installed", root, resultErr)
+			}
+		}
+	}()
 	staging, err := os.MkdirTemp(root, ".download-")
 	if err != nil {
 		return "", err
@@ -54,14 +137,14 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 	if err != nil {
 		return "", err
 	}
-	reader, err := runtimearchive.Open(ctx, source)
+	reader, err := open(ctx, source)
 	if err != nil {
 		return "", errors.Join(err, archive.Close())
 	}
 	hash := sha256.New()
 	_, copyErr := io.Copy(io.MultiWriter(archive, hash), reader)
 	if err := errors.Join(copyErr, reader.Close(), archive.Close()); err != nil {
-		return "", installError("QEMU runtime download failed", root, err)
+		return "", archiveError("QEMU runtime download failed", root, err)
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != strings.ToLower(digest) {
 		return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "prebuilt QEMU archive checksum does not match", Fields: []diagnostic.Field{{Label: "expected SHA-256", Value: strings.ToLower(digest)}, {Label: "actual SHA-256", Value: hex.EncodeToString(hash.Sum(nil))}}}
@@ -77,10 +160,13 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 	if err != nil {
 		return "", err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", archiveError("QEMU runtime installation was canceled", root, err)
+	}
 	installed := filepath.Join(root, m.BuildID)
 	if _, err := os.Lstat(installed); errors.Is(err, os.ErrNotExist) {
 		if err := os.Rename(destination, installed); err != nil {
-			return "", installError("QEMU runtime cannot be installed", installed, err)
+			return "", archiveError("QEMU runtime cannot be installed", installed, err)
 		}
 	} else if err != nil {
 		return "", err
@@ -93,7 +179,7 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 			return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU build ID is already installed with different contents", Fields: []diagnostic.Field{{Label: "build ID", Value: m.BuildID}, {Label: "installed directory", Value: installed}}, Hint: "use an artifact with a distinct build ID; the existing runtime has been retained"}
 		}
 	}
-	return Activate(ctx, root, installed, m.BuildID)
+	return installed, nil
 }
 
 func extractArchive(ctx context.Context, archive, destination string) (resultErr error) {

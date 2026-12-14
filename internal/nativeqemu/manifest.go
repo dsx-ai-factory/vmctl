@@ -132,23 +132,9 @@ func ValidateDirectory(ctx context.Context, directory, expected string) (Manifes
 		return m, manifestError("QEMU runtime directory is unavailable", directory, err)
 	}
 	directory = canonical
-	manifestPath := filepath.Join(directory, ManifestName)
-	info, err := os.Lstat(manifestPath)
+	m, err = readManifest(directory, expected)
 	if err != nil {
-		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
-	}
-	if !info.Mode().IsRegular() {
-		return m, manifestError("QEMU runtime manifest is not a regular file", directory, nil)
-	}
-	data, err := readRuntimeFile(directory, ManifestName)
-	if err != nil {
-		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
-	}
-	if err := json.Unmarshal(data, &m); err != nil {
-		return m, manifestError("QEMU runtime manifest is invalid", directory, err)
-	}
-	if !validDigest(m.BuildID) || m.Version == "" || m.HostArchitecture != runtime.GOARCH || (expected != "" && m.BuildID != expected) {
-		return m, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime identity does not match", Fields: []diagnostic.Field{{Label: "runtime directory", Value: directory}, {Label: "expected build ID", Value: expected}, {Label: "actual build ID", Value: m.BuildID}, {Label: "expected host architecture", Value: runtime.GOARCH}, {Label: "actual host architecture", Value: m.HostArchitecture}}}
+		return m, err
 	}
 	actual, err := inventory(ctx, directory)
 	if err != nil {
@@ -176,6 +162,29 @@ func ValidateDirectory(ctx context.Context, directory, expected string) (Manifes
 		if info.Mode().Perm()&0111 == 0 {
 			return m, manifestError("QEMU runtime executable is not runnable", directory, errors.New(name))
 		}
+	}
+	return m, nil
+}
+
+func readManifest(directory, expected string) (Manifest, error) {
+	var m Manifest
+	manifestPath := filepath.Join(directory, ManifestName)
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
+	}
+	if !info.Mode().IsRegular() {
+		return m, manifestError("QEMU runtime manifest is not a regular file", directory, nil)
+	}
+	data, err := readRuntimeFile(directory, ManifestName)
+	if err != nil {
+		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return m, manifestError("QEMU runtime manifest is invalid", directory, err)
+	}
+	if !validDigest(m.BuildID) || m.Version == "" || m.HostArchitecture != runtime.GOARCH || (expected != "" && m.BuildID != expected) {
+		return m, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime identity does not match", Fields: []diagnostic.Field{{Label: "runtime directory", Value: directory}, {Label: "expected build ID", Value: expected}, {Label: "actual build ID", Value: m.BuildID}, {Label: "expected host architecture", Value: runtime.GOARCH}, {Label: "actual host architecture", Value: m.HostArchitecture}}}
 	}
 	return m, nil
 }

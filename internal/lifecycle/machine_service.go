@@ -61,12 +61,14 @@ type machineControlContextStore interface {
 // MachineDependencies is the complete construction-time lifecycle policy.
 // The same value is used for foreground, device, BMC and recovery entry points.
 type MachineDependencies struct {
-	Store       MachineServiceStore
-	Disk        MachineDisk
-	Backend     backend.VM
-	Network     network.Manager
-	Config      vmdconfig.VMDConfig
-	BeforeStart func(context.Context, domain.Machine) error
+	Store   MachineServiceStore
+	Disk    MachineDisk
+	Backend backend.VM
+	Network network.Manager
+	Config  vmdconfig.VMDConfig
+	// BeforeStart may select the runtime on the launch copy before network
+	// preparation. The backend persists its identity with the prepared runtime.
+	BeforeStart func(context.Context, *domain.Machine) error
 	Media       MediaCleaner
 }
 

@@ -13,9 +13,10 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/vmm"
 )
 
-const stackRegistrationColumns = `name, source_path, source_digest, machine_order_json, created_at, updated_at, coalesce(ssh_key_id, '')`
+const stackRegistrationColumns = `name, source_path, source_digest, machine_order_json, created_at, updated_at, coalesce(ssh_key_id, ''), vmm_build_id`
 
 func (s *Store) ListStackRegistrations(ctx context.Context) ([]domain.StackRegistration, error) {
 	return readStore(ctx, s, func(r sqlRunner) ([]domain.StackRegistration, error) {
@@ -53,6 +54,15 @@ func (s *Store) StackRegistration(ctx context.Context, name string) (domain.Stac
 }
 
 func (s *Store) UpsertStackRegistration(ctx context.Context, registration domain.StackRegistration) error {
+	if registration.VMMBuildID != "" {
+		if err := vmm.ValidateBuildID(registration.VMMBuildID); err != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "stack VMM build ID is invalid",
+				Fields: []diagnostic.Field{{Label: "stack", Value: registration.Name}, {Label: "problem", Value: err.Error()}},
+				Hint:   "provide the full lowercase build ID or omit the pin", Cause: err,
+			}
+		}
+	}
 	machineOrder, err := json.Marshal(registration.MachineOrder)
 	if err != nil {
 		return fmt.Errorf("encode stack machine order: %w", err)
@@ -72,15 +82,16 @@ func (s *Store) UpsertStackRegistration(ctx context.Context, registration domain
 			}
 		}
 		_, err := conn.ExecContext(ctx, `INSERT INTO stack_registrations (
-name, source_path, source_digest, machine_order_json, created_at, updated_at, ssh_key_id
-) VALUES (?, ?, ?, ?, ?, ?, nullif(?, ''))
+name, source_path, source_digest, machine_order_json, created_at, updated_at, ssh_key_id, vmm_build_id
+) VALUES (?, ?, ?, ?, ?, ?, nullif(?, ''), ?)
 ON CONFLICT(name) DO UPDATE SET
 source_path = excluded.source_path,
 source_digest = excluded.source_digest,
 machine_order_json = excluded.machine_order_json,
+vmm_build_id = excluded.vmm_build_id,
 updated_at = excluded.updated_at,
 ssh_key_id = coalesce(excluded.ssh_key_id, stack_registrations.ssh_key_id)`, registration.Name, registration.Source,
-			registration.SourceDigest, string(machineOrder), formatTime(registration.CreatedAt), formatTime(registration.UpdatedAt), registration.SSHKeyID)
+			registration.SourceDigest, string(machineOrder), formatTime(registration.CreatedAt), formatTime(registration.UpdatedAt), registration.SSHKeyID, nullString(registration.VMMBuildID))
 		if err != nil {
 			return fmt.Errorf("register stack %q: %w", registration.Name, err)
 		}
@@ -113,9 +124,10 @@ func (s *Store) RemoveStackRegistration(ctx context.Context, name string) error 
 
 func scanStackRegistration(row scanner) (domain.StackRegistration, error) {
 	var registration domain.StackRegistration
+	var pin sql.NullString
 	var machineOrder, createdAt, updatedAt string
 	if err := row.Scan(&registration.Name, &registration.Source, &registration.SourceDigest,
-		&machineOrder, &createdAt, &updatedAt, &registration.SSHKeyID); err != nil {
+		&machineOrder, &createdAt, &updatedAt, &registration.SSHKeyID, &pin); err != nil {
 		return registration, err
 	}
 	if err := json.Unmarshal([]byte(machineOrder), &registration.MachineOrder); err != nil {
@@ -132,6 +144,10 @@ func scanStackRegistration(row scanner) (domain.StackRegistration, error) {
 		seen[name] = struct{}{}
 	}
 	var err error
+	registration.VMMBuildID, err = decodeStackVMMBuildID(registration.Name, pin)
+	if err != nil {
+		return registration, err
+	}
 	registration.CreatedAt, err = parseTime(createdAt)
 	if err != nil {
 		return registration, stateDecodeError(fmt.Errorf("decode stack registration creation time: %w", err))
@@ -141,4 +157,18 @@ func scanStackRegistration(row scanner) (domain.StackRegistration, error) {
 		return registration, stateDecodeError(fmt.Errorf("decode stack registration update time: %w", err))
 	}
 	return registration, nil
+}
+
+func decodeStackVMMBuildID(stack string, pin sql.NullString) (string, error) {
+	if !pin.Valid {
+		return "", nil
+	}
+	if err := vmm.ValidateBuildID(pin.String); err != nil {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "saved stack VMM build ID is invalid",
+			Fields: []diagnostic.Field{{Label: "stack", Value: stack}, {Label: "problem", Value: err.Error()}},
+			Hint:   "restore the state database from a valid backup", Cause: stateDecodeError(err),
+		}
+	}
+	return pin.String, nil
 }

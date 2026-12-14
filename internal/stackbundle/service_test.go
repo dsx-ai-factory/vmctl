@@ -289,7 +289,11 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	yaml := []byte("version: '0.6'\nname: cluster\nvms:\n  one:\n    firmware: /stack/firmware.fd\n")
+	registration.VMMBuildID = strings.Repeat("b", 64)
+	if err := s.Store.UpsertStackRegistration(t.Context(), registration); err != nil {
+		t.Fatal(err)
+	}
+	yaml := []byte("version: '0.6'\nname: cluster\nvmm: {build_id: " + registration.VMMBuildID + "}\nvms:\n  one:\n    firmware: /stack/firmware.fd\n")
 	if err := os.WriteFile(registration.Source, yaml, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +317,9 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		if m.StackVMMBuildID != registration.VMMBuildID {
+			t.Fatalf("restored machine lost its stack VMM pin: %q", m.StackVMMBuildID)
+		}
 		if id == "one" && m.Firmware != "/stack/firmware.fd" {
 			t.Fatalf("firmware reference changed: %q", m.Firmware)
 		}
@@ -326,7 +333,7 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.Source != filepath.Join(path, "stack.yaml") || restored.SourceDigest == "" {
+	if restored.Source != filepath.Join(path, "stack.yaml") || restored.SourceDigest == "" || restored.VMMBuildID != registration.VMMBuildID {
 		t.Fatalf("restored registration: %+v", restored)
 	}
 }

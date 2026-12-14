@@ -501,8 +501,11 @@ func (c *CLI) machineCommands(listName string) []*urfavecli.Command {
 		c.daemonActions(commandLeaf("wait", "wait for a machine observation or terminal power operation", "<machine>", func(ctx context.Context, cmd *urfavecli.Command) int {
 			return c.waitMachine(ctx, cmd.Args().Slice(), cmd.String("observed"), cmd.String("operation"), cmd.Duration("timeout"))
 		}, stringOption("observed", "", "wait for a settled machine observation: running, stopped, frozen, or ready"), stringOption("operation", "", "wait for this power operation ID"), durationOption("timeout", 2*time.Minute, "maximum wait"))),
+		c.daemonActions(commandLeaf("describe", "show the QEMU version and build used by a machine", "<machine> [machine...]", func(ctx context.Context, cmd *urfavecli.Command) int {
+			return c.inspect(ctx, cmd.Args().Slice(), cmd.String("format"), cmd.Bool("no-wait"), cmd.Name == "describe")
+		}, outputFormatFlag("text"), boolOption("no-wait", "return the saved machine snapshot immediately"))),
 		c.daemonActions(commandLeaf("inspect", "show machine diagnostics", "<machine> [machine...]", func(ctx context.Context, cmd *urfavecli.Command) int {
-			return c.inspect(ctx, cmd.Args().Slice(), cmd.String("format"), cmd.Bool("no-wait"))
+			return c.inspect(ctx, cmd.Args().Slice(), cmd.String("format"), cmd.Bool("no-wait"), cmd.Name == "describe")
 		}, outputFormatFlag("json"), boolOption("no-wait", "return the saved machine snapshot immediately"))),
 	}
 }
@@ -544,6 +547,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 			return c.doctor(ctx)
 		})),
 		c.localProcessActions(c.hostCommand()),
+		c.vmmCommand(),
 		c.localActions(commandLeaf("version", "print build provenance and supported formats", "", func(_ context.Context, command *urfavecli.Command) int {
 			if command.Args().Len() != 0 {
 				return c.usageFail(unexpectedArguments("vm version", command.Args().Slice(), "vm version [--format text|json]"))

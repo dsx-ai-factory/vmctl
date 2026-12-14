@@ -282,3 +282,8 @@ steps of its power transitions, and the triggers on `machine_runtimes` that
 maintain it. Existing machines start at zero, whether running or stopped, and
 their runtimes are unchanged; the first transition after the upgrade is
 counted. See [power generation](operations.md#power-generation).
+
+Migration 75 adds the optional VMM build ID to each stack registration.
+Existing stacks have no pin. Updating or clearing the pin affects future
+native-device launches and preserves the recorded QEMU identity and power
+generation of each VM.

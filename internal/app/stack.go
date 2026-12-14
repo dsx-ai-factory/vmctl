@@ -74,6 +74,7 @@ type StackService struct {
 }
 
 type StackServiceConfig struct {
+	StateDir                  string
 	ResolvePlatform           func(context.Context, domain.RequestedPlatform, *domain.QEMURuntime) (domain.ResolvedPlatform, error)
 	FirmwarePackages          *firmwarepackage.Service
 	VMDConfig                 vmdconfig.VMDConfig
@@ -432,6 +433,10 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 				}
 			} else {
 				runtime = nil
+			}
+			runtime, err = selectVMMRuntime(ctx, s.config.StateDir, s.config.VMDConfig, request.Config.VMMBuildID(), stackUsesNativeDevice(vm, devices), runtime)
+			if err != nil {
+				return plan, err
 			}
 			platform, err := s.config.ResolvePlatform(ctx, selection, runtime)
 			if err != nil {

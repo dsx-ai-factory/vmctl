@@ -227,7 +227,7 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 	return 0
 }
 
-func (c *CLI) inspect(ctx context.Context, args []string, format string, noWait bool) int {
+func (c *CLI) inspect(ctx context.Context, args []string, format string, noWait, describe bool) int {
 	if err := validateOutputFormat(c.command, format); err != nil {
 		return c.usageFail(err)
 	}
@@ -251,6 +251,9 @@ func (c *CLI) inspect(ctx context.Context, args []string, format string, noWait 
 		machines = append(machines, response.Machine)
 	}
 	if format == "text" {
+		if describe {
+			return c.printMachineTable(machines, []machineview.Column{machineview.ColumnName, machineview.ColumnStatus, machineview.ColumnQEMU, machineview.ColumnQEMUBuild})
+		}
 		return c.printMachineTable(machines, machineview.Default())
 	}
 	if len(machines) == 1 {

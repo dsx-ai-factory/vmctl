@@ -16,6 +16,19 @@ support contract.
 
 ### Added
 
+- `vm vmm list`, `install`, `build` and `use` manage QEMU builds without
+  changing the host default. Users can install a checksummed archive from
+  their own mirror and select it per state directory. `vm describe` shows
+  the running VM's QEMU version and build ID.
+- Native-device VMs can use a QEMU build pinned in `.vm.cfg` or the stack.
+  Stack formats 0.5–0.7 honor `vmm.build_id` on new starts. Format 1.0
+  validates and preserves it in normalized output. State migration 75
+  records the stack pin independently of each running VM's build.
+  Request configuration version 8 carries the project pin. Upgrade the
+  client and daemon together.
+- New native QEMU builds share a logical ID across host platforms. Each
+  host still needs its own compatible artifact and checksum. Existing build
+  IDs remain valid for installed runtimes and checkpoints.
 - BMC virtual media limits in `.vm.cfg`: `virtual-media.max-upload-mib`
   (default 4096, at most 8192) and `timeouts.virtual-media-import` (default
   30s, at most 30m) let a library BMC insert an installer image larger than

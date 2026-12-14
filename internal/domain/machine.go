@@ -111,6 +111,7 @@ type Machine struct {
 	Runtime              *Runtime           `json:"runtime,omitempty"`
 	CreatedAt            time.Time          `json:"created_at"`
 	Stack                string             `json:"stack,omitempty"`
+	StackVMMBuildID      string             `json:"-"` // Derived from the owning stack for the next launch.
 }
 
 // MediaBootSelection identifies immutable content, independently of its guest
@@ -184,6 +185,9 @@ type RuntimeVolumeAttachments struct {
 
 // QEMURuntime identifies an immutable runtime directory selected for a launch.
 type QEMURuntime struct {
+	// VMMPinned distinguishes an explicit launch pin from an unconfigured
+	// machine's saved runtime when a pin is later removed.
+	VMMPinned   bool   `json:"vmm_pinned,omitempty"`
 	MachineType string `json:"machine_type,omitempty"`
 	BuildID     string `json:"build_id"`
 	Version     string `json:"version"`

@@ -306,6 +306,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			resolvePlatform = resolver.ResolvePlatform
 		}
 		stacks := NewStackService(StackServiceConfig{
+			StateDir:                  store.Dir(),
 			ResolvePlatform:           resolvePlatform,
 			StackSSHKey:               store.PrepareStackKey,
 			StackSSHIdentity:          store.StackSSHIdentity,

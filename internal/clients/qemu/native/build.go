@@ -13,7 +13,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -66,9 +65,10 @@ func runtimeFiles() []struct{ name, data string } {
 	}
 }
 
-// BuildID changes whenever the pinned source, frontend, recipe, or host ISA changes.
+// BuildID identifies the logical QEMU build across hosts. The manifest
+// separately identifies the host architecture and checksums each artifact.
 func BuildID() string {
-	parts := []string{"runtime-manifest-v1", runtime.GOARCH}
+	parts := []string{"vmctl-qemu-build-v1", QEMUVersion}
 	for _, file := range runtimeFiles() {
 		parts = append(parts, file.data)
 	}

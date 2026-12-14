@@ -76,10 +76,19 @@ func scanMachine(row scanner) (domain.Machine, error) {
 }
 
 func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
-	var identity, reconciled sql.NullString
-	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime, CASE WHEN force_stop_id IS NOT NULL THEN 'stopped' ELSE COALESCE(desired_state,state) END, last_reconciled_at, COALESCE(last_observed_state,''), COALESCE(force_stop_id,''), desired_revision, power_generation FROM machines WHERE id = ?`, machine.ID).Scan(&identity, &machine.DesiredState, &reconciled, &machine.LastObservedState, &machine.ForceStopID, &machine.DesiredRevision, &machine.PowerGeneration); err != nil {
+	var identity, reconciled, stackPin sql.NullString
+	if err := r.QueryRowContext(ctx, `SELECT qemu_runtime,
+CASE WHEN force_stop_id IS NOT NULL THEN 'stopped' ELSE COALESCE(desired_state,state) END,
+last_reconciled_at, COALESCE(last_observed_state,''), COALESCE(force_stop_id,''), desired_revision, power_generation,
+(SELECT vmm_build_id FROM stack_registrations WHERE name = machines.stack)
+FROM machines WHERE id = ?`, machine.ID).Scan(&identity, &machine.DesiredState, &reconciled, &machine.LastObservedState, &machine.ForceStopID, &machine.DesiredRevision, &machine.PowerGeneration, &stackPin); err != nil {
 		return err
 	}
+	pin, err := decodeStackVMMBuildID(machine.Stack, stackPin)
+	if err != nil {
+		return err
+	}
+	machine.StackVMMBuildID = pin
 	if reconciled.Valid {
 		at, err := parseTime(reconciled.String)
 		if err != nil {
@@ -111,7 +120,7 @@ func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) e
 	if err := r.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM machine_tpm WHERE machine_id = ?)", machine.ID).Scan(&machine.TPM); err != nil {
 		return fmt.Errorf("load machine TPM setting: %w", err)
 	}
-	err := r.QueryRowContext(ctx, "SELECT image,digest FROM machine_firmware WHERE machine_id = ?", machine.ID).Scan(&machine.FirmwareImage, &machine.FirmwareDigest)
+	err = r.QueryRowContext(ctx, "SELECT image,digest FROM machine_firmware WHERE machine_id = ?", machine.ID).Scan(&machine.FirmwareImage, &machine.FirmwareDigest)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("load machine firmware pin: %w", err)
 	}

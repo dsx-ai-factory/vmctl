@@ -5,6 +5,8 @@ package native
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,20 +19,55 @@ import (
 )
 
 func TestBuildIDChangesWithAST2600Inputs(t *testing.T) {
-	for name, input := range map[string]*string{
+	checkBuildIDChanges(t, map[string]*string{
 		"I2C preparation": &prepareAST2600I2C,
 		"DMA preparation": &prepareAST2600DMA,
 		"regression test": &ast2600I2CTest,
-	} {
+	})
+}
+
+func TestBuildIDChangesWithRecipesAndFrontend(t *testing.T) {
+	checkBuildIDChanges(t, map[string]*string{
+		"prepare.sh":     &prepareScript,
+		"build.sh":       &buildScript,
+		"vmctl-pci.c":    &frontend,
+		"arm-platform.h": &armPlatform,
+		"arm-smc.inc":    &armSMC,
+		"arm-aml.inc":    &armAML,
+		"prepare-arm.py": &prepareArm,
+	})
+}
+
+func checkBuildIDChanges(t *testing.T, inputs map[string]*string) {
+	t.Helper()
+	for name, input := range inputs {
 		t.Run(name, func(t *testing.T) {
 			original := *input
 			t.Cleanup(func() { *input = original })
 			before := (Builder{}).BuildID()
-			*input += "\nchanged I2C build input\n"
+			*input += "\nchanged build input\n"
 			if (Builder{}).BuildID() == before {
-				t.Fatal("changing an AST2600 build input reused the native runtime build ID")
+				t.Fatalf("changing %s reused the native runtime build ID", name)
 			}
 		})
+	}
+}
+
+func TestBuildIDIsPortableAcrossHosts(t *testing.T) {
+	// A project pin names the same inputs on every host. The artifact
+	// manifest checks host compatibility and the installed binary contents.
+	inputs := strings.Join([]string{
+		"vmctl-qemu-build-v1", QEMUVersion, prepareScript, buildScript, frontend,
+		prepareAST2600I2C, ast2600I2CTest, prepareAST2600DMA,
+		armPlatform, armSMC, armAML, prepareArm,
+	}, "\x00")
+	digest := sha256.Sum256([]byte(inputs))
+	want := hex.EncodeToString(digest[:])
+	if got := BuildID(); got != want {
+		t.Fatalf("BuildID() = %q, want portable build ID %q", got, want)
+	}
+	if got := (Builder{}).BuildID(); got != want {
+		t.Fatalf("default builder ID = %q, want %q", got, want)
 	}
 }
 

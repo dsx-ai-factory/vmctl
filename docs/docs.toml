@@ -23,6 +23,7 @@ nav = [
     { title = "Manage a stack", path = "docs/user/manage-stacks.md" },
     { title = "Publish a port", path = "docs/user/publish-ports.md" },
     { title = "Build and reuse images", path = "docs/user/build-images.md" },
+    { title = "Manage native QEMU builds", path = "docs/vmm-packaging.md" },
     { title = "Transfer images", path = "docs/image-transfer.md" },
     { title = "Connect hosts", path = "docs/user/connect-hosts.md" },
   ] },

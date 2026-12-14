@@ -4,6 +4,7 @@
 package vmdconfig
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,42 @@ func TestDefaultIsValidAndComplete(t *testing.T) {
 	}
 	if config.StrictHostKeyChecking {
 		t.Fatal("StrictHostKeyChecking is on by default, want opt-in")
+	}
+}
+
+func TestVMMBuildIDRoundTrip(t *testing.T) {
+	for _, id := range []string{"", strings.Repeat("0123456789abcdef", 4)} {
+		cfg := Default()
+		cfg.VMMBuildID = id
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"vmm_build_id":`) != (id != "") {
+			t.Fatalf("unexpected vmm_build_id field for pin %q: %s", id, data)
+		}
+		var decoded VMDConfig
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if err := decoded.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if decoded != cfg {
+			t.Fatalf("decoded configuration = %+v, want %+v", decoded, cfg)
+		}
+	}
+}
+
+func TestValidateRejectsInvalidVMMBuildID(t *testing.T) {
+	const want = "VMM build ID must contain exactly 64 lowercase hexadecimal characters"
+	for _, id := range []string{strings.Repeat("a", 63), strings.Repeat("a", 65), strings.Repeat("A", 64), strings.Repeat("g", 64), "latest"} {
+		cfg := Default()
+		cfg.VMMBuildID = id
+		err := cfg.Validate()
+		if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || err.Error() != want {
+			t.Fatalf("Validate(%q) error = %v, want %s", id, err, want)
+		}
 	}
 }
 

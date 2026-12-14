@@ -9,6 +9,7 @@ import "time"
 // the dependency order needed to tear it down without reopening that manifest.
 type StackRegistration struct {
 	SSHKeyID     string    `json:"ssh_key_id,omitempty"`
+	VMMBuildID   string    `json:"vmm_build_id,omitempty"`
 	Name         string    `json:"name"`
 	Source       string    `json:"source,omitempty"`
 	SourceDigest string    `json:"source_digest,omitempty"`

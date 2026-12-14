@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/clients/qemu/native"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -72,6 +73,17 @@ func activate(ctx context.Context, root, directory, expected string, verify func
 // Find selects an exact build when known; version-only legacy snapshots must
 // have exactly one matching installed build.
 func Find(ctx context.Context, root, buildID, version string) (string, Manifest, error) {
+	// Older host registrations may contain uppercase hexadecimal IDs. Keep
+	// their exact paths, even though new VMM pins require lowercase.
+	if root == "" && validDigest(buildID) && buildID == strings.ToLower(buildID) {
+		// A checkpoint created with a per-user pin needs the same exact
+		// registration even if the project's current pin has changed.
+		path, m, err := ResolvePin(ctx, buildID, "", "")
+		if err != nil || (version != "" && m.Version != version) {
+			return "", m, missingRuntime(buildID, version, err)
+		}
+		return path, m, nil
+	}
 	if root == "" {
 		root = Root
 	}

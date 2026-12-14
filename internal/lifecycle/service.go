@@ -57,7 +57,7 @@ type transitionService struct {
 	Network        network.Manager
 	Config         vmdconfig.VMDConfig
 	Now            func() time.Time
-	BeforeStart    func(context.Context, domain.Machine) error
+	BeforeStart    func(context.Context, *domain.Machine) error
 }
 
 func (s transitionService) config() vmdconfig.VMDConfig {
@@ -91,7 +91,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	}
 
 	if s.BeforeStart != nil {
-		if err := s.BeforeStart(ctx, machine); err != nil {
+		if err := s.BeforeStart(ctx, &machine); err != nil {
 			return domain.Machine{}, err
 		}
 	}

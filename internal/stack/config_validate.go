@@ -15,10 +15,32 @@ import (
 	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/architecture"
 	vmbuild "github.com/NVIDIA/vmctl/internal/build"
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
+	"github.com/NVIDIA/vmctl/internal/vmm"
 )
+
+func (c Config) validateVMM() error {
+	if c.VMM == nil {
+		return nil
+	}
+	if c.Version != FormatVersionV5 && c.Version != FormatVersionV6 && c.Version != FormatVersionV7 && c.Version != FormatVersionV1 {
+		return errors.New("vmm requires stack format 0.5 or later")
+	}
+	if err := vmm.ValidateBuildID(c.VMM.BuildID); err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "stack file is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "source", Value: c.Source}, {Label: "field", Value: "vmm.build_id"},
+				{Label: "problem", Value: err.Error()},
+			},
+			Hint: "use the full build ID or omit vmm to inherit the project selection", Cause: err,
+		}
+	}
+	return nil
+}
 
 func (c Config) Validate() error {
 	if c.Version == FormatVersionV1 {
@@ -30,6 +52,9 @@ func (c Config) Validate() error {
 	}
 	if !supportedFormatVersion(version) {
 		return fmt.Errorf("stack format version %q is unsupported; supported versions are %s", c.Version, supportedFormatVersionsDescription())
+	}
+	if err := c.validateVMM(); err != nil {
+		return err
 	}
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("stack name must not be empty")

@@ -8,11 +8,20 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"golang.org/x/sys/unix"
 )
 
 func TestActivationRetainsOldRuntimeAndRejectsFailedVerification(t *testing.T) {
@@ -97,6 +106,16 @@ func TestPrebuiltCannotSilentlyReuseDifferentContents(t *testing.T) {
 	if err := WriteManifest(t.Context(), source, id, "11.1.0"); err != nil {
 		t.Fatal(err)
 	}
+	archivePath, digest := runtimeArchiveFixture(t, source)
+	_, err := InstallArchive(t.Context(), root, "file://"+archivePath, digest, id)
+	want := "QEMU build ID is already installed with different contents\n  build ID: " + id + "\n  installed directory: " + filepath.Join(root, id) + "\n  hint: use an artifact with a distinct build ID; the existing runtime has been retained"
+	if err == nil || err.Error() != want {
+		t.Fatalf("conflicting artifact: %v", err)
+	}
+}
+
+func runtimeArchiveFixture(t *testing.T, source string) (string, string) {
+	t.Helper()
 	archivePath := filepath.Join(t.TempDir(), "runtime.tar.gz")
 	file, err := os.Create(archivePath)
 	if err != nil {
@@ -124,10 +143,167 @@ func TestPrebuiltCannotSilentlyReuseDifferentContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(data)
-	_, err = InstallArchive(t.Context(), root, "file://"+archivePath, hex.EncodeToString(digest[:]), id)
-	want := "QEMU build ID is already installed with different contents\n  build ID: " + id + "\n  installed directory: " + filepath.Join(root, id) + "\n  hint: use an artifact with a distinct build ID; the existing runtime has been retained"
-	if err == nil || err.Error() != want {
-		t.Fatalf("conflicting artifact: %v", err)
+	return archivePath, hex.EncodeToString(digest[:])
+}
+
+func TestVMMInstallUserArchiveOnceAcrossConcurrentRequests(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	id := strings.Repeat("a", 64)
+	archive, digest := runtimeArchiveFixture(t, runtimeFixture(t, t.TempDir(), id, "11.1.0"))
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.ServeFile(w, r, archive)
+	}))
+	defer server.Close()
+
+	root, err := UserRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, id)
+	type result struct {
+		dir string
+		err error
+	}
+	results := make(chan result, 4)
+	ctx := t.Context()
+	for range cap(results) {
+		go func() {
+			dir, err := InstallUserArchive(ctx, id, server.URL+"/runtime.tar.gz", digest)
+			results <- result{dir, err}
+		}()
+	}
+	for range cap(results) {
+		if got := <-results; got.err != nil || got.dir != want {
+			t.Errorf("install = %q, %v, want %q", got.dir, got.err, want)
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 2 || entries[0].Name() != ".install.lock" || entries[1].Name() != id {
+		t.Fatalf("expected one installation and no activation or staging files: %v, %v", entries, err)
+	}
+	if _, err := ValidateDirectory(ctx, want, id); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := InstallUserArchive(ctx, id, "file:///missing/archive", digest); err != nil || dir != want {
+		t.Fatalf("offline reuse = %q, %v", dir, err)
+	}
+	after, err := os.Stat(want)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatalf("installation was replaced on reuse: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(want, "bin", "qemu-system-x86_64"), []byte("corruption"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallUserArchive(ctx, id, server.URL+"/runtime.tar.gz", digest); !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+		t.Fatalf("corruption was ignored: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("mirror requests = %d, want 1", got)
+	}
+}
+
+func TestVMMInstallUserArchiveRejectsInvalidInputs(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	id := strings.Repeat("a", 64)
+	for _, tc := range []struct{ id, digest, want string }{
+		{"../current", id, "VMM build ID must contain exactly 64 lowercase hexadecimal characters"},
+		{id, "", "prebuilt QEMU archive requires a SHA-256 digest\n  build ID: " + id + "\n  hint: provide the archive's 64-character hexadecimal SHA-256 digest"},
+		{id, id, "QEMU archive URL must use HTTPS, HTTP, or an absolute file URL"},
+	} {
+		_, err := InstallUserArchive(t.Context(), tc.id, "relative", tc.digest)
+		if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || err.Error() != tc.want {
+			t.Fatalf("install error = %v, want %s", err, tc.want)
+		}
+	}
+}
+
+func TestVMMInstallUserArchiveWaitsForSourceBuild(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	root, err := UserRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(root, ".install.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := lock.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	id := strings.Repeat("b", 64)
+	_, err = InstallUserArchive(ctx, id, "file:///missing/archive", id)
+	want := "VMM installation directory cannot be locked\n  runtime directory: " + root + "\n  system error: context deadline exceeded"
+	if !errors.Is(err, context.DeadlineExceeded) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("lock wait error = %v, want %s", err, want)
+	}
+}
+
+func TestVMMInstallUserArchiveDoesNotPublishBadArtifacts(t *testing.T) {
+	for _, reason := range []string{"digest", "build ID", "host", "inventory"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			root, err := UserRoot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := strings.Repeat("a", 64)
+			source := runtimeFixture(t, t.TempDir(), id, "11.1.0")
+			switch reason {
+			case "build ID":
+				id = strings.Repeat("b", 64)
+			case "host":
+				m, err := ValidateDirectory(t.Context(), source, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.HostArchitecture = "other-" + runtime.GOARCH
+				data, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(source, ManifestName), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "inventory":
+				if err := os.WriteFile(filepath.Join(source, "bin", "qemu-system-aarch64"), []byte("changed"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			archive, digest := runtimeArchiveFixture(t, source)
+			expected := digest
+			if reason == "digest" {
+				expected = strings.Repeat("0", 64)
+			}
+			_, err = InstallUserArchive(t.Context(), id, "file://"+archive, expected)
+			if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+				t.Fatalf("invalid %s: %v", reason, err)
+			}
+			if reason == "digest" {
+				want := "prebuilt QEMU archive checksum does not match\n  expected SHA-256: " + expected + "\n  actual SHA-256: " + digest
+				if err.Error() != want {
+					t.Fatalf("digest error = %v, want %s", err, want)
+				}
+			}
+			if entries, err := os.ReadDir(root); err != nil || len(entries) != 1 || entries[0].Name() != ".install.lock" {
+				t.Fatalf("unexpected files after failure: %v, %v", entries, err)
+			}
+		})
 	}
 }
 

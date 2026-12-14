@@ -15,11 +15,9 @@ selects the first available package-manager executable in this order: `apt-get`,
 names and configures HashiCorp's Packer repository for the selected ecosystem.
 
 VMs with `allow_egress` or `--allow-egress` require QEMU 8.0 or newer.
-Installation support does not guarantee that a distribution supplies that
-version: Ubuntu 22.04 ships QEMU 6.2, so its default emulator cannot launch
-these VMs. Provide QEMU 8.0 or newer in the daemon's PATH before using egress.
-Installing `--native-devices` alone does not change the emulator selected for
-ordinary VMs; the managed frontend is selected only for native-device launches.
+The [managed runtime](#native-pci-device-runtime) installed by host setup
+meets this requirement. If you select another build for a native-device VM,
+check its QEMU version before enabling egress.
 
 ## Setup command
 
@@ -179,9 +177,13 @@ sudo vm host qemu-use /opt/vmctl/qemu/BUILD_ID BUILD_ID
 `qemu-build` prints the completed runtime directory to stdout and sends build
 output to stderr. It does not change the active runtime. Each directory includes
 `vmctl-runtime.json`: the build ID, QEMU version, host architecture, and SHA-256
-inventory of its files and internal relative links. The build ID identifies the
-source inputs, frontend, recipe, manifest format, and host architecture. The
-inventory verifies the installed artifact; it is not a signature.
+inventory of its files and internal relative links. New build IDs identify
+the QEMU release, source inputs, frontend, patches and build recipes across
+host platforms. Use a separate archive and checksum for each host platform.
+The manifest records the host architecture and verifies the installed files.
+Existing installations and checkpoints retain their original build IDs.
+For native-device VMs, a [project or stack pin](project-config.md#pin-a-native-device-qemu-build)
+can select a build independently of the active host default.
 
 To use a preinstalled directory, set these daemon options in `.vm.cfg`:
 
@@ -195,7 +197,9 @@ versions, and frontend capabilities before registering the directory. It skips
 compilation and compiler dependency installation. Keep registered directories
 immutable and available for as long as VMs or checkpoints reference them.
 
-Alternatively, distribute a tar.gz containing the runtime directory's contents
+For per-user installation, follow the [VMM guide](project-config.md#pin-a-native-device-qemu-build).
+The commands below describe host-wide setup. To distribute a build, use a
+[packaged tar.gz](vmm-packaging.md) containing the runtime directory's contents
 (`bin/`, `share/`, and `vmctl-runtime.json` at the archive root):
 
 ```yaml

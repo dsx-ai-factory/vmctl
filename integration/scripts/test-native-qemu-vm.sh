@@ -6,6 +6,8 @@ set -euo pipefail
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
+# shellcheck source=../../scripts/build-native-qemu-container.sh
+. "$REPOSITORY_DIR/scripts/build-native-qemu-container.sh"
 
 usage() {
   printf 'Usage: %s BASE OUTPUT_DIRECTORY\n\n' "${0##*/}" >&2
@@ -46,22 +48,7 @@ readonly DIAGNOSTICS_DIRECTORY="$BUILD_ROOT/diagnostics"
 readonly STATE_DIR="${VM_INTEGRATION_STATE_DIR:-$INTEGRATION_DIR/.work/build/state}"
 readonly IMAGE="integration/l1-$BASE"
 command -v python3 >/dev/null || { printf 'python3 is required.\n' >&2; exit 1; }
-command -v go >/dev/null || { printf 'go is required to calculate the native QEMU BuildID.\n' >&2; exit 1; }
-readonly BUILD_ID="$(python3 - "$REPOSITORY_DIR" <<'PY'
-import hashlib
-import pathlib
-import subprocess
-import sys
-
-root = pathlib.Path(sys.argv[1])
-arch = subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()
-parts = [b"runtime-manifest-v1", arch.encode()]
-for name in ("prepare.sh", "build.sh", "vmctl-pci.c", "prepare-ast2600-i2c.py", "ast2600-i2c-target-test.inc", "prepare-ast2600-dma.py", "arm-platform.h", "arm-smc.inc", "arm-aml.inc", "prepare-arm.py"):
-    parts.append((root / "internal/clients/qemu/native" / name).read_bytes())
-print(hashlib.sha256(b"\0".join(parts)).hexdigest())
-PY
-)"
-readonly PASST_VERSION="$(python3 - "$REPOSITORY_DIR/internal/clients/passt/install.go" <<'PY'
+PASST_VERSION="$(python3 - "$REPOSITORY_DIR/internal/clients/passt/install.go" <<'PY'
 import pathlib
 import re
 import sys
@@ -73,6 +60,7 @@ if not match:
 print(match.group(1))
 PY
 )"
+readonly PASST_VERSION
 
 if [[ ! -x "$VM_BINARY" ]]; then
   printf 'Vmctl executable is missing or not executable.\n  expected path: %s\n' "$VM_BINARY" >&2
@@ -82,22 +70,21 @@ if [[ ! -x "$GUEST_VM_BINARY" ]]; then
   printf 'Guest vm executable is missing or not executable.\n  expected path: %s\n' "$GUEST_VM_BINARY" >&2
   exit 1
 fi
-install -d -m 0755 -- "$(dirname -- "$2")"
+if [[ ! -e "$2" && ! -L "$2" ]]; then
+  printf 'The Docker-built QEMU and passt artifacts are missing. Build them on the host with:\n  %s %s %s\n' \
+    "$REPOSITORY_DIR/scripts/build-native-qemu-container.sh" "$BASE" "$2" >&2
+  exit 1
+fi
 output_parent=$(cd -- "$(dirname -- "$2")" && pwd)
 output_directory="$output_parent/$(basename -- "$2")"
-install -d -m 0755 "$output_parent"
-artifact_available=0
-if [[ -e "$output_directory" || -L "$output_directory" ]]; then
-  if [[ -d "$output_directory" && ! -L "$output_directory" \
-      && -x "$output_directory/$BUILD_ID/bin/qemu-system-x86_64" \
-      && -x "$output_directory/$BUILD_ID/bin/qemu-system-aarch64" \
-      && -x "$output_directory/passt/$PASST_VERSION/passt" ]]; then
-    artifact_available=1
-  else
-    printf 'Output directory exists but does not contain the expected native QEMU and passt artifacts.\n  output directory: %s\n' "$output_directory" >&2
-    exit 1
-  fi
+BUILD_ID=$(native_qemu_artifact_id "$output_directory")
+readonly BUILD_ID
+if [[ ! -x "$output_directory/passt/$PASST_VERSION/passt" ]]; then
+  printf 'Passt artifact is unavailable.\n  expected path: %s/passt/%s/passt\n' "$output_directory" "$PASST_VERSION" >&2
+  exit 1
 fi
+printf 'Using the Docker-built QEMU and passt artifacts.\n  QEMU: %s/%s\n  passt: %s/passt/%s/passt\n' \
+  "$output_directory" "$BUILD_ID" "$output_directory" "$PASST_VERSION"
 work_directory=$(mktemp -d "$output_parent/.native-qemu-test.XXXXXXXX")
 stack_file="$work_directory/stack.yaml"
 test_running=0
@@ -219,14 +206,6 @@ vms:
           env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     accelerator: tcg
 EOF
-if (( artifact_available )); then
-  printf 'Using the Docker-built QEMU and passt artifacts.\n  QEMU: %s/%s\n  passt: %s/passt/%s/passt\n' \
-    "$output_directory" "$BUILD_ID" "$output_directory" "$PASST_VERSION"
-else
-  printf 'The Docker-built QEMU and passt artifacts are missing. Build them on the host with:\n  %s %s %s\n' \
-    "$REPOSITORY_DIR/scripts/build-native-qemu-container.sh" "$BASE" "$output_directory" >&2
-  exit 1
-fi
 printf 'Starting a fresh %s TCG test guest.\n' "$IMAGE"
 test_running=1
 "$VM_BINARY" --state-dir "$STATE_DIR" stack up -f "$stack_file"
@@ -235,6 +214,15 @@ wait_for_guest
 tar -C "$(dirname -- "$GUEST_VM_BINARY")" -cf - "$(basename -- "$GUEST_VM_BINARY")" \
 | "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \
     sudo sh -ceu 'tar -C /tmp -xf -; install -m 0755 "/tmp/'"$(basename -- "$GUEST_VM_BINARY")"'" /usr/local/bin/vm'
+
+# Require the guest's own recipe to select this artifact. Otherwise setup
+# could silently compile another build and leave the exported one untested.
+guest_plan=$("$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- /usr/local/bin/vm host deps --native-devices)
+if ! grep -Fxq "Native QEMU: /usr/local/lib/vm/qemu (build $BUILD_ID)" <<<"$guest_plan"; then
+  printf 'Guest setup does not select the exported QEMU build.\n  exported build ID: %s\n  guest plan:\n%s\n' \
+    "$BUILD_ID" "$guest_plan" >&2
+  exit 1
+fi
 
 tar -C "$output_directory" -cf - "$BUILD_ID" \
 | "$VM_BINARY" --state-dir "$STATE_DIR" shell l1 -- \

@@ -70,6 +70,23 @@ properties:
       never authorize adoption of existing resources.
     $ref: 'shared.yaml#/$defs/localName'
     examples: [_demo]
+  vmm:
+    title: Virtual machine monitor
+    description: >-
+      Pin the managed QEMU build for native-device VMs in this stack.
+      The stack pin overrides the project pin for new starts.
+      Omission preserves the project's runtime selection.
+    type: object
+    additionalProperties: false
+    required: [build_id]
+    properties:
+      build_id:
+        title: VMM build ID
+        description: >-
+          Full managed QEMU build ID in 64 lowercase hexadecimal characters.
+          Stack validation checks its format without looking up the build.
+        type: string
+        pattern: '^[0-9a-f]{64}(?![\s\S])'
   networks:
     title: Networks
     description: >-
@@ -184,6 +201,8 @@ examples:
 
   - version: "1.0"
     name: _device_lab
+    vmm:
+      build_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
     networks:
       _left: {}                       # Host A's link to switch port swp1.

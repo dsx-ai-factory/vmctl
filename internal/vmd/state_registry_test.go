@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,6 +155,55 @@ func TestFileStateRegistryMigratesVirtualMediaLimits(t *testing.T) {
 		if got != want {
 			t.Fatalf("migration = %+v, want %+v", got, want)
 		}
+	}
+}
+
+func TestFileStateRegistryMigratesVMMSelection(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	old := vmdconfig.Default()
+	old.VirtualMediaImportTimeout = 2 * time.Minute
+	old.VirtualMediaMaxUploadMiB = 1024
+	old.QEMURuntimePath = "/opt/qemu"
+	old.QEMURuntimeBuildID = strings.Repeat("d", 64)
+	payload, err := json.Marshal(stateRegistryDocument{
+		Version: stateRegistryVersion,
+		Registrations: []stateRegistration{{
+			Directory: directory, Configuration: configurationSnapshot{Version: 7, Value: old},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	registry := &FileStateRegistry{Path: path}
+	got, err := registry.Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != old {
+		t.Fatalf("migration introduced a pin or changed existing settings: got %+v, want %+v", got, old)
+	}
+	document, err := registry.document()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(document.Registrations) != 1 || document.Registrations[0].Configuration.Version != 8 {
+		t.Fatalf("expected one migrated version 8 snapshot, got %+v", document.Registrations)
+	}
+	got.VMMBuildID = strings.Repeat("e", 64)
+	if err := registry.Register(t.Context(), directory, got); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := (&FileStateRegistry{Path: path}).Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded != got {
+		t.Fatalf("stored VMM pin or existing settings lost: got %+v, want %+v", reloaded, got)
 	}
 }
 

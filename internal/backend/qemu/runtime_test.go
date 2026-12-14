@@ -148,6 +148,18 @@ func TestPreflightPlatformSurvivesUpgradeBeforeCreation(t *testing.T) {
 	}
 }
 
+func TestVMMRestorePreservesPinForNextColdStart(t *testing.T) {
+	id := strings.Repeat("b", 64)
+	dir := installedFixture(t, id, "11.1.0")
+	b := New("", vmdconfig.VMDConfig{QEMURuntimePath: dir, QEMURuntimeBuildID: id})
+	captured := &domain.QEMURuntime{VMMPinned: true, MachineType: "virt-11.1", BuildID: id, Version: "11.1.0", Directory: "/source"}
+	machine := domain.Machine{Arch: "aarch64", MachineType: "virt-11.1", Runtime: &domain.Runtime{QEMU: captured}}
+	restored, err := b.SelectRestoreRuntime(t.Context(), machine, captured.Version, id, false)
+	if err != nil || restored.QEMU == nil || !restored.QEMU.VMMPinned || restored.QEMU.Directory != dir {
+		t.Fatalf("restore lost pin or kept source directory: %+v, %v", restored.QEMU, err)
+	}
+}
+
 func TestRestoreRejectsSameFamilySubstitution(t *testing.T) {
 	id := strings.Repeat("d", 64)
 	dir := installedFixture(t, id, "11.1.0")

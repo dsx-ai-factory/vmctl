@@ -217,6 +217,9 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		if current.ID != target.ID || current.Stack != config.Name || current.State != target.existing.State {
 			return Result{}, staleStack("machine", name, "saved identity, ownership, or lifecycle state changed")
 		}
+		if current.StackVMMBuildID != target.existing.StackVMMBuildID {
+			return Result{}, staleStack("stack", config.Name, fmt.Sprintf("VMM build ID changed from %q to %q", target.existing.StackVMMBuildID, current.StackVMMBuildID))
+		}
 		expected := resolved.Spec
 		expected.NICs = append([]domain.MachineNIC(nil), target.existing.NICs...)
 		expected.BootOrder = slices.Clone(target.existing.BootOrder)
@@ -253,6 +256,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	registrationTime := registeredAt().UTC()
 	if err := s.Store.UpsertStackRegistration(ctx, domain.StackRegistration{
 		Name: config.Name, Source: config.Source, SourceDigest: config.SourceDigest, SSHKeyID: request.SSHKeyID,
+		VMMBuildID:   config.VMMBuildID(),
 		MachineOrder: append([]string(nil), order...), CreatedAt: registrationTime, UpdatedAt: registrationTime,
 	}); err != nil {
 		return Result{}, err

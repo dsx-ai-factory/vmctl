@@ -36,6 +36,7 @@ func (b *Backend) selectRuntime(ctx context.Context, saved *domain.QEMURuntime) 
 	identity := &domain.QEMURuntime{Directory: directory, BuildID: m.BuildID, Version: m.Version}
 	if saved != nil {
 		identity.MachineType = saved.MachineType
+		identity.VMMPinned = saved.VMMPinned
 	}
 	return identity, nil
 }
@@ -133,6 +134,9 @@ func restoredPlatform(machine domain.Machine, selected *domain.QEMURuntime) (dom
 		}
 	}
 	identity := *selected
+	if captured != nil {
+		identity.VMMPinned = captured.VMMPinned
+	}
 	identity.MachineType = machine.MachineType
 	machine.QEMU = &identity
 	return machine, nil
