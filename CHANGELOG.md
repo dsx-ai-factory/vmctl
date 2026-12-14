@@ -52,6 +52,10 @@ support contract.
 
 ### Fixed
 
+- If a device power-off fails while stopping the runtime, the stop request
+  remains pending. A repeated device power-off returns a conflict until
+  recovery completes the original stop.
+
 - On the first reconciliation after upgrade, a stopped VM whose saved target is
   running boots again. This includes VMs left stopped by an earlier guest
   shutdown. Use a managed stop to persist a stopped target.
