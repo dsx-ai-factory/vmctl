@@ -86,10 +86,17 @@ func (s MachineService) UseDeviceMachine(ctx context.Context, target string, aut
 				}
 			}
 			if action == "power_off" {
-				if machine.State == domain.MachineStopped && machine.Runtime == nil {
+				if machine.State == domain.MachineStopped && machine.Runtime == nil && machine.DesiredState == domain.MachineStopped && machine.ForceStopID == "" {
 					return machine, nil
 				}
-				return s.kill(ctx, id)
+				request, err := identifier.NewCompact()
+				if err != nil {
+					return domain.Machine{}, err
+				}
+				if err := s.store.RequestDevicePowerOff(ctx, id, request); err != nil {
+					return domain.Machine{}, err
+				}
+				return s.applyForceStopClaimed(ctx, id, request)
 			}
 			if _, err := s.beginRestart(ctx, id, true); err != nil {
 				return domain.Machine{}, err
