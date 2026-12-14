@@ -90,34 +90,38 @@ func (s MachineService) KillAndWait(ctx context.Context, target string, schedule
 // ApplyForceStop consumes only the accepted stop while holding the machine claim.
 func (s MachineService) ApplyForceStop(ctx context.Context, id, request string) (domain.Machine, error) {
 	return withMachineOperationClaim(ctx, s.store, id, func(id string) (domain.Machine, error) {
-		m, err := s.store.Resolve(ctx, id)
+		return s.applyForceStopClaimed(ctx, id, request)
+	})
+}
+
+func (s MachineService) applyForceStopClaimed(ctx context.Context, id, request string) (domain.Machine, error) {
+	m, err := s.store.Resolve(ctx, id)
+	if err != nil {
+		return m, err
+	}
+	if m.ForceStopID != request {
+		if m.ForceStopID == "" && m.DesiredState == domain.MachineStopped && m.State == domain.MachineStopped && m.Runtime == nil {
+			return m, nil
+		}
+		return m, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "forced stop was superseded", Fields: []diagnostic.Field{{Label: "machine", Value: id}}}
+	}
+	if m.Runtime == nil {
+		if err = s.discoverForCleanup(ctx, id, true); err != nil {
+			return m, err
+		}
+		m, err = s.store.Resolve(ctx, id)
 		if err != nil {
 			return m, err
 		}
-		if m.ForceStopID != request {
-			if m.ForceStopID == "" && m.DesiredState == domain.MachineStopped && m.State == domain.MachineStopped && m.Runtime == nil {
-				return m, nil
-			}
-			return m, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "forced stop was superseded", Fields: []diagnostic.Field{{Label: "machine", Value: id}}}
-		}
-		if m.Runtime == nil {
-			if err = s.discoverForCleanup(ctx, id, true); err != nil {
-				return m, err
-			}
-			m, err = s.store.Resolve(ctx, id)
-			if err != nil {
-				return m, err
-			}
-		}
-		if m.Runtime != nil || m.State != domain.MachineStopped {
-			m, err = s.kill(ctx, id)
-			if err != nil {
-				return m, err
-			}
-		}
-		if err = s.store.FinishForceStop(ctx, id, request); err != nil {
+	}
+	if m.Runtime != nil || m.State != domain.MachineStopped {
+		m, err = s.kill(ctx, id)
+		if err != nil {
 			return m, err
 		}
-		return s.store.Resolve(ctx, id)
-	})
+	}
+	if err = s.store.FinishForceStop(ctx, id, request); err != nil {
+		return m, err
+	}
+	return s.store.Resolve(ctx, id)
 }

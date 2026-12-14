@@ -182,11 +182,25 @@ func TestDevicePowerOffUsesManagedKillAndRechecksAuthorization(t *testing.T) {
 	if err != nil || machine.State != domain.MachineStopped || machine.Runtime != nil || join(runtime.commands) != "kill" {
 		t.Fatalf("power off=%+v commands=%v error=%v", machine, runtime.commands, err)
 	}
+	if err := service.Recover(t.Context(), "chip"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.Resolve(t.Context(), "chip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.DesiredState != domain.MachineStopped || after.Runtime != nil || len(runtime.startMachines) != 0 {
+		t.Fatalf("power-off followed by recovery: desired=%s runtime=%v starts=%d", after.DesiredState, after.Runtime, len(runtime.startMachines))
+	}
+	// Simulate a previously stopped snapshot whose target still requests running.
+	if _, err := store.Update(t.Context(), "chip", func(m *domain.Machine) error { m.DesiredState = domain.MachineRunning; return nil }); err != nil {
+		t.Fatal(err)
+	}
 	// Boot retry powers off a chip that the preceding rejected upload already
 	// stopped. Recheck authority but do not ask the backend to kill it again.
 	authorized := false
 	machine, err = service.UseDeviceMachine(t.Context(), "chip", func(context.Context) error { authorized = true; return nil }, "power_off", nil)
-	if err != nil || !authorized || machine.State != domain.MachineStopped || join(runtime.commands) != "kill" {
+	if err != nil || !authorized || machine.DesiredState != domain.MachineStopped || machine.State != domain.MachineStopped || join(runtime.commands) != "kill" {
 		t.Fatalf("repeated power off=%+v authorized=%v commands=%v error=%v", machine, authorized, runtime.commands, err)
 	}
 	if _, err := service.UseDeviceMachine(t.Context(), "chip", func(context.Context) error { return revoked }, "power_off", nil); !errors.Is(err, revoked) {
@@ -213,5 +227,42 @@ func TestDevicePowerMutationRejectsAcceptedBoot(t *testing.T) {
 				t.Fatalf("error=%v", err)
 			}
 		})
+	}
+}
+
+func TestDevicePowerOffRecoveryFinishesFailedKill(t *testing.T) {
+	ctx := t.Context()
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := store.Add(ctx, domain.Machine{ID: "target", Name: "target", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, QMPPath: "/qmp"}}); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("injected kill failure")
+	runtime := &failingKillBackend{store: store, t: t, err: cause}
+	service := NewMachineService(store, nil, runtime, nil)
+	if _, err := service.UseDeviceMachine(ctx, "target", func(context.Context) error { return nil }, "power_off", nil); !errors.Is(err, cause) {
+		t.Fatalf("kill error = %v", err)
+	}
+	pending, err := store.Resolve(ctx, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.DesiredState != domain.MachineStopped || pending.ForceStopID == "" || pending.Runtime == nil {
+		t.Fatalf("lost pending power-off: %+v", pending)
+	}
+	runtime.err = nil
+	if err := service.Recover(ctx, "target"); err != nil {
+		t.Fatal(err)
+	}
+	done, err := store.Resolve(ctx, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done.DesiredState != domain.MachineStopped || done.State != domain.MachineStopped || done.Runtime != nil || done.ForceStopID != "" {
+		t.Fatalf("incomplete power-off: %+v", done)
 	}
 }
