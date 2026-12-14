@@ -44,14 +44,24 @@ variable "bmc_cpu_model" {
   default = ""
 }
 
+variable "qemu_accelerator" {
+  type    = string
+  default = ""
+}
+
+variable "qemu_cpu_model" {
+  type    = string
+  default = "host"
+}
+
 source "qemu" "bmc" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
-  accelerator          = var.bmc_accelerator
+  accelerator          = var.bmc_accelerator != "" ? var.bmc_accelerator : var.qemu_accelerator
   machine_type         = "virt"
-  cpu_model            = var.bmc_cpu_model != "" ? var.bmc_cpu_model : "cortex-a72"
+  cpu_model            = var.bmc_cpu_model != "" ? var.bmc_cpu_model : var.qemu_cpu_model
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"

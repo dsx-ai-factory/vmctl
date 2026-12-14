@@ -35,14 +35,25 @@ variable "ubuntu_image_checksum" {
   default = "file:https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS"
 }
 
+variable "qemu_accelerator" {
+  type    = string
+  default = ""
+}
+
+variable "qemu_cpu_model" {
+  type    = string
+  default = "host"
+}
+
 source "qemu" "ubuntu" {
+  accelerator          = var.qemu_accelerator
   iso_url      = var.ubuntu_image_url
   iso_checksum = var.ubuntu_image_checksum
   disk_image   = true
   qemu_binary  = "qemu-system-aarch64"
   machine_type = "virt"
   # QEMU 10 TCG can leave AAVMF spinning before disk boot with cpu=max.
-  cpu_model            = "cortex-a72"
+  cpu_model            = var.qemu_cpu_model
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"

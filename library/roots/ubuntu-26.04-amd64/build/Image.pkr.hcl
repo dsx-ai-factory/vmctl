@@ -35,7 +35,19 @@ variable "ubuntu_image_checksum" {
   default = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
 }
 
+variable "qemu_accelerator" {
+  type    = string
+  default = ""
+}
+
+variable "qemu_cpu_model" {
+  type    = string
+  default = "host"
+}
+
 source "qemu" "ubuntu" {
+  cpu_model            = var.qemu_cpu_model
+  accelerator          = var.qemu_accelerator
   iso_url              = var.ubuntu_image_url
   iso_checksum         = var.ubuntu_image_checksum
   disk_image           = true

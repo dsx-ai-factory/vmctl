@@ -39,14 +39,24 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
+variable "qemu_accelerator" {
+  type    = string
+  default = "kvm"
+}
+
+variable "qemu_cpu_model" {
+  type    = string
+  default = "host"
+}
+
 source "qemu" "vmctl_dev" {
   qemu_binary          = "qemu-system-aarch64"
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
-  accelerator          = "kvm"
+  accelerator          = var.qemu_accelerator
   machine_type          = "virt,virtualization=on"
-  cpu_model            = "host,sve=off"
+  cpu_model            = var.qemu_cpu_model
   efi_boot              = true
   efi_firmware_code     = "/usr/local/lib/vm/qemu/current/share/qemu/edk2-aarch64-code.fd"
   efi_firmware_vars     = "/usr/local/lib/vm/qemu/current/share/qemu/edk2-arm-vars.fd"
