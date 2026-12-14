@@ -254,12 +254,12 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 	if s.devices.executor == nil {
 		return deviceFailure("device power executor is unavailable", nil)
 	}
-	return s.withDeviceGrant(ctx, scope, port, "ensure_on", func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+	return s.withDeviceGrant(ctx, scope, port, "ensure_on", func(ctx context.Context, target, _ string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
 		return s.devices.executor.EnsureDeviceOn(ctx, scope.attachment.Directory, target, authorize, config)
 	})
 }
 
-func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(context.Context, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
+func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(context.Context, string, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
 	ctx, cancel := context.WithTimeout(ctx, scope.config.ActionTimeout)
 	defer cancel()
 	action := map[string]domain.PowerAction{"reset": domain.PowerActionForceRestart, "power_off": domain.PowerActionForceOff, "ensure_on": domain.PowerActionOn}[grant]
@@ -268,7 +268,7 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 		wait := false
 		err := s.checkDeviceGrant(ctx, scope, port, grant, func(store *state.Store, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
 			if action == "" {
-				return operation(ctx, target, authorize, config)
+				return operation(ctx, target, grant, authorize, config)
 			}
 			if err := authorize(ctx); err != nil {
 				return err
@@ -285,12 +285,15 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 				if active.Status != domain.PowerOperationSucceeded {
 					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "joined power operation did not complete successfully", Fields: []diagnostic.Field{{Label: "status", Value: string(active.Status)}}}
 				}
+				if grant == "reset" || grant == "power_off" {
+					return operation(ctx, target, "observe_state", authorize, config)
+				}
 				return nil
 			}
 			active, err := store.ActivePowerOperation(ctx, target)
 			if errors.Is(err, identifier.ErrNotFound) {
 				var conflict *lifecycle.ActiveDevicePowerConflict
-				if err := operation(ctx, target, authorize, config); !errors.As(err, &conflict) {
+				if err := operation(ctx, target, grant, authorize, config); !errors.As(err, &conflict) {
 					return err
 				}
 				active, err = conflict.Operation, nil

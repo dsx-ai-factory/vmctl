@@ -141,6 +141,60 @@ func TestDevicePowerJoinsOperationAdmittedDuringHandoff(t *testing.T) {
 	}
 }
 
+func TestJoinedDeviceControlReturnsChipState(t *testing.T) {
+	for _, tc := range []struct {
+		action     string
+		management domain.PowerAction
+		power      string
+	}{
+		{"reset", domain.PowerActionForceRestart, "on"},
+		{"power_off", domain.PowerActionForceOff, "off"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			store, _ := nativeStore(t)
+			if _, err := store.Update(t.Context(), "chip", func(m *domain.Machine) error {
+				m.Devices[0].Lifecycle = []string{tc.action}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			server, config, _ := deviceTestServer(t, store, nil)
+			want := device.ChipState{Power: tc.power, PowerGeneration: 17}
+			attempts, reads := 0, 0
+			server.devices.executor = controlExecutor{run: func(ctx context.Context, action string, authorize func(context.Context) error) (device.ChipState, io.ReadWriteCloser, error) {
+				if err := authorize(ctx); err != nil {
+					return device.ChipState{}, nil, err
+				}
+				if action == "observe_state" {
+					reads++
+					return want, nil, nil
+				}
+				attempts++
+				if attempts != 1 || action != tc.action {
+					return device.ChipState{}, nil, fmt.Errorf("unexpected action %s on attempt %d", action, attempts)
+				}
+				now := time.Now()
+				op := domain.PowerOperation{ID: "joined", SourceBMCMachineID: "host", TargetMachineID: "chip", Action: tc.management, Status: domain.PowerOperationRunning, CreatedAt: now, UpdatedAt: now}
+				if err := store.AddPowerOperation(ctx, op); err != nil {
+					return device.ChipState{}, nil, err
+				}
+				if err := store.CompletePowerOperation(ctx, op.ID, now.Format(time.RFC3339Nano)); err != nil {
+					return device.ChipState{}, nil, err
+				}
+				return device.ChipState{}, nil, &lifecycle.ActiveDevicePowerConflict{Operation: op, Problem: &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "active management operation"}}
+			}}
+			scope, err := server.attachDevice(t.Context(), config.Attachment)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := server.controlDevice(t.Context(), scope, "chip", tc.action)
+			if err != nil || got == nil || *got != want || reads != 1 || attempts != 1 {
+				t.Fatalf("state=%+v reads=%d attempts=%d error=%v", got, reads, attempts, err)
+			}
+		})
+	}
+}
+
 func (e controlExecutor) ControlDevice(ctx context.Context, _, target, action string, authorize func(context.Context) error, _ vmdconfig.VMDConfig) (device.ChipState, io.ReadWriteCloser, error) {
 	if target != "chip" {
 		return device.ChipState{}, nil, errors.New("wrong target")

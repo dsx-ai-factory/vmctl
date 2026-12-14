@@ -25,9 +25,9 @@ func (s *Server) deviceControl(ctx context.Context, scope deviceScope, port, act
 	if !ok {
 		return snapshot, nil, deviceFailure("device lifecycle executor is unavailable", nil)
 	}
-	returnErr = s.withDeviceGrant(ctx, scope, port, action, func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+	returnErr = s.withDeviceGrant(ctx, scope, port, action, func(ctx context.Context, target, effectiveAction string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
 		var err error
-		snapshot, console, err = executor.ControlDevice(ctx, scope.attachment.Directory, target, action, authorize, config)
+		snapshot, console, err = executor.ControlDevice(ctx, scope.attachment.Directory, target, effectiveAction, authorize, config)
 		return err
 	})
 	if returnErr != nil && console != nil {
@@ -140,7 +140,7 @@ func (s *Server) serveDeviceConsole(ctx context.Context, wire *deviceipc.Stream,
 			}
 			return end(err)
 		case <-tick.C:
-			err := s.withDeviceGrant(ctx, scope, port, "console", func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) (returnErr error) {
+			err := s.withDeviceGrant(ctx, scope, port, "console", func(ctx context.Context, target, _ string, authorize func(context.Context) error, config vmdconfig.VMDConfig) (returnErr error) {
 				if err := authorize(ctx); err != nil {
 					return err
 				}
