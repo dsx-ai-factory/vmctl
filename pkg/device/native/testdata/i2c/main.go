@@ -43,7 +43,7 @@ func setup(s *native.Setup) error {
 	if len(value) > 0 {
 		r.base = value[0]
 	}
-	if err := s.I2CTarget(2, 0x50, r); err != nil {
+	if err := s.I2CTargetWithOptions(2, 0x50, r, native.I2CTargetOptions{ReplyQueueDepth: 3}); err != nil {
 		return err
 	}
 	return s.Attach()
