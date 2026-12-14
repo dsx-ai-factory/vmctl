@@ -51,7 +51,7 @@ variable "qemu_accelerator" {
 
 variable "qemu_cpu_model" {
   type    = string
-  default = "host"
+  default = ""
 }
 
 source "qemu" "bmc" {
@@ -59,9 +59,9 @@ source "qemu" "bmc" {
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
-  accelerator          = var.bmc_accelerator != "" ? var.bmc_accelerator : var.qemu_accelerator
+  accelerator          = var.qemu_accelerator != "" ? var.qemu_accelerator : var.bmc_accelerator
   machine_type         = "virt"
-  cpu_model            = var.bmc_cpu_model != "" ? var.bmc_cpu_model : var.qemu_cpu_model
+  cpu_model            = var.qemu_cpu_model != "" ? var.qemu_cpu_model : (var.bmc_cpu_model != "" ? var.bmc_cpu_model : "host")
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
