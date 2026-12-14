@@ -6,6 +6,8 @@ package device
 type I2CTarget struct {
 	Bus     uint8 `json:"bus"`
 	Address uint8 `json:"address"`
+	// ReplyQueueDepth counts queued and in-flight replies. Zero uses the frontend default.
+	ReplyQueueDepth uint8 `json:"reply_queue_depth,omitempty"`
 }
 
 // I2CHandler receives synchronous bus transactions. Start is invoked again for

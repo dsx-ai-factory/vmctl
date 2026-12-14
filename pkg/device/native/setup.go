@@ -250,13 +250,24 @@ func (s *Setup) MSIXWordsWithOptions(vectors uint32, pending func(uint32) uint64
 
 // I2CTarget declares package-owned placement and registers a byte-level handler.
 func (s *Setup) I2CTarget(bus, address uint8, handler device.I2CHandler) error {
+	return s.I2CTargetWithOptions(bus, address, handler, I2CTargetOptions{})
+}
+
+// I2CTargetOptions configures the native I2C frontend for one target.
+type I2CTargetOptions struct {
+	// ReplyQueueDepth counts queued and in-flight replies. Zero uses the default of eight.
+	ReplyQueueDepth uint8
+}
+
+// I2CTargetWithOptions declares an I2C target and its frontend options.
+func (s *Setup) I2CTargetWithOptions(bus, address uint8, handler device.I2CHandler, options I2CTargetOptions) error {
 	if err := s.mutable(); err != nil {
 		return err
 	}
 	if handler == nil || s.layout.I2C != nil {
 		return setupError("I2C target requires one handler per port")
 	}
-	s.layout.I2C = &device.I2CTarget{Bus: bus, Address: address}
+	s.layout.I2C = &device.I2CTarget{Bus: bus, Address: address, ReplyQueueDepth: options.ReplyQueueDepth}
 	s.i2c = handler
 	return nil
 }
