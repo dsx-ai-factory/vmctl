@@ -33,6 +33,7 @@ type MachineService struct {
 
 type MachineServiceStore interface {
 	RecoveryStore
+	RequestDevicePowerOff(context.Context, string, string) error
 	RequestForceStop(context.Context, string, string) (string, error)
 	FinishForceStop(context.Context, string, string) error
 	WakeShutdown(string)

@@ -64,6 +64,25 @@ func saveForceStop(ctx context.Context, conn *sql.Conn, id, request string) erro
 	return err
 }
 
+// RequestDevicePowerOff records the target and a recoverable stop together.
+// Device requests cannot displace an accepted management operation.
+func (s *Store) RequestDevicePowerOff(ctx context.Context, id, request string) error {
+	return s.writeWithEvents(ctx, machineEvents{powerChanged: true}, "request device power off", func(conn *sql.Conn) error {
+		var busy bool
+		err := conn.QueryRowContext(ctx, `SELECT force_stop_id IS NOT NULL
+            OR EXISTS (SELECT 1 FROM machine_boot_intents WHERE machine_id=machines.id)
+            OR EXISTS (SELECT 1 FROM power_operations WHERE target_machine_id=machines.id AND status IN ('accepted','running'))
+            FROM machines WHERE id=?`, id).Scan(&busy)
+		if err != nil {
+			return err
+		}
+		if busy {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "device power control conflicts with a machine transition", Fields: []diagnostic.Field{{Label: "operation", Value: "power_off"}}}
+		}
+		return saveForceStop(ctx, conn, id, request)
+	})
+}
+
 func (s *Store) RequestForceStop(ctx context.Context, id, request string) (string, error) {
 	err := s.writeWithEvents(ctx, machineEvents{powerChanged: true}, "request forced machine stop", func(conn *sql.Conn) error {
 		// A replay of the displaced BMC restart must not rearm the boot.

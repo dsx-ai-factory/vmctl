@@ -222,7 +222,9 @@ func TestMachineBootModelTraces(t *testing.T) {
 				t.Fatalf("reserved one-shot selection not consumed: %+v", recovered.BootSetting)
 			}
 
+			wantStarts := 1
 			if scenario == "exit-after-completion" {
+				wantStarts = 2
 				runtime := fixture.runtime.Machines()[recoveryMachineID]
 				if err := fixture.runtime.Kill(t.Context(), toolqemu.Target{ID: recoveryMachineID, Runtime: runtime.Runtime}); err != nil {
 					t.Fatal(err)
@@ -239,12 +241,12 @@ func TestMachineBootModelTraces(t *testing.T) {
 				if err := trace.capture(ctx, "exited runtime recovered twice"); err != nil {
 					t.Fatal(err)
 				}
-				stopped, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
+				replacement, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if stopped.State != domain.MachineStopped || stopped.Runtime != nil || stopped.BootIntent != nil {
-					t.Fatalf("completed boot replayed after exit: %+v", stopped)
+				if replacement.State != domain.MachineRunning || replacement.Runtime == nil || replacement.Runtime.Generation == recovered.Runtime.Generation || replacement.BootIntent != nil || replacement.BootSetting != nil {
+					t.Fatalf("expected a fresh running generation after exit: %+v", replacement)
 				}
 			}
 			starts := 0
@@ -253,8 +255,8 @@ func TestMachineBootModelTraces(t *testing.T) {
 					starts++
 				}
 			}
-			if starts != 1 {
-				t.Fatalf("QEMU start count = %d, want exactly one", starts)
+			if starts != wantStarts {
+				t.Fatalf("QEMU start count = %d, want %d", starts, wantStarts)
 			}
 			trace.export(t, scenario)
 		})

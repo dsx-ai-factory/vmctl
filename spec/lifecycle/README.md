@@ -213,7 +213,7 @@ stateDiagram-v2
     note right of Running
         Completion clears boot intent and consumes only
         the reserved, still-current one-shot setting.
-        Later guest exit does not authorize restart.
+        A running target starts a fresh boot after guest exit.
     end note
 ```
 

@@ -184,6 +184,61 @@ func TestReconcileConfirmsStoppedMachineWhenDiscoveryFindsNothing(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+func TestReconcileDoesNotAcknowledgeMissingDesiredRunningVM(t *testing.T) {
+	ctx := t.Context()
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "arm", Name: "arm", State: domain.MachineRunning, DesiredState: domain.MachineRunning,
+		Runtime: &domain.Runtime{PIDFile: "/arm.pid"},
+	}
+	if err := store.Add(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
+
+	service := NewMachineService(store, nil, &fakeBackend{}, &recordingNetwork{})
+	if err := service.Recover(ctx, machine.ID); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.Resolve(ctx, machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.DesiredState != domain.MachineRunning || current.State != domain.MachineRunning ||
+		current.Runtime == nil || current.Runtime.PIDFile == machine.Runtime.PIDFile {
+		t.Fatalf("expected a replacement running VM, got state=%s runtime=%+v", current.State, current.Runtime)
+	}
+}
+
+func TestRecoverStoppedSnapshotHonorsDesiredState(t *testing.T) {
+	for _, desired := range []domain.MachineState{domain.MachineRunning, domain.MachineStopped} {
+		t.Run(string(desired), func(t *testing.T) {
+			ctx := t.Context()
+			store := state.MustNew(t.TempDir())
+			machine := domain.Machine{ID: "arm", Name: "arm", State: domain.MachineStopped, DesiredState: desired}
+			if err := store.Add(ctx, machine); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &fakeBackend{}
+			service := NewMachineService(store, nil, runtime, &recordingNetwork{})
+			if err := service.Recover(ctx, machine.ID); err != nil {
+				t.Fatal(err)
+			}
+			actual, err := store.Resolve(ctx, machine.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStarts := 0
+			if desired == domain.MachineRunning {
+				wantStarts = 1
+			}
+			if actual.State != desired || (actual.Runtime != nil) != (desired == domain.MachineRunning) || len(runtime.startMachines) != wantStarts {
+				t.Fatalf("desired=%s state=%s runtime present=%t starts=%d", desired, actual.State, actual.Runtime != nil, len(runtime.startMachines))
+			}
+		})
+	}
+}
+
 func (n *recordingNetwork) Release(_ context.Context, attachment domain.NetworkAttachment) error {
 	n.released = append(n.released, attachment)
 	return nil
@@ -501,7 +556,7 @@ func TestMachineServiceRecoveryOwnsClaimsAndExactRuntimeCleanup(t *testing.T) {
 		}
 	})
 	for _, id := range []string{"busy", "target"} {
-		if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineRunning,
+		if err := store.Add(t.Context(), domain.Machine{ID: id, Name: id, State: domain.MachineRunning, DesiredState: domain.MachineStopped,
 			Runtime: &domain.Runtime{Generation: id, Phase: domain.RuntimeRunning, PIDFile: "/runtime/" + id + "/qemu.pid",
 				NICs: []domain.RuntimeNIC{{AttachmentID: id + "-nic", Slot: 2, NetworkID: "network", Tap: id + "-tap"}}}}); err != nil {
 			t.Fatal(err)
