@@ -9,10 +9,13 @@ import (
 	"io"
 	"net"
 	"slices"
+	"time"
 
 	"github.com/NVIDIA/vmctl/internal/deviceipc"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
+	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
@@ -251,14 +254,88 @@ func (s *Server) ensureDeviceOn(ctx context.Context, scope deviceScope, port str
 	if s.devices.executor == nil {
 		return deviceFailure("device power executor is unavailable", nil)
 	}
-	return s.withDeviceGrant(ctx, scope, port, "ensure_on", func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+	return s.withDeviceGrant(ctx, scope, port, "ensure_on", func(ctx context.Context, target, _ string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
 		return s.devices.executor.EnsureDeviceOn(ctx, scope.attachment.Directory, target, authorize, config)
 	})
 }
 
-func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(context.Context, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
+// A management power cycle includes the restart requested by a device reset.
+func satisfiesDevicePowerRequest(active, requested domain.PowerAction) bool {
+	return coalescesPowerOperation(active, requested) ||
+		requested == domain.PowerActionForceRestart && (active == domain.PowerActionPowerCycle || active == domain.PowerActionACPowerCycle)
+}
+
+func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(context.Context, string, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
 	ctx, cancel := context.WithTimeout(ctx, scope.config.ActionTimeout)
 	defer cancel()
+	action := map[string]domain.PowerAction{"reset": domain.PowerActionForceRestart, "power_off": domain.PowerActionForceOff, "ensure_on": domain.PowerActionOn}[grant]
+	var joined string
+	for {
+		wait := false
+		err := s.checkDeviceGrant(ctx, scope, port, grant, func(store *state.Store, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+			if action == "" {
+				return operation(ctx, target, grant, authorize, config)
+			}
+			if err := authorize(ctx); err != nil {
+				return err
+			}
+			if joined != "" {
+				active, err := store.PowerOperation(ctx, joined)
+				if err != nil {
+					return err
+				}
+				if active.Status == domain.PowerOperationSuperseded && active.SupersededByOperationID != "" {
+					joined = active.SupersededByOperationID
+					wait = true
+					return nil
+				}
+				if active.TargetMachineID != target || !satisfiesDevicePowerRequest(active.Action, action) {
+					// Return to normal admission for a request the replacement cannot satisfy.
+					joined = ""
+					wait = true
+					return nil
+				}
+				if active.Status.Active() {
+					wait = true
+					return nil
+				}
+				if active.Status != domain.PowerOperationSucceeded {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "joined power operation did not complete successfully", Fields: []diagnostic.Field{{Label: "operation", Value: active.ID}, {Label: "status", Value: string(active.Status)}}}
+				}
+				if grant == "reset" || grant == "power_off" {
+					return operation(ctx, target, "observe_state", authorize, config)
+				}
+				return nil
+			}
+			active, err := store.ActivePowerOperation(ctx, target)
+			if errors.Is(err, identifier.ErrNotFound) {
+				var conflict *lifecycle.ActiveDevicePowerConflict
+				if err := operation(ctx, target, grant, authorize, config); !errors.As(err, &conflict) {
+					return err
+				}
+				active, err = conflict.Operation, nil
+			}
+			if err != nil {
+				return err
+			}
+			if satisfiesDevicePowerRequest(active.Action, action) {
+				joined = active.ID
+			}
+			wait = true
+			return nil
+		})
+		if err != nil || !wait {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func (s *Server) checkDeviceGrant(ctx context.Context, scope deviceScope, port, grant string, operation func(*state.Store, string, func(context.Context) error, vmdconfig.VMDConfig) error) (returnErr error) {
 	if err := s.stateMu.RLock(ctx); err != nil {
 		return err
 	}
@@ -295,7 +372,7 @@ func (s *Server) withDeviceGrant(ctx context.Context, scope deviceScope, port, g
 	// acquiring it here would deadlock the lifecycle callback against its caller.
 	// Lifecycle authority is durable and the executor claims the target before
 	// starting it; those checks serialize source removal with the queued start.
-	return operation(ctx, target.MachineID, func(ctx context.Context) error {
+	return operation(store, target.MachineID, func(ctx context.Context) error {
 		if err := scope.authorizeSource(ctx, store); err != nil {
 			return err
 		}

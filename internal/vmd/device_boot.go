@@ -26,7 +26,7 @@ func (s *Server) serveDeviceBoot(ctx context.Context, wire *deviceipc.Stream, sc
 		if request.Boot == nil || request.Boot.SizeBytes <= 0 || request.Boot.SizeBytes > 4<<30 || len(request.Boot.SHA256) != 64 {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device boot media declaration is invalid"}
 		}
-		return s.withDeviceGrant(ctx, scope, request.Port, "boot", func(ctx context.Context, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
+		return s.withDeviceGrant(ctx, scope, request.Port, "boot", func(ctx context.Context, target, _ string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {
 			owner := domain.Volume{OwnerTargetID: target, ContentSHA256: request.Boot.SHA256, SizeBytes: request.Boot.SizeBytes, OwnerDevice: &domain.DeviceMediaOwner{DeviceID: scope.device.ID, Port: request.Port, Epoch: scope.device.LifecycleEpoch}}
 			for _, p := range scope.device.Ports {
 				if p.Name == request.Port {
