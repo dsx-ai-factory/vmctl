@@ -511,6 +511,13 @@ power-only bindings alone. Checkpoint restore uses its captured identity.
 `vm vmm list` shows the default recipe, installed versions, the state
 selection and the project pin, including missing selections. It reads local
 metadata. Use a `vm` built from the head of `main` for the current default.
+
+If `vm vmm list --installed` shows no builds after an upgrade, check
+`/usr/local/lib/vm/qemu/` on the host. Older QEMU builds may still be on
+disk. The command skips host builds that lack a `vmctl-runtime.json`
+manifest. To select one by ID, install a matching archive that includes
+the manifest.
+
 `vm vmm build` explicitly compiles the recipe embedded in `vm` into the user
 registry. See [packaging for your mirror](vmm-packaging.md) to use an earlier
 revision. These commands and `vm describe` support `--format json` for CI.
