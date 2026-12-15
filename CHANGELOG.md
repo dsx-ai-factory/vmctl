@@ -17,10 +17,10 @@ support contract.
 ### Added
 
 - A per-VM `ipmi: {}` stack mapping attaches QEMU's simulated BMC through a PCI
-  KCS interface, so a Linux guest gets `/dev/ipmi0` and in-band `ipmitool`
-  works. The managed QEMU runtime now builds the IPMI devices for AArch64
-  guests too, which changes its build ID. The setting is restart-mutable and
-  persisted with the machine (state migration 75).
+  KCS interface. Linux guests need both `ipmi_si` and `ipmi_devintf` active
+  to use `ipmitool` through `/dev/ipmi0`. The managed QEMU runtime now builds
+  the IPMI devices for AArch64 guests too, which changes its build ID. The
+  setting is restart-mutable and persisted with the machine (state migration 75).
 
 ## [0.1.0-alpha.2]
 

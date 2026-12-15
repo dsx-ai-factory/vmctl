@@ -305,10 +305,11 @@ $defs:
   ipmi:
     title: In-band IPMI interface
     description: >-
-      QEMU's simulated BMC behind a PCI KCS interface, which a Linux guest exposes as
-      /dev/ipmi0 for tools such as ipmitool. An empty mapping attaches it; metadata is
-      optional and does not configure the interface. The simulated BMC keeps no state
-      across machine restarts and is separate from any network BMC that manages the VM.
+      QEMU's simulated BMC behind a PCI KCS interface. Linux guests need both ipmi_si
+      and ipmi_devintf active to use /dev/ipmi0 with tools such as ipmitool.
+      An empty mapping attaches it; metadata is optional and does not configure
+      the interface. The simulated BMC keeps no state across machine restarts
+      and is separate from any network BMC that manages the VM.
     type: object
     additionalProperties: false
     properties:

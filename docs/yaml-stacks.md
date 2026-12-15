@@ -706,10 +706,18 @@ vms:
     ipmi: {}
 ```
 
-`vm` attaches QEMU's `ipmi-bmc-sim` behind a `pci-ipmi-kcs` device, so a Linux
-guest's `ipmi_si` driver binds without extra configuration and creates
-`/dev/ipmi0`. In-band tools such as `ipmitool mc info` and `ipmitool chassis
-power status` then succeed. The simulated BMC keeps no state across restarts
-and does not control the VM; use the stack's network BMCs for power and boot
-control. Adding or removing `ipmi` restarts the VM while preserving its
-identity and disk.
+`vm` attaches QEMU's `ipmi-bmc-sim` behind a `pci-ipmi-kcs` device. Linux guests
+need both `ipmi_si` to bind to the KCS interface and `ipmi_devintf` to expose
+`/dev/ipmi0` to tools such as `ipmitool`. Each driver can be built into the
+kernel or loaded as a module. In the guest, load any modules that did not
+load automatically:
+
+```sh
+sudo modprobe ipmi_si
+sudo modprobe ipmi_devintf
+```
+
+Check the interface with `sudo ipmitool mc info` or `sudo ipmitool chassis
+power status`. The simulated BMC keeps no state across restarts and does not
+control the VM; use the stack's network BMCs for power and boot control.
+Adding or removing `ipmi` restarts the VM while preserving its identity and disk.
