@@ -196,9 +196,22 @@ by the modeled hardware. It does not interpret DPF firmware requests or expose
 an arbitrary machine selector, state path, QMP socket, or general daemon API.
 Suspend, resume, and NMI are not part of this layer's contract.
 
-On x86_64, the ARM root recipe and `vm` runtime use `cortex-a72` as the default TCG
-CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
-an explicit CPU selection is still honored. The ARM root gives its SSH
+Both ARM64 Ubuntu root recipes default to the host CPU for native builds.
+When emulating ARM64 on x86_64, select TCG and a compatible CPU explicitly.
+QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot.
+
+```sh
+vm image build -t library/ubuntu-26.04-arm64:latest \
+  --arg qemu_accelerator=tcg --arg qemu_cpu_model=cortex-a72 \
+  library/roots/ubuntu-26.04-arm64/build
+```
+
+In stack YAML, set `qemu_accelerator: tcg` and `qemu_cpu_model: cortex-a72`
+under each emulated image's `image.build.args`. These arguments configure
+the build VM. The ARM64 runtime still defaults to `cortex-a72` under TCG on
+x86_64.
+
+The ARM root gives its SSH
 readiness probe 30 seconds per attempt so the same image remains usable when a
 native host falls back to slower TCG. Both Ubuntu 26.04 roots rely on the
 distribution's runtime-generated `sshd-vsock.socket` instead of carrying a

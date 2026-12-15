@@ -29,6 +29,22 @@ support contract.
 - New native QEMU builds share a logical ID across host platforms. Each
   host still needs its own compatible artifact and checksum. Existing build
   IDs remain valid for installed runtimes and checkpoints.
+  [#392](https://github.com/dsx-ai-factory/vmctl/pull/392)
+
+## [0.1.0-alpha.2]
+
+The alpha.1 workflow stopped before publishing archives. The release workflow
+now validates the release before creating the tag. See the
+[initial alpha notes](#010-alpha1) for setup and migration guidance.
+[#376](https://github.com/dsx-ai-factory/vmctl/pull/376)
+
+### Added
+
+- Native Arm devices can expose ACPI MMIO companions, handle SMCCC calls, and
+  select platform-bus placement. PCI devices can specify a minimum VF MSI-X
+  aperture size.
+  [#379](https://github.com/dsx-ai-factory/vmctl/pull/379), [#381](https://github.com/dsx-ai-factory/vmctl/pull/381), [#373](https://github.com/dsx-ai-factory/vmctl/pull/373)
+
 - BMC virtual media limits in `.vm.cfg`: `virtual-media.max-upload-mib`
   (default 4096, at most 8192) and `timeouts.virtual-media-import` (default
   30s, at most 30m) let a library BMC insert an installer image larger than
@@ -39,11 +55,13 @@ support contract.
   configuration version 7 carries the new settings. Native-device media,
   retained-media quotas and BMC firmware staging do not change.
   [Virtual media](docs/virtual-media.md#upload-limits)
+  [#377](https://github.com/dsx-ai-factory/vmctl/pull/377)
 - `vm-bmc-virsh board-full-power-cycle` and `board-prepare-host-reset` drive
   the vmctl-library board power controller from a BMC guest, so a library BMC
   can power cycle every machine of its board. The commands use the device's
   register, not the daemon's BMC protocol, and fail when the guest has no such
   device. [BMC guest shims](library/bmc/shims/README.md#board-power-commands)
+  [#383](https://github.com/dsx-ai-factory/vmctl/pull/383)
 
 - Each machine has a power generation: a persistent count that changes
   whenever the machine's power changes, whether through a `vm` command, a BMC
@@ -56,22 +74,37 @@ support contract.
   --power-generation` print. State schema 74 adds the count; older `vm`
   versions refuse the migrated database. No power operation changes behavior.
   [Power generation](docs/operations.md#power-generation)
+  [#387](https://github.com/dsx-ai-factory/vmctl/pull/387)
 
 ### Changed
+
+- Device SDK power controls check the caller and target grants. A device
+  request joins a matching active management operation or waits for a
+  conflicting operation to finish before applying its own action.
+  [#382](https://github.com/dsx-ai-factory/vmctl/pull/382), [#389](https://github.com/dsx-ai-factory/vmctl/pull/389)
+- Protected checkpoint restore can reuse verified machine files.
+  [#380](https://github.com/dsx-ai-factory/vmctl/pull/380)
 
 - The library bmc-mock import watchdog follows the reported import budget plus
   10 seconds, so with default settings it now fires after 40 seconds instead
   of 30.
+  [#377](https://github.com/dsx-ai-factory/vmctl/pull/377)
 
 ### Fixed
+
+- Native I²C devices queue replies to overlapping requests. The AST2600 SPI
+  controller preserves DMA grants across transfers.
+  [#388](https://github.com/dsx-ai-factory/vmctl/pull/388), [#384](https://github.com/dsx-ai-factory/vmctl/pull/384)
 
 - If a device power-off fails while stopping the runtime, the stop request
   remains pending. A repeated device power-off returns a conflict until
   recovery completes the original stop.
+  [#382](https://github.com/dsx-ai-factory/vmctl/pull/382)
 
 - On the first reconciliation after upgrade, a stopped VM whose saved target is
   running boots again. This includes VMs left stopped by an earlier guest
   shutdown. Use a managed stop to persist a stopped target.
+  [#390](https://github.com/dsx-ai-factory/vmctl/pull/390)
 
 - A guest reset returns the native AST2600 I²C controller's global control and
   clock divider registers to their defaults. Before, a guest that selected the
@@ -80,6 +113,7 @@ support contract.
   loader could not read its MAC address from the board EEPROM after a warm
   reboot. The source preparation changes the runtime build ID. Hosts rebuild
   native QEMU on their next `vm host setup --apply --native-devices`.
+  [#386](https://github.com/dsx-ai-factory/vmctl/pull/386)
 
 ## [0.1.0-alpha.1]
 
