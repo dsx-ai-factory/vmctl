@@ -1074,7 +1074,8 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 	// Only VM lifecycle events should bypass the seat rule. The marker is
 	// private to the event and preserves the absence of a tag on other hosts.
 	for name, want := range map[string]string{
-		"72-vm-kvm.rules": `ACTION=="change", SUBSYSTEM=="misc", KERNEL=="kvm", ENV{EVENT}=="create|destroy", TAG=="uaccess", ENV{.VM_KVM_UACCESS}="1", TAG-="uaccess"`,
+		"72-vm-kvm.rules": `ACTION=="change", SUBSYSTEM=="misc", KERNEL=="kvm", ENV{EVENT}=="create|destroy", TAG=="uaccess", ENV{.VM_KVM_UACCESS}="1", TAG-="uaccess"
+ENV{.VM_KVM_UACCESS}=="1", TAG=="uaccess", ENV{TAGS}==":seat:uaccess:|:uaccess:seat:", ENV{CURRENT_TAGS}==":seat:", TAG="seat"`,
 		"74-vm-kvm.rules": `ENV{.VM_KVM_UACCESS}=="1", TAG+="uaccess"`,
 	} {
 		data, err := os.ReadFile(filepath.Join(root, "etc/udev/rules.d", name))

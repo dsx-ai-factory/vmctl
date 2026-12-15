@@ -1146,7 +1146,11 @@ ENV{.VM_KVM_UACCESS}=="1", TAG+="uaccess"
 `},
 	{"/etc/udev/rules.d/72-vm-kvm.rules", `# VM creation and destruction do not change seat ownership. Avoid
 # resetting user ACLs between QEMU's opens of /dev/kvm.
+# On systemd 255 the first event after reload can still match uaccess
+# after removal. Reset the list only when seat is the sole current tag
+# and the full list contains exactly seat and uaccess, in either order.
 ACTION=="change", SUBSYSTEM=="misc", KERNEL=="kvm", ENV{EVENT}=="create|destroy", TAG=="uaccess", ENV{.VM_KVM_UACCESS}="1", TAG-="uaccess"
+ENV{.VM_KVM_UACCESS}=="1", TAG=="uaccess", ENV{TAGS}==":seat:uaccess:|:uaccess:seat:", ENV{CURRENT_TAGS}==":seat:", TAG="seat"
 `},
 }
 
