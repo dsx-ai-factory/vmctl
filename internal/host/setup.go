@@ -657,6 +657,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.ensureSwtpmPolicy(ctx); err != nil {
 		return err
 	}
+	for _, eventRule := range kvmEventRules {
+		if err := m.installFile(ctx, "install KVM event rule", eventRule.path, []byte(eventRule.content), 0o644); err != nil {
+			return hostPathError("KVM event rule could not be installed", eventRule.path, err)
+		}
+	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
 	rulePath := fmt.Sprintf(deviceACLRulePathFormat, uid)
 	if err := m.installFile(ctx, "install udev device ACL rule", rulePath, []byte(rule), 0o644); err != nil {
@@ -878,6 +883,11 @@ func (m *SetupManager) writeSetupPolicies(profilePath string, appArmorABI4Availa
 		}
 	} else {
 		if err := m.write("AppArmor profile: not required (ABI 4.0 unavailable)\n"); err != nil {
+			return err
+		}
+	}
+	for _, eventRule := range kvmEventRules {
+		if err := m.write("KVM event rule: %s\n", eventRule.path); err != nil {
 			return err
 		}
 	}
@@ -1126,6 +1136,22 @@ profile %s "%s" flags=(unconfined) {
   include if exists <local/%s>
 }
 `, comment, name, escaped, name)
+}
+
+// Install the restore rule first so interrupted setup cannot leave the tag
+// suppressed. The leading dot keeps the marker private to one udev event.
+var kvmEventRules = []struct{ path, content string }{
+	{"/etc/udev/rules.d/74-vm-kvm.rules", `# Restore the original tag after 73-seat-late.rules.
+ENV{.VM_KVM_UACCESS}=="1", TAG+="uaccess"
+`},
+	{"/etc/udev/rules.d/72-vm-kvm.rules", `# VM creation and destruction do not change seat ownership. Avoid
+# resetting user ACLs between QEMU's opens of /dev/kvm.
+# On systemd 255 the first event after reload can still match uaccess
+# after removal. Reset the list only when seat is the sole current tag
+# and the full list contains exactly seat and uaccess, in either order.
+ACTION=="change", SUBSYSTEM=="misc", KERNEL=="kvm", ENV{EVENT}=="create|destroy", TAG=="uaccess", ENV{.VM_KVM_UACCESS}="1", TAG-="uaccess"
+ENV{.VM_KVM_UACCESS}=="1", TAG=="uaccess", ENV{TAGS}==":seat:uaccess:|:uaccess:seat:", ENV{CURRENT_TAGS}==":seat:", TAG="seat"
+`},
 }
 
 const udevRule = `# QEMU opens these devices after entering vm's one-ID user namespace.

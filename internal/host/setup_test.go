@@ -1071,6 +1071,18 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 	if _, err := os.Stat(legacyRulePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("obsolete udev rule still exists: %v", err)
 	}
+	// Only VM lifecycle events should bypass the seat rule. The marker is
+	// private to the event and preserves the absence of a tag on other hosts.
+	for name, want := range map[string]string{
+		"72-vm-kvm.rules": `ACTION=="change", SUBSYSTEM=="misc", KERNEL=="kvm", ENV{EVENT}=="create|destroy", TAG=="uaccess", ENV{.VM_KVM_UACCESS}="1", TAG-="uaccess"
+ENV{.VM_KVM_UACCESS}=="1", TAG=="uaccess", ENV{TAGS}==":seat:uaccess:|:uaccess:seat:", ENV{CURRENT_TAGS}==":seat:", TAG="seat"`,
+		"74-vm-kvm.rules": `ENV{.VM_KVM_UACCESS}=="1", TAG+="uaccess"`,
+	} {
+		data, err := os.ReadFile(filepath.Join(root, "etc/udev/rules.d", name))
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Fatalf("%s = %q, %v", name, data, err)
+		}
+	}
 	udevActions := tools.udev.Actions()
 	if !tools.apparmor.Loaded()[profilePath] || tools.udev.Reloads() != 1 || tools.udev.Settles() != 1 ||
 		len(udevActions) != 2 || udevActions[0].Operation != "udev.reload-rules" || udevActions[1].Operation != "udev.settle" ||

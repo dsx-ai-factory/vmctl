@@ -133,6 +133,16 @@ Vmctl never invokes `sudo`, prompts for credentials, or elevates itself. A
 read-only invocation performs no package, filesystem, AppArmor, udev, module,
 ACL, or database mutation.
 
+### Keep KVM access during VM startup
+
+If QEMU can open `/dev/kvm` initially but a later open fails with
+`EACCES`, reapply `sudo vm host setup --apply` with the updated client.
+On systems using systemd's `73-seat-late.rules`, the setup rules temporarily
+remove the `uaccess` tag during KVM VM creation and destruction and restore
+it before the event finishes. This prevents a seat ACL refresh while QEMU
+is starting. Device addition, ordinary change events and seat switches
+retain their normal handling. No group or device mode change is needed.
+
 ### Repair vsock access after reboot
 
 Older versions loaded `vhost_vsock` during setup without configuring it to
