@@ -55,7 +55,7 @@ The builder accepts all source identity as explicit input and never derives it
 from a mutable checkout:
 
 ```sh
-version=0.1.0-alpha.1
+version=0.1.0
 revision=$(git rev-parse HEAD)
 source_epoch=$(git show -s --format=%ct "$revision")
 build_time=$(date -u -d "@$source_epoch" +%Y-%m-%dT%H:%M:%SZ)
@@ -72,7 +72,7 @@ same bytes.
 ## Publish
 
 In GitHub Actions, select **Release**, choose **Run workflow** on `main`, and
-enter an unused `new_tag` such as `v0.1.0-alpha.2`. Confirm that the head of
+enter an unused `new_tag` such as `v0.1.0`. Confirm that the head of
 `main` is the reviewed release commit and has the corresponding changelog
 entry. The workflow runs the core and race checks on that commit, builds and
 verifies the Linux amd64 and arm64 archives, and signs a provenance
@@ -89,7 +89,7 @@ Verify a downloaded archive with both mechanisms:
 
 ```sh
 sha256sum --check SHA256SUMS
-version=0.1.0-alpha.1
+version=0.1.0
 gh attestation verify "vm-${version}-linux-amd64.tar.gz" -R dsx-ai-factory/vmctl
 ```
 
