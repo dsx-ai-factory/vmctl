@@ -392,7 +392,7 @@ func (vm VMConfig) validateBoard() error {
 		name string
 		set  bool
 	}{
-		{"nic_model", vm.NICModel != ""}, {"tpm", vm.TPM != nil}, {"hugetlb_backed", vm.HugetlbBacked},
+		{"nic_model", vm.NICModel != ""}, {"tpm", vm.TPM != nil}, {"ipmi", vm.IPMI != nil}, {"hugetlb_backed", vm.HugetlbBacked},
 		{"wait_ready", vm.WaitReady}, {"volumes", len(vm.Volumes) > 0},
 		{"netboot", vm.Netboot != nil}, {"disk.controller", vm.Disk.Controller != ""}, {"smbios", vm.SMBIOS != nil},
 	} {

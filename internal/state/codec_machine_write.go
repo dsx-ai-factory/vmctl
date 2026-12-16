@@ -55,7 +55,10 @@ func insertMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 	if err := saveMachineMemoryMerge(ctx, r, machine, false); err != nil {
 		return err
 	}
-	return saveMachineTPM(ctx, r, machine, false)
+	if err := saveMachineTPM(ctx, r, machine, false); err != nil {
+		return err
+	}
+	return saveMachineIPMI(ctx, r, machine, false)
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -98,7 +101,10 @@ WHERE id = ?`,
 	if err := saveMachineMemoryMerge(ctx, r, machine, true); err != nil {
 		return err
 	}
-	return saveMachineTPM(ctx, r, machine, true)
+	if err := saveMachineTPM(ctx, r, machine, true); err != nil {
+		return err
+	}
+	return saveMachineIPMI(ctx, r, machine, true)
 }
 
 // saveMachineNetbootProtocols stores the machine's enabled netboot protocols.
@@ -148,6 +154,24 @@ func saveMachineTPM(ctx context.Context, r sqlRunner, machine domain.Machine, re
 	}
 	if _, err := r.ExecContext(ctx, "INSERT INTO machine_tpm (machine_id) VALUES (?)", machine.ID); err != nil {
 		return fmt.Errorf("save machine TPM setting: %w", err)
+	}
+	return nil
+}
+
+// saveMachineIPMI stores whether the machine has a simulated BMC with an
+// in-band IPMI interface. A new machine has no setting to replace: deleting a
+// machine row cascades it.
+func saveMachineIPMI(ctx context.Context, r sqlRunner, machine domain.Machine, replace bool) error {
+	if replace {
+		if _, err := r.ExecContext(ctx, "DELETE FROM machine_ipmi WHERE machine_id = ?", machine.ID); err != nil {
+			return fmt.Errorf("remove machine IPMI setting: %w", err)
+		}
+	}
+	if !machine.IPMI {
+		return nil
+	}
+	if _, err := r.ExecContext(ctx, "INSERT INTO machine_ipmi (machine_id) VALUES (?)", machine.ID); err != nil {
+		return fmt.Errorf("save machine IPMI setting: %w", err)
 	}
 	return nil
 }

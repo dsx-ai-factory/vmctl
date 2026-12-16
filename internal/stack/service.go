@@ -179,6 +179,7 @@ type MachineResources struct {
 	MemoryMergeDisabled bool
 	HugetlbBacked       bool
 	TPM                 bool
+	IPMI                bool
 	MemoryMiB           int
 }
 
@@ -607,6 +608,8 @@ func machineDriftLabel(field machinespec.Field) string {
 		return "memory merging"
 	case machinespec.FieldTPM:
 		return "TPM"
+	case machinespec.FieldIPMI:
+		return "IPMI interface"
 	case machinespec.FieldMemory:
 		return "memory"
 	case machinespec.FieldDiskController:

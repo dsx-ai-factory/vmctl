@@ -59,7 +59,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
-				FieldHugetlbBacked: SourcePlatform, FieldMemoryMerge: SourcePlatform, FieldTPM: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform, FieldDiskController: SourcePlatform,
+				FieldHugetlbBacked: SourcePlatform, FieldMemoryMerge: SourcePlatform, FieldTPM: SourcePlatform, FieldIPMI: SourcePlatform, FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform, FieldDiskController: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNetbootProtocols: SourcePlatform, FieldBootOrder: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
@@ -194,6 +194,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	resolved.TPM = input.Overrides.TPM
 	if input.Overrides.TPM {
 		resolved.Provenance.Fields[FieldTPM] = overrideSource
+	}
+	resolved.IPMI = input.Overrides.IPMI
+	if input.Overrides.IPMI {
+		resolved.Provenance.Fields[FieldIPMI] = overrideSource
 	}
 	if input.Overrides.MemoryMiB != 0 {
 		resolved.MemoryMiB = input.Overrides.MemoryMiB

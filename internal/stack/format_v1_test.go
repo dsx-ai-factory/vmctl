@@ -40,8 +40,8 @@ func TestV1NormalizationPreservesNamesMetadataAndReferences(t *testing.T) {
 	if vm.NICs[0].IP != "2001:db8::1/64" || vm.NICs[0].MAC != "02:aa:bb:cc:dd:01" || vm.Volumes[0].Name != "_disk" {
 		t.Fatalf("NIC/disk normalization = %+v / %+v", vm.NICs, vm.Volumes)
 	}
-	if vm.TPM == nil || !reflect.DeepEqual(vm.NetbootProtocols(), []string{"http"}) || vm.ReadyTimeout != "30m" {
-		t.Fatalf("TPM/netboot/readiness = %+v", vm)
+	if vm.TPM == nil || vm.IPMI == nil || !reflect.DeepEqual(vm.NetbootProtocols(), []string{"http"}) || vm.ReadyTimeout != "30m" {
+		t.Fatalf("TPM/IPMI/netboot/readiness = %+v", vm)
 	}
 	if vm.Probes.Override.Readiness.Timeout.Duration() != 3*time.Second {
 		t.Fatalf("probe timeout = %v", vm.Probes.Override.Readiness.Timeout)

@@ -145,6 +145,7 @@ type VMConfig struct {
 	HugetlbBacked bool                        `yaml:"hugetlb_backed,omitempty" stackdiff:"restart"`
 	MemoryMerge   *bool                       `yaml:"memory_merge,omitempty" stackdiff:"restart"`
 	TPM           *TPMConfig                  `yaml:"tpm,omitempty" stackdiff:"restart"`
+	IPMI          *IPMIConfig                 `yaml:"ipmi,omitempty" stackdiff:"restart"`
 	MemoryMiB     int                         `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	NICs          []NICConfig                 `yaml:"nics,omitempty" stackdiff:"reconcile"`
 	Devices       map[string]VMDeviceConfig   `yaml:"devices,omitempty" stackdiff:"restart"`
@@ -169,6 +170,11 @@ type VMConfig struct {
 // options yet; the mapping form leaves room for TPM settings without another
 // schema change.
 type TPMConfig struct{}
+
+// IPMIConfig attaches QEMU's simulated BMC to a VM through an in-band PCI KCS
+// interface when present, so the guest sees /dev/ipmi0. It has no options yet;
+// the mapping form leaves room for settings without another schema change.
+type IPMIConfig struct{}
 
 // BootOrderEntry selects one device class. Protocol choice belongs to Netboot.
 // Mapping entries leave room for explicit device selectors in future formats.

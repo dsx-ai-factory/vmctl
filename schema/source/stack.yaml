@@ -291,6 +291,8 @@ examples:
           x-metadata: {_purpose: http-boot}
         tpm:
           x-metadata: {_purpose: guest-attestation}
+        ipmi:
+          x-metadata: {_purpose: in-band-bmc}
         cpus: 2
         memory_mib: 2048
         hugetlb_backed: false

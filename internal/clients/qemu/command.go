@@ -300,6 +300,13 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			"-tpmdev", "emulator,id=vm-tpm,chardev=vm-tpm-chardev",
 			"-device", tpmDevice(guestISA)+",tpmdev=vm-tpm")
 	}
+	if request.IPMI {
+		// QEMU's simulated BMC answers in-band IPMI requests through a PCI
+		// KCS interface, which the guest's ipmi_si driver exposes as /dev/ipmi0.
+		args = append(args,
+			"-device", "ipmi-bmc-sim,id=vm-ipmi-bmc",
+			"-device", "pci-ipmi-kcs,id=vm-ipmi-kcs,bmc=vm-ipmi-bmc"+placements["ipmi"])
+	}
 	nicModel := request.NICModel
 	if nicModel == "" {
 		nicModel = "virtio-net-pci"

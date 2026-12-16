@@ -73,6 +73,10 @@ func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {
 			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
 				return fmt.Errorf("line %d: tpm must be a mapping; use tpm: {} to attach a TPM and omit tpm for none", value.Line)
 			}
+		case "ipmi":
+			if value := node.Content[i+1]; value.Kind != yaml.MappingNode {
+				return fmt.Errorf("line %d: ipmi must be a mapping; use ipmi: {} to attach an IPMI interface and omit ipmi for none", value.Line)
+			}
 		}
 	}
 	type plainVMConfig VMConfig

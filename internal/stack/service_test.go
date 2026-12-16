@@ -124,7 +124,7 @@ func (r *recordingRuntime) UpdateMachineBootOrder(ctx context.Context, target, s
 func (r *recordingRuntime) UpdateMachineResources(_ context.Context, target, _ string, _, desired MachineResources) (domain.Machine, error) {
 	r.events = append(r.events, fmt.Sprintf("update-resources:%s:%d:%d", target, desired.CPUs, desired.MemoryMiB))
 	r.resources = append(r.resources, desired)
-	return domain.Machine{ID: target, State: domain.MachineStopped, MachineType: desired.MachineType, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB, HugetlbBacked: desired.HugetlbBacked, MemoryMergeDisabled: desired.MemoryMergeDisabled, TPM: desired.TPM}, nil
+	return domain.Machine{ID: target, State: domain.MachineStopped, MachineType: desired.MachineType, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB, HugetlbBacked: desired.HugetlbBacked, MemoryMergeDisabled: desired.MemoryMergeDisabled, TPM: desired.TPM, IPMI: desired.IPMI}, nil
 }
 func (r *recordingRuntime) UpdateMachineNetworks(_ context.Context, target, _ string, _, desired []domain.MachineNIC) (domain.Machine, error) {
 	names := make([]string, 0, len(desired))
@@ -1393,7 +1393,7 @@ func matchingResolvedStackMachine(machine domain.Machine, nics []domain.MachineN
 			Image: machinespec.ImageIdentity{ID: machine.BackingImageID, Tag: machine.Image, Hash: machine.BackingImageHash},
 			Arch:  machine.Arch, MachineType: machine.MachineType, CPUModel: machine.CPUModel,
 			SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial,
-			CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, TPM: machine.TPM,
+			CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, TPM: machine.TPM, IPMI: machine.IPMI,
 			NICModel: machine.NICModel, Firmware: machine.Firmware,
 			NICs: append([]domain.MachineNIC(nil), nics...), AllowEgress: machine.AllowEgress,
 			Publications: append([]domain.PortPublication(nil), machine.Publications...), Environment: machine.Env,
@@ -1571,6 +1571,39 @@ func TestStackUpTPMChangeRestartsWithoutRecreation(t *testing.T) {
 		t.Fatalf("events = %#v, want one recycle %#v", runtime.events, wantEvents)
 	}
 	if want := []MachineResources{{TPM: true, CPUs: 2, MemoryMiB: 2048}}; !reflect.DeepEqual(runtime.resources, want) {
+		t.Fatalf("resource updates = %#v, want %#v", runtime.resources, want)
+	}
+}
+
+// Adding an IPMI interface to an existing stack VM keeps its disk and
+// identity: stack up restarts the guest once with the interface attached.
+func TestStackUpIPMIChangeRestartsWithoutRecreation(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := matchingStackMachine(domain.MachineRunning, nil)
+	machine.CPUs = 2
+	machine.MemoryMiB = 2048
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot"}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {IPMI: &IPMIConfig{}, CPUs: 2, MemoryMiB: 2048}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	resolved.Spec.IPMI = true
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}, RestartAuthorized: true}
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"stop:machine-id", "update-resources:machine-id:2:2048", "start:machine-id", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, wantEvents) {
+		t.Fatalf("events = %#v, want one recycle %#v", runtime.events, wantEvents)
+	}
+	if want := []MachineResources{{IPMI: true, CPUs: 2, MemoryMiB: 2048}}; !reflect.DeepEqual(runtime.resources, want) {
 		t.Fatalf("resource updates = %#v, want %#v", runtime.resources, want)
 	}
 }

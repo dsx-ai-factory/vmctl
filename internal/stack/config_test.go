@@ -934,6 +934,46 @@ func TestTPMStackConfiguration(t *testing.T) {
 	}
 }
 
+func TestIPMIStackConfiguration(t *testing.T) {
+	for _, field := range []string{"", "    ipmi: {}\n", "    ipmi:\n      {}\n"} {
+		config, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n"+field))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := field != ""
+		if got := config.VMs["node"].IPMI != nil; got != want {
+			t.Fatalf("field=%q: %+v", field, config.VMs["node"])
+		}
+		encoded, err := Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(encoded), "ipmi: {}\n"); got != want {
+			t.Fatalf("field=%q: normalized output:\n%s", field, encoded)
+		}
+		roundtrip, err := decode("/tmp/vm.yaml", encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := roundtrip.VMs["node"].IPMI != nil; got != want {
+			t.Fatal("round trip changed IPMI setting")
+		}
+	}
+	for _, value := range []string{"true", "false", "1", "null", "\"{}\"", "[]"} {
+		_, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    ipmi: "+value+"\n"))
+		if err == nil || err.Error() != "line 4: ipmi must be a mapping; use ipmi: {} to attach an IPMI interface and omit ipmi for none" {
+			t.Fatalf("value=%s error=%v", value, err)
+		}
+	}
+	_, err := decode("/tmp/vm.yaml", []byte("vms:\n  node:\n    image: base\n    ipmi:\n      interface: kcs\n"))
+	if err == nil || err.Error() != "yaml: unmarshal errors:\n  line 5: field interface not found in type stack.IPMIConfig" {
+		t.Fatalf("unknown IPMI key error = %v", err)
+	}
+	if got := stackDiffEffectForMachineField(machinespec.FieldIPMI); got != stackDiffRestart {
+		t.Fatalf("effect=%s", got)
+	}
+}
+
 func TestMultilineGuestEnvironment(t *testing.T) {
 	const value = "first\nsecond\n"
 	config, err := Load(writeConfig(t, `vms:

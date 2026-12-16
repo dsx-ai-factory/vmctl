@@ -32,6 +32,7 @@ const (
 	FieldMemoryMerge        Field = "memory-merge"
 	FieldHugetlbBacked      Field = "hugetlb-backed"
 	FieldTPM                Field = "tpm"
+	FieldIPMI               Field = "ipmi"
 	FieldNICModel           Field = "nic-model"
 	FieldDiskController     Field = "disk-controller"
 	FieldFirmware           Field = "firmware"
@@ -64,6 +65,7 @@ type Overrides struct {
 	MemoryMergeDisabled bool
 	HugetlbBacked       bool
 	TPM                 bool
+	IPMI                bool
 	MemoryMiB           int
 	AllowEgress         bool
 	Environment         map[string]string
@@ -119,6 +121,7 @@ type ResolvedMachineSpec struct {
 	MemoryMergeDisabled bool
 	HugetlbBacked       bool
 	TPM                 bool
+	IPMI                bool
 	MemoryMiB           int
 	NICModel            string
 	Disk                domain.DiskAttachment
