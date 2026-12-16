@@ -22,8 +22,9 @@ from [0.1.0-alpha.2](#010-alpha2).
 
 ### Added
 
-- Set `ipmi: {}` on a stack machine to attach QEMU's simulated BMC over PCI
-  KCS. Linux guests need `ipmi_si` and `ipmi_devintf` to expose `/dev/ipmi0`.
+- Set `ipmi: {}` on a stack machine to enable [in-band IPMI](docs/yaml-stacks.md#in-band-ipmi)
+  through QEMU's simulated BMC over PCI KCS. Linux guests need `ipmi_si` and
+  `ipmi_devintf` to expose `/dev/ipmi0`.
   Migration 75 persists the setting. Changing it restarts the VM, and simulated
   BMC state resets on restart. Adding AArch64 IPMI support changes the managed
   QEMU build ID. [#391](https://github.com/dsx-ai-factory/vmctl/pull/391)
@@ -32,8 +33,8 @@ from [0.1.0-alpha.2](#010-alpha2).
 
 - Core library image builds now default to the `host` CPU model. Accelerator
   defaults are unchanged. Set `qemu_cpu_model` and `qemu_accelerator` through
-  `image.build.args` or `vm image build --arg`. For ARM64 emulation, pass
-  `--arg qemu_accelerator=tcg --arg qemu_cpu_model=cortex-a72` on each build.
+  `image.build.args` or `vm image build --arg`. For [ARM64 emulation](library/README.md),
+  pass `--arg qemu_accelerator=tcg --arg qemu_cpu_model=cortex-a72` on each build.
   [#393](https://github.com/dsx-ai-factory/vmctl/pull/393)
 
 ### Fixed
@@ -42,7 +43,7 @@ from [0.1.0-alpha.2](#010-alpha2).
   that preserve access to `/dev/kvm` during VM creation and teardown.
   Device permissions and group membership stay unchanged. On systemd 255,
   hosts with extra udev tags on `/dev/kvm` may still encounter an access
-  race after a rules reload.
+  race after a rules reload. See [KVM access during VM startup](docs/host-setup.md#keep-kvm-access-during-vm-startup).
   [#394](https://github.com/dsx-ai-factory/vmctl/pull/394)
 
 ## [0.1.0-alpha.2]
