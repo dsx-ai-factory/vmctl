@@ -718,6 +718,12 @@ sudo modprobe ipmi_devintf
 ```
 
 Check the interface with `sudo ipmitool mc info` or `sudo ipmitool chassis
-power status`. The simulated BMC keeps no state across restarts and does not
-control the VM; use the stack's network BMCs for power and boot control.
+power status`. The simulated BMC keeps no state across restarts. It answers
+the guest from inside QEMU, not from a BMC configured in the stack, so its
+values are QEMU's own, not that BMC's. An in-band chassis control request,
+such as `ipmitool chassis power reset` or `power off`, makes QEMU reset or
+shut down that guest directly. The request never reaches a network BMC and
+does not go through its `board_power` path, so that BMC's power state and
+counters do not see it. Use the stack's network BMCs for power and boot
+control.
 Adding or removing `ipmi` restarts the VM while preserving its identity and disk.
