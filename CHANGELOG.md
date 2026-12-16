@@ -14,7 +14,11 @@ support contract.
 
 ## [Unreleased]
 
-## [0.1.0-alpha.3]
+## [0.1.0] - 2026-12-16
+
+This is the first regular release of vmctl. For a new installation, follow
+[host setup](docs/user/installation.md). The changes below cover upgrades
+from [0.1.0-alpha.2](#010-alpha2).
 
 ### Added
 
