@@ -14,6 +14,15 @@ support contract.
 
 ## [Unreleased]
 
+### Added
+
+- `vm device inspect` reports `files_directory`, the absolute host path of a
+  device's storage, for devices that declare a filesystem. Other devices omit
+  the field. The stack's owner can create and remove the control files a device
+  documents there without knowing the state directory layout. See
+  [host location and control files](docs/device-filesystem.md#host-location-and-control-files).
+  [#396](https://github.com/dsx-ai-factory/vmctl/pull/396)
+
 ## [0.1.0] - 2026-12-16
 
 This is the first regular release of vmctl. For a new installation, follow

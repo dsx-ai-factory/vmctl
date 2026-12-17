@@ -17,6 +17,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/action"
 	"github.com/NVIDIA/vmctl/internal/devicecore/transport"
+	"github.com/NVIDIA/vmctl/internal/devicefs"
 	"github.com/NVIDIA/vmctl/internal/devicepackage"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -35,6 +36,29 @@ func (s Service) List(ctx context.Context) ([]domain.VirtualDevice, error) {
 
 func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice, error) {
 	return s.Store.ResolveDevice(ctx, name)
+}
+
+// Inspection is one device as `vm device inspect` reports it. FilesDirectory is
+// derived from the catalog location on every request and is never stored.
+type Inspection struct {
+	domain.VirtualDevice
+	FilesDirectory string `json:"files_directory,omitempty"`
+}
+
+// Inspect adds the storage location of a device that declares a filesystem.
+// It reads the catalog only: storage is neither created nor opened.
+func (s Service) Inspect(ctx context.Context, name string) (Inspection, error) {
+	d, err := s.Resolve(ctx, name)
+	if err != nil {
+		return Inspection{}, err
+	}
+	inspection := Inspection{VirtualDevice: d}
+	if d.Descriptor.Filesystem {
+		if inspection.FilesDirectory, err = devicefs.Path(s.Store.Dir(), d.ID); err != nil {
+			return Inspection{}, err
+		}
+	}
+	return inspection, nil
 }
 
 func preparePorts(d *domain.VirtualDevice) error {
