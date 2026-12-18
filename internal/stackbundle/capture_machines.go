@@ -31,8 +31,19 @@ func (s Service) captureMachines(ctx context.Context, stack, staging string, bun
 		return failure("snapshot capture workers must be between 1 and 8", nil)
 	}
 	chunks := make([]Machine, len(machines))
+	var hostCPU string
 	for i, m := range machines {
 		chunks[i] = bundle.Machines[m.Name]
+		if hostPassthrough(string(m.Runtime.Accelerator), m.CPUModel) {
+			if hostCPU == "" {
+				var err error
+				hostCPU, err = readHostCPU()
+				if err != nil {
+					return err
+				}
+			}
+			chunks[i].HostCPU = hostCPU
+		}
 	}
 	group, workerCtx := errgroup.WithContext(ctx)
 	group.SetLimit(workers)

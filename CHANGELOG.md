@@ -16,6 +16,10 @@ support contract.
 
 ### Added
 
+- Stack checkpoint restore checks the captured CPU model for KVM guests
+  using host passthrough. A mismatch stops restore before registration
+  and reports both CPUs. Older checkpoints warn and continue.
+
 - `vm vmm list`, `install`, `build` and `use` manage QEMU builds without
   changing the host default. Users can install a checksummed archive from
   their own mirror and select it per state directory. `vm describe` shows
