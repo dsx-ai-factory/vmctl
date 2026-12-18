@@ -101,7 +101,9 @@ a local build with `vm device package push sha256:<digest> <registry/repository:
 
 `vm device list` shows stack-owned device instances. Use `vm device inspect
 <name-or-ID>` to see their port bindings. Both commands default to JSON and accept
-`--format text` for a table. A unique ID prefix also selects an instance.
+`--format text` for a table. A unique ID prefix also selects an instance. For a
+device that declares a [filesystem](device-filesystem.md#host-location-and-control-files),
+inspection also reports its host storage directory as `storage_directory`.
 
 `vm device package list` lists reusable packages. Use `--format json` or
 `--json` for complete package metadata. Remote listing takes one

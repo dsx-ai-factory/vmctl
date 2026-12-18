@@ -112,6 +112,38 @@ vmd provides no firmware schema, database, or single-owner-port policy.
 Storage libraries must use this interface too. A database driver that opens a
 host filename directly needs an adapter or a different persistence format.
 
+## Host location and control files
+
+Storage for a device is the directory
+`<state directory>/devices/<device ID>/files`, owned by the user who runs the
+daemon and created with mode `0700`. `vm device inspect <stack>/<device>` reports
+it as the absolute path `storage_directory` (`STORAGE DIRECTORY` with
+`--format text`). The field is present only for devices that declare a
+filesystem. Read it from `vm device inspect` rather than deriving it; it differs
+between state directories and hosts.
+
+vmd creates the directory when it creates the device, during `vm stack build`
+or `vm stack up` and before any VM attaches, and keeps it until the device is
+removed. Inspection only reports the path: it never creates, opens, or repairs
+storage.
+
+A device may document control files: names in its storage that the stack's owner
+creates or removes to change the device's behavior, such as a marker that makes
+a simulated device report a failure. The stack's owner may create and remove
+exactly those files, as regular files, at the names the device documents. The
+device defines the names and their meaning; vmd does not interpret, validate, or
+watch them, and does not coordinate these changes with a running device or a
+checkpoint capture. Everything else in the directory belongs to the device: do
+not edit its other files, remove or replace lock files, add links, or change the
+directory's mode or ownership. vmd refuses storage that is accessible to other
+users.
+
+Control files are ordinary device files. They are captured and restored with
+[stack checkpoints](stack-checkpoints.md) and are removed with the rest of the
+storage by `vm stack down`. This location is a convenience for the stack's
+owner, not an isolation boundary: native device code stays trusted, as described
+above.
+
 ## Compatibility
 
 The native C ABI remains version 2. Rebuilding old direct-factory sources requires
