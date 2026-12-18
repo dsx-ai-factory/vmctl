@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
@@ -49,7 +50,9 @@ func open(ctx context.Context, source string, mirrorOnly bool) (io.ReadCloser, e
 	client := http.DefaultClient
 	var redirectHint string
 	if mirrorOnly {
-		client = &http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		// The installer holds the registry lock. Bound the whole transfer,
+		// including redirects and response body reads after Do returns.
+		client = &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			switch {
 			case next.URL.Scheme != parsed.Scheme || !strings.EqualFold(next.URL.Host, parsed.Host):
 				redirectHint = "use the final archive URL because the mirror redirected to another host or scheme"

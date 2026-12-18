@@ -10,23 +10,34 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRuntimeFileDigestReuseIsLocalToOneVerification(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	dir := runtimeFixture(t, t.TempDir(), id, "11.1.0")
-	ctx := WithVerification(t.Context())
+	// Model an established installation without sleeping for a clock tick.
+	ctx := verificationAt(t.Context(), time.Now().Add(time.Minute))
 	_, manifest, err := ResolvePin(ctx, id, dir, id)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const name = "bin/qemu-system-x86_64"
+	info, err := os.Stat(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent := verificationAt(t.Context(), info.ModTime().Add(time.Second))
+	if _, err := ValidateDirectory(recent, dir, id); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		ctx   context.Context
 		reuse bool
 	}{
 		{"same launch", context.WithoutCancel(ctx), true},
+		{"recent file in same launch", recent, false},
 		{"next launch", WithVerification(ctx), false},
 		{"outside launch", t.Context(), false},
 	} {

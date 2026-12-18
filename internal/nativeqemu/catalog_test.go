@@ -55,6 +55,44 @@ func TestVMMCatalog(t *testing.T) {
 	}
 }
 
+func TestVMMCatalogMissingManifestBlocksLowerPriorityBuild(t *testing.T) {
+	for _, source := range []string{"host", "flat user"} {
+		t.Run(source, func(t *testing.T) {
+			legacy, host := t.TempDir(), t.TempDir()
+			user := filepath.Join(legacy, runtime.GOARCH)
+			id := DefaultBuildID()
+			if source == "host" {
+				runtimeFixture(t, host, id, "11.1.0")
+			} else {
+				runtimeFixture(t, legacy, id, "11.1.0")
+			}
+			blocked := filepath.Join(user, id)
+			if err := os.MkdirAll(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := listBuilds(user, host, id, id, "", "")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("catalog = %+v, %v", rows, err)
+			}
+			row := rows[0]
+			if row.Installed || row.Directory != blocked || !row.Default || !row.Project || !row.Active {
+				t.Fatalf("shadowed build advertised as usable or lost selections: %+v", row)
+			}
+			var cause *os.PathError
+			if !errors.Is(row.Problem, os.ErrNotExist) || !errors.As(row.Problem, &cause) || cause.Path != filepath.Join(blocked, ManifestName) {
+				t.Fatalf("missing manifest cause = %v", row.Problem)
+			}
+			want := "QEMU runtime manifest is unavailable\n  runtime directory: " + blocked + "\n  system error: " + cause.Error()
+			if row.Problem.Error() != want {
+				t.Fatalf("problem = %q, want %q", row.Problem, want)
+			}
+			if _, _, err := lookupPin(t.Context(), id, user, host); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("pin lookup used shadowed build: %v", err)
+			}
+		})
+	}
+}
+
 func TestVMMCatalogIsolatesInvalidRegistrations(t *testing.T) {
 	user := filepath.Join(t.TempDir(), runtime.GOARCH)
 	host := t.TempDir()

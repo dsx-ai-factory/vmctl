@@ -231,8 +231,10 @@ a source build. Omit both prebuilt settings to select source builds. A configure
 preinstalled directory and a prebuilt URL are mutually exclusive.
 
 Activation atomically changes `/usr/local/lib/vm/qemu/current`. Older runtime
-directories stay installed. Running VMs keep their original executable; later
-starts use the selected default. `vm inspect` records the runtime identity and
+directories stay installed. Running VMs keep their original executable.
+Later starts that follow `current` use the newly activated build. Native-device
+starts follow the [build selection order](project-config.md#pin-a-native-device-qemu-build).
+`vm inspect` records the runtime identity and
 machine type. Use `vm ps -a --columns name,qemu,qemu-build,machine-type`
 to see the QEMU version and machine type for every VM. A stopped VM retains
 its last runtime identity. Existing processes whose launch predates

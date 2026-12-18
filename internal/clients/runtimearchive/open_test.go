@@ -5,11 +5,14 @@ package runtimearchive
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 )
@@ -30,6 +33,45 @@ func TestDownloadPreservesCancellation(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("lost cancellation: %v", err)
 	}
+}
+
+type stalledMirror struct{}
+
+func (stalledMirror) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: stalledBody{r.Context()}, Request: r}, nil
+}
+
+type stalledBody struct{ ctx context.Context }
+
+func (b stalledBody) Read([]byte) (int, error) {
+	select {
+	case <-b.ctx.Done():
+		return 0, b.ctx.Err()
+	case <-time.After(time.Hour):
+		return 0, io.EOF
+	}
+}
+
+func (stalledBody) Close() error { return nil }
+
+func TestVMMLimitsStalledMirrorBody(t *testing.T) {
+	original := http.DefaultTransport
+	http.DefaultTransport = stalledMirror{}
+	defer func() { http.DefaultTransport = original }()
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		body, err := OpenMirror(t.Context(), "https://mirror.example/runtime.tar.gz")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, readErr := io.ReadAll(body)
+		if err := body.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(readErr, context.DeadlineExceeded) || time.Since(start) != 30*time.Minute {
+			t.Fatalf("stalled download ended after %v with %v", time.Since(start), readErr)
+		}
+	})
 }
 
 func TestVMMAvoidsRequestsOutsideMirror(t *testing.T) {

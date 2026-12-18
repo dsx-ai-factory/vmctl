@@ -51,6 +51,45 @@ func TestActivationRetainsOldRuntimeAndRejectsFailedVerification(t *testing.T) {
 	}
 }
 
+func TestHostArchiveActivationFailures(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	archive, digest := runtimeArchiveFixture(t, runtimeFixture(t, t.TempDir(), id, "11.1.0"))
+	conflict := &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime identity does not match"}
+	for _, tc := range []struct {
+		name  string
+		cause error
+		code  diagnostic.Code
+	}{
+		{"permission", &os.PathError{Op: "open", Path: "bin", Err: os.ErrPermission}, diagnostic.CodePermission},
+		{"canceled", context.Canceled, diagnostic.CodeUnavailable},
+		{"structured", errors.Join(conflict, context.Canceled), diagnostic.CodeConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			installed := filepath.Join(root, id)
+			active, err := installHostArchive(t.Context(), root, "file://"+archive, digest, id, func(_ context.Context, _, directory, expected string) (string, error) {
+				if directory != installed || expected != id {
+					t.Fatalf("activation directory = %q, expected build = %q", directory, expected)
+				}
+				return "", tc.cause
+			})
+			if active != "" || !diagnostic.IsCode(err, tc.code) || !errors.Is(err, tc.cause) {
+				t.Fatalf("activation = %q, %v, want %s wrapping %v", active, err, tc.code, tc.cause)
+			}
+			if tc.code == diagnostic.CodeConflict {
+				if err != tc.cause {
+					t.Fatalf("structured activation error was replaced: %v", err)
+				}
+				return
+			}
+			want := "QEMU runtime could not be activated\n  runtime directory: " + installed + "\n  system error: " + tc.cause.Error()
+			if err.Error() != want {
+				t.Fatalf("activation error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestPrebuiltChecksumFailureDoesNotActivate(t *testing.T) {
 	root := t.TempDir()
 	archive := filepath.Join(t.TempDir(), "runtime.tar.gz")

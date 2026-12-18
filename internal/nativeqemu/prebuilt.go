@@ -96,6 +96,10 @@ func archiveError(summary, directory string, cause error) error {
 // InstallArchive accepts a self-contained tar.gz whose root is the runtime
 // directory. Check the archive digest before extracting or executing anything.
 func InstallArchive(ctx context.Context, root, source, digest, expected string) (string, error) {
+	return installHostArchive(ctx, root, source, digest, expected, Activate)
+}
+
+func installHostArchive(ctx context.Context, root, source, digest, expected string, activateRuntime func(context.Context, string, string, string) (string, error)) (string, error) {
 	if root == "" {
 		root = Root
 	}
@@ -110,7 +114,11 @@ func InstallArchive(ctx context.Context, root, source, digest, expected string) 
 	if err != nil {
 		return "", err
 	}
-	return Activate(ctx, root, installed, filepath.Base(installed))
+	active, err := activateRuntime(ctx, root, installed, filepath.Base(installed))
+	if err != nil && diagnostic.Primary(err) == nil {
+		return "", archiveError("QEMU runtime could not be activated", installed, err)
+	}
+	return active, err
 }
 
 // storeArchive performs the same digest, extraction, and manifest checks for

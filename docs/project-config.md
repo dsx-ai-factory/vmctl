@@ -489,6 +489,7 @@ With this file, `vm vmm install` reads the project ID and archive settings.
 An explicit build ID takes precedence for that install. Pass both flags
 together to replace the archive settings. Use an HTTPS, HTTP or absolute
 `file://` URL. HTTP redirects must stay on the original scheme and host.
+HTTP downloads have a 30-minute limit, including redirects and the archive transfer.
 The prebuilt options are optional for an already installed pin.
 
 New starts of native-device VMs choose the first applicable setting below.

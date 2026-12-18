@@ -79,8 +79,10 @@ func listBuilds(userRoot, hostRoot, projectID, active, configuredPath, configure
 			}
 			dir := filepath.Join(root, id)
 			manifest, err := readManifestFile(dir)
-			if errors.Is(err, os.ErrNotExist) {
-				// Pre-manifest builds are not registry entries.
+			// Ignore pre-manifest builds unless the architecture-specific
+			// user directory blocks a lower-priority copy. Pin lookup selects
+			// that directory before validation and cannot use the other copy.
+			if errors.Is(err, os.ErrNotExist) && (root != userRoot || builds[id].Directory == "") {
 				continue
 			}
 			if registryIOFailure(err) {
