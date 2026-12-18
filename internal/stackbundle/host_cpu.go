@@ -15,9 +15,9 @@ import (
 
 // KVM defaults to host when the model is omitted. QEMU options may follow
 // the model (for example host,sve=off).
-func hostPassthrough(accelerator, model string) bool {
+func hostCPUModel(model string) bool {
 	name, _, _ := strings.Cut(model, ",")
-	return accelerator == "kvm" && (model == "" || name == "host")
+	return model == "" || name == "host"
 }
 
 func readHostCPU() (string, error) {
@@ -70,7 +70,9 @@ func cpuIdentity(info string) (string, error) {
 func checkHostCPUs(ctx context.Context, b Bundle, read func() (string, error)) error {
 	var current string
 	for _, m := range b.Machines {
-		if !hostPassthrough(m.Accelerator, m.Spec.CPUModel) {
+		// For auto, the recorded identity itself signals KVM passthrough.
+		// Preserve the requested accelerator policy for restore and restart.
+		if !hostCPUModel(m.Spec.CPUModel) || m.Accelerator == "tcg" || (m.Accelerator != "kvm" && m.HostCPU == "") {
 			continue
 		}
 		if m.HostCPU == "" {

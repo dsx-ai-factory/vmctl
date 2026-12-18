@@ -104,14 +104,18 @@ Restore and resume needed older checkpoints before upgrading, then capture new
 checkpoints after restarting those machines on the upgraded runtime.
 For KVM machines using host CPU passthrough, including the default when
 `cpu_model` is omitted and options such as `host,sve=off`, capture records
-the host CPU model information from Linux. Restore compares the set of CPU
+the host CPU model information from Linux. With `accelerator: auto`, capture
+queries the running QEMU process to distinguish active KVM from TCG fallback.
+If the query fails, capture stops. The saved restart policy remains `auto`.
+Restore compares the set of CPU
 models before registering any resources. One mismatch rejects the whole
 stack and reports the expected and current CPUs. The comparison uses x86
 vendor, family, model, stepping and model name, or ARM64 implementer, part,
 variant and revision. Core count and CPU enumeration order do not matter.
 
-Older checkpoints without this information produce a warning and continue
-through the existing checks. TCG and explicitly named CPU models skip this
+Older checkpoints without a recorded CPU continue through the existing
+checks. Explicit KVM passthrough produces a warning in that case. For older
+`auto` checkpoints the actual accelerator is unknown. TCG and explicitly named CPU models skip this
 comparison. Matching CPU models alone cannot guarantee that firmware,
 microcode and KVM expose identical features.
 

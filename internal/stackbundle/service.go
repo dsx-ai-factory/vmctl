@@ -59,6 +59,7 @@ type Bundle struct {
 }
 
 type Runtime interface {
+	KVMEnabled(context.Context, domain.Machine) (bool, error)
 	CaptureDisk(context.Context, domain.Machine, string, string) error
 	SaveExecution(context.Context, domain.Machine, string, uint64) error
 	LaunchVersion(context.Context, domain.Machine) (string, error)

@@ -6,6 +6,7 @@ package stackbundle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,5 +99,57 @@ func TestHostCPUPreflight(t *testing.T) {
 	want := "Snapshot restore failed: host CPU mismatch\n  Expected CPU: different CPU\n  Current CPU: " + cpu + "\n  hint: Restoring host-passthrough snapshots requires a matching CPU."
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v, want %q", err, want)
+	}
+}
+
+type autoRuntime struct {
+	*testRuntime
+	queryErr error
+}
+
+func (r autoRuntime) KVMEnabled(_ context.Context, m domain.Machine) (bool, error) {
+	return m.Name != "two", r.queryErr
+}
+
+func TestHostCPUAutoCapture(t *testing.T) {
+	s, path, r := fixture(t)
+	s.Runtime = autoRuntime{testRuntime: r}
+	freeze := s.WithFrozen
+	s.WithFrozen = func(ctx context.Context, ids []string, fn func([]domain.Machine) error) error {
+		return freeze(ctx, ids, func(ms []domain.Machine) error {
+			for i := range ms {
+				ms[i].Runtime.Accelerator = "auto"
+				if ms[i].Name == "three" {
+					ms[i].CPUModel = "host,sve=off"
+				}
+			}
+			return fn(ms)
+		})
+	}
+	if err := s.Freeze(t.Context(), "cluster", path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Read(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range b.Machines {
+		if m.Accelerator != "auto" || (m.HostCPU != "") != (name != "two") {
+			t.Fatalf("%s: policy=%s identity=%q", name, m.Accelerator, m.HostCPU)
+		}
+		err := checkHostCPUs(t.Context(), Bundle{Machines: map[string]Machine{name: m}}, func() (string, error) { return "different", nil })
+		if (err != nil) != (name != "two") {
+			t.Fatalf("%s: mismatch check: %v", name, err)
+		}
+	}
+}
+
+func TestHostCPUAutoQueryFailure(t *testing.T) {
+	queryErr := errors.New("accelerator unavailable")
+	s := Service{Runtime: autoRuntime{queryErr: queryErr}}
+	m := domain.Machine{Name: "vm", Runtime: &domain.Runtime{Accelerator: "auto"}}
+	err := s.captureMachines(t.Context(), "cluster", t.TempDir(), &Bundle{}, []domain.Machine{m}, nil)
+	if !errors.Is(err, queryErr) {
+		t.Fatalf("capture ignored accelerator failure: %v", err)
 	}
 }

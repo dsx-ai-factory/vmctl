@@ -250,3 +250,29 @@ func TestRestoreNegotiationHonorsContext(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointKVMEnabled(t *testing.T) {
+	legacy := qmpTestReply{command: "query-accelerators", failureClass: "CommandNotFound", failureDescription: "old QEMU"}
+	for _, tc := range []struct {
+		name       string
+		replies    []qmpTestReply
+		want, fail bool
+	}{
+		{"kvm", []qmpTestReply{{command: "query-accelerators", result: map[string]any{"enabled": "kvm"}}}, true, false},
+		{"tcg", []qmpTestReply{{command: "query-accelerators", result: map[string]any{"enabled": "tcg", "present": []string{"kvm", "tcg"}}}}, false, false},
+		{"legacy kvm", []qmpTestReply{legacy, {command: "query-kvm", result: map[string]bool{"enabled": true}}}, true, false},
+		{"legacy tcg", []qmpTestReply{legacy, {command: "query-kvm", result: map[string]bool{"enabled": false, "present": true}}}, false, false},
+		{"missing enabled", []qmpTestReply{legacy, {command: "query-kvm", result: map[string]bool{"present": true}}}, false, true},
+		{"unexpected", []qmpTestReply{{command: "query-accelerators", result: map[string]string{}}}, false, true},
+		{"failed", []qmpTestReply{{command: "query-accelerators", failureClass: "GenericError", failureDescription: "failed"}}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dial, wait := scriptedQMP(t, tc.replies...)
+			got, err := (qmpMonitor{dial: dial}).KVMEnabled(t.Context(), "ignored")
+			wait()
+			if got != tc.want || (err != nil) != tc.fail {
+				t.Fatalf("enabled=%v, err=%v", got, err)
+			}
+		})
+	}
+}

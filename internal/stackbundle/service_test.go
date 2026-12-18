@@ -24,6 +24,8 @@ type testRuntime struct {
 	fail              bool
 }
 
+func (*testRuntime) KVMEnabled(context.Context, domain.Machine) (bool, error) { return false, nil }
+
 func (*testRuntime) RunningVersion(context.Context, domain.Machine) (string, error) {
 	return "test-qemu", nil
 }
