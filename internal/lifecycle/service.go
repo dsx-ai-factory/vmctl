@@ -21,6 +21,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/invocation"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/media"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 	"github.com/NVIDIA/vmctl/internal/network"
 	"github.com/NVIDIA/vmctl/internal/tpmclear"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -57,7 +58,7 @@ type transitionService struct {
 	Network        network.Manager
 	Config         vmdconfig.VMDConfig
 	Now            func() time.Time
-	BeforeStart    func(context.Context, domain.Machine) error
+	BeforeStart    func(context.Context, *domain.Machine) error
 }
 
 func (s transitionService) config() vmdconfig.VMDConfig {
@@ -91,7 +92,12 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	}
 
 	if s.BeforeStart != nil {
-		if err := s.BeforeStart(ctx, machine); err != nil {
+		if len(machine.Devices) != 0 && machine.Runtime == nil && machine.BootIntent != nil && machine.BootIntent.RestoreExecution == "" {
+			// Share file hashes only from this start's pin selection through
+			// backend preparation and launch, even on a reused command context.
+			ctx = nativeqemu.WithVerification(ctx)
+		}
+		if err := s.BeforeStart(ctx, &machine); err != nil {
 			return domain.Machine{}, err
 		}
 	}

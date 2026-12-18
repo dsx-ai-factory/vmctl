@@ -47,6 +47,7 @@ core checkout; the combined site and Fern integration live separately.
 
 ## Host and runtime capabilities
 
+- [Manage native QEMU builds](project-config.md#pin-a-native-device-qemu-build) and [package a runtime](vmm-packaging.md)
 - [Host setup](host-setup.md) and [development AppArmor](development-apparmor.md)
   cover supported installation and privilege boundaries.
 - [User runtime daemon](runtime-daemon.md) covers service registration,

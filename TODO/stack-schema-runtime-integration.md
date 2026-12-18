@@ -58,6 +58,9 @@ Acceptance criteria:
   or downloading assets. Missing information is reported explicitly.
 - Plans show create, update, restart, replacement, and removal effects. Recheck
   the expected state before apply to reject stale plans.
+- Preserve the projected `vmm.build_id` for both named and inline native
+  devices. The stack pin overrides the project pin at the next launch.
+  Verify that a pin-only change leaves running guests on their current build.
 - Omitted NICs retain the host default-network behavior; explicit empty maps
   suppress ordinary NICs. Materialization preserves the implicit NIC's identity
   and never reserves a user-provided attachment name.

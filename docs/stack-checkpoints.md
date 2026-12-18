@@ -85,13 +85,23 @@ QEMU upgrade. Its recorded version does not establish the actual capture
 runtime, so restore does not automatically bypass the mismatch. If the original
 VM is still running, capture a new checkpoint with the corrected vmctl release.
 
+Bundles preserve the stack's [VMM build pin](stack-file-specification.md#pin-a-vmm-build)
+in the stack registration. Each machine also records the QEMU build ID it
+was running at capture time. If the stack pin changed while a VM was running,
+restore uses the captured build and the new pin applies at the next fresh
+start. Keep both builds installed. The bundle does not include QEMU binaries.
+
+If the requesting project's `.vm.cfg` sets `qemu_runtime_build_id` to the
+captured build ID, restore checks its `qemu_runtime_path` before searching
+the user and host registries. The QEMU version and guest machine type must
+still match the checkpoint.
+
 Capture records the running process executable version, even if the installed
 runtime has changed since launch. Upgrading the managed native runtime from 10.2.4
 to 11.1.0 enables NVMe execution-state capture, but does not convert existing
 checkpoints: a checkpoint captured with 10.2.4 still requires 10.2.4 to restore.
 Restore and resume needed older checkpoints before upgrading, then capture new
-checkpoints after restarting those machines on the upgraded runtime. Retained
-older runtime installations are not automatically selected during restore.
+checkpoints after restarting those machines on the upgraded runtime.
 Use the same host and CPU configuration for this initial implementation; this
 is not a cross-host migration contract. All machines load paused before any
 are resumed. If restore fails, retained resources belong to the registered

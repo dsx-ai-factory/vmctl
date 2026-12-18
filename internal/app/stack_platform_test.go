@@ -26,8 +26,10 @@ import (
 	"github.com/NVIDIA/vmctl/internal/firmwareartifact/firmwaretest"
 	"github.com/NVIDIA/vmctl/internal/firmwarepackage"
 	"github.com/NVIDIA/vmctl/internal/identifier"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/state"
+	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 )
@@ -69,10 +71,15 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 	if _, err := fr.Push(t.Context(), firmwareRef, []firmwareartifact.Bundle{fb}, false); err != nil {
 		t.Fatal(err)
 	}
+	root := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", root)
+	pin := strings.Repeat("b", 64)
+	installTestVMM(t, root, pin, "11.1.0")
 	for _, version := range []string{vmstack.FormatVersionV5, vmstack.FormatVersionV6, vmstack.FormatVersionV7} {
 		t.Run(version, func(t *testing.T) {
-			for _, failure := range []string{"runtime", "firmware", "device", "none"} {
+			for _, failure := range []string{"runtime", "firmware", "device", "none", "active"} {
 				t.Run(failure, func(t *testing.T) {
+					success := failure == "none" || failure == "active"
 					store := state.MustNew(t.TempDir())
 					t.Cleanup(func() {
 						if err := store.Close(); err != nil {
@@ -83,7 +90,17 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 					platformCalls := 0
 					buildCalls := 0
 					runtimeFailure := errors.New("selected runtime unavailable")
+					project := vmdconfig.Default()
+					if failure == "none" {
+						// Only the stack pin exists locally. Looking up the project
+						// default first would reject these otherwise valid guests.
+						project.VMMBuildID = strings.Repeat("a", 64)
+					} else if err := nativeqemu.SetActiveBuildID(store.Dir(), pin); err != nil {
+						t.Fatal(err)
+					}
 					service := NewStackService(StackServiceConfig{
+						StateDir:  store.Dir(),
+						VMDConfig: project,
 						BuildImage: func(_ context.Context, request BuildImageRequest) (ImageResponse, error) {
 							buildCalls++
 							return ImageResponse{Image: publishingImage(request.Tag)}, nil
@@ -98,7 +115,7 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 						},
 						Devices:          &device.Service{Store: store, Packages: &devicepackage.Service{Store: store, Registry: dr, Platform: db.Metadata.Platform}},
 						FirmwarePackages: &firmwarepackage.Service{Store: store, Registry: fr},
-						ResolvePlatform: func(_ context.Context, p domain.RequestedPlatform, _ *domain.QEMURuntime) (domain.ResolvedPlatform, error) {
+						ResolvePlatform: func(_ context.Context, p domain.RequestedPlatform, selected *domain.QEMURuntime) (domain.ResolvedPlatform, error) {
 							platformCalls++
 							if platformCalls == 2 && failure == "runtime" {
 								return domain.ResolvedPlatform{}, runtimeFailure
@@ -110,6 +127,13 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 							if platformCalls == 2 && failure == "device" {
 								p.Architecture = "aarch64"
 								machine = "virt-11.1"
+							}
+							if success {
+								if selected == nil || selected.BuildID != pin || !selected.VMMPinned {
+									t.Fatalf("preflight ignored VMM selection: %+v", selected)
+								}
+								selected.MachineType = machine
+								return domain.ResolvedPlatform{Requested: p, Machine: machine, Runtime: *selected}, nil
 							}
 							return domain.ResolvedPlatform{Requested: p, Machine: machine, Runtime: domain.QEMURuntime{MachineType: machine, BuildID: "selected-build", Version: "11.1.0", Directory: "/runtime"}}, nil
 						},
@@ -127,6 +151,9 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 						"b": second,
 					})
 					config.Version = version
+					if failure == "none" {
+						config.VMM = &vmstack.VMMConfig{BuildID: pin}
+					}
 					rebuild := version != vmstack.FormatVersionV7
 					if rebuild {
 						first := config.VMs["a"]
@@ -147,7 +174,7 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 						t.Fatal(err)
 					}
 					plan, err := service.PrepareUp(t.Context(), StackUpRequest{Config: config, RebuildImages: rebuild})
-					if failure == "none" {
+					if success {
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -156,7 +183,7 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 							t.Fatalf("incomplete preflight: %+v", spec)
 						}
 						created := machineFromResolvedSpec(spec, time.Now())
-						if created.QEMU == nil || created.QEMU.BuildID != "selected-build" {
+						if created.QEMU == nil || created.QEMU.BuildID != pin || !created.QEMU.VMMPinned {
 							t.Fatalf("lost runtime identity: %+v", created)
 						}
 					} else {
@@ -177,10 +204,10 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if failure != "none" && len(devices) != 0 {
+					if !success && len(devices) != 0 {
 						t.Fatalf("preflight registered %d devices", len(devices))
 					}
-					if failure != "none" {
+					if !success {
 						entries, err := os.ReadDir(filepath.Join(store.Dir(), "devices"))
 						if err != nil && !errors.Is(err, os.ErrNotExist) {
 							t.Fatal(err)
@@ -189,7 +216,7 @@ func TestStackPlatformPreflightBeforeResourceCreation(t *testing.T) {
 							t.Fatalf("failed preflight left %d device directories", len(entries))
 						}
 					}
-					if failure == "none" && len(devices) != 1 {
+					if success && len(devices) != 1 {
 						t.Fatalf("successful preflight registered %d devices", len(devices))
 					}
 					machines, err := store.List(t.Context())

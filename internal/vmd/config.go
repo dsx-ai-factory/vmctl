@@ -12,7 +12,9 @@ import (
 )
 
 const (
-	configurationSnapshotVersion = 7
+	// Version 8 carries the project VMM pin. A version 7 daemon would
+	// silently discard the new JSON field and could start the wrong build.
+	configurationSnapshotVersion = 8
 )
 
 type configurationSnapshot struct {

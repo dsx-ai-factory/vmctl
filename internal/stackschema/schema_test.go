@@ -86,6 +86,34 @@ func TestParsePreservesQuotedMergeKey(t *testing.T) {
 	}
 }
 
+func TestVMMBuildPinSchema(t *testing.T) {
+	const prefix = "version: \"1.0\"\nnetworks: {_lan: {}}\nvmm: "
+	id := strings.Repeat("0123456789abcdef", 4)
+	if _, err := Parse("vm.yaml", []byte(prefix+"{build_id: "+id+"}\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ name, declaration, field, column, problem string }{
+		{"null", "null", "/vmm", "6", "expected object; received null"},
+		{"scalar", id, "/vmm", "6", "expected object; received string"},
+		{"missing", "{}", "/vmm/build_id", "6", "required field is missing"},
+		{"extra", "{other: 1, build_id: " + id + "}", "/vmm/other", "14", "field is not supported"},
+		{"null ID", "{build_id: null}", "/vmm/build_id", "17", "expected string; received null"},
+		{"number", "{build_id: 42}", "/vmm/build_id", "17", "expected string; received number"},
+		{"uppercase", "{build_id: " + strings.ToUpper(id) + "}", "/vmm/build_id", "17", "VMM build ID must contain exactly 64 lowercase hexadecimal characters"},
+		{"trailing newline", "{build_id: \"" + id + "\\n\"}", "/vmm/build_id", "17", "VMM build ID must contain exactly 64 lowercase hexadecimal characters"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := Parse("vm.yaml", []byte(prefix+test.declaration+"\n"))
+			want := "stack file is invalid\n  source: vm.yaml\n  location: line 3, column " + test.column +
+				"\n  field: " + test.field + "\n  problem: " + test.problem
+			var cause *jsonschema.ValidationError
+			if !errors.As(err, &cause) || err.Error() != want {
+				t.Fatalf("error = %v, want %q with a schema validation cause", err, want)
+			}
+		})
+	}
+}
+
 func TestSchemaConstraintsAndDiagnostics(t *testing.T) {
 	cases := []struct {
 		name, field, fragment string

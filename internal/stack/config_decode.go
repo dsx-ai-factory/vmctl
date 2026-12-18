@@ -80,6 +80,9 @@ func decode(abs string, data []byte) (Config, error) {
 	if err := validateDeviceFieldVersions(&document, declaredVersion); err != nil {
 		return Config{}, err
 	}
+	if err := validateVMMMapping(&document); err != nil {
+		return Config{}, err
+	}
 	if err := validateSMBIOSMappings(&document); err != nil {
 		return Config{}, err
 	}
@@ -279,6 +282,43 @@ func rejectAliases(node *yaml.Node) error {
 	for _, child := range node.Content {
 		if err := rejectAliases(child); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// A typed YAML decode silently treats null as an omitted pointer and coerces
+// numeric scalars to strings. Both would change the meaning of a build pin.
+func validateVMMMapping(document *yaml.Node) error {
+	if len(document.Content) == 0 || document.Content[0].Kind != yaml.MappingNode {
+		return nil
+	}
+	var root struct {
+		VMM yaml.Node `yaml:"vmm"`
+	}
+	if err := document.Decode(&root); err != nil {
+		return err
+	}
+	value := &root.VMM
+	if value.IsZero() {
+		return nil
+	}
+	if value.Kind != yaml.MappingNode || value.Tag != "!!map" {
+		return fmt.Errorf("line %d: vmm must be a mapping", value.Line)
+	}
+	if len(value.Content) == 0 {
+		return fmt.Errorf("line %d: vmm.build_id is required", value.Line)
+	}
+	for i := 0; i < len(value.Content); i += 2 {
+		field, id := value.Content[i], value.Content[i+1]
+		if field.Value != "build_id" || field.Tag != "!!str" {
+			return fmt.Errorf("line %d: field %q is not supported in vmm", field.Line, field.Value)
+		}
+		if i != 0 {
+			return fmt.Errorf("line %d: vmm.build_id is duplicated", field.Line)
+		}
+		if id.Kind != yaml.ScalarNode || id.Tag != "!!str" {
+			return fmt.Errorf("line %d: vmm.build_id must be a string", id.Line)
 		}
 	}
 	return nil

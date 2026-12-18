@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -91,13 +90,12 @@ func inventory(ctx context.Context, directory string) (_ map[string]string, resu
 		if err != nil {
 			return err
 		}
-		h := sha256.New()
-		_, copyErr := io.Copy(h, f)
+		digest, hashErr := runtimeFileDigest(ctx, f)
 		closeErr := f.Close()
-		if err := errors.Join(copyErr, closeErr); err != nil {
+		if err := errors.Join(hashErr, closeErr); err != nil {
 			return err
 		}
-		files[filepath.ToSlash(rel)] = hex.EncodeToString(h.Sum(nil))
+		files[filepath.ToSlash(rel)] = digest
 		return nil
 	})
 	if err != nil {
@@ -132,23 +130,9 @@ func ValidateDirectory(ctx context.Context, directory, expected string) (Manifes
 		return m, manifestError("QEMU runtime directory is unavailable", directory, err)
 	}
 	directory = canonical
-	manifestPath := filepath.Join(directory, ManifestName)
-	info, err := os.Lstat(manifestPath)
+	m, err = readManifest(directory, expected)
 	if err != nil {
-		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
-	}
-	if !info.Mode().IsRegular() {
-		return m, manifestError("QEMU runtime manifest is not a regular file", directory, nil)
-	}
-	data, err := readRuntimeFile(directory, ManifestName)
-	if err != nil {
-		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
-	}
-	if err := json.Unmarshal(data, &m); err != nil {
-		return m, manifestError("QEMU runtime manifest is invalid", directory, err)
-	}
-	if !validDigest(m.BuildID) || m.Version == "" || m.HostArchitecture != runtime.GOARCH || (expected != "" && m.BuildID != expected) {
-		return m, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime identity does not match", Fields: []diagnostic.Field{{Label: "runtime directory", Value: directory}, {Label: "expected build ID", Value: expected}, {Label: "actual build ID", Value: m.BuildID}, {Label: "expected host architecture", Value: runtime.GOARCH}, {Label: "actual host architecture", Value: m.HostArchitecture}}}
+		return m, err
 	}
 	actual, err := inventory(ctx, directory)
 	if err != nil {
@@ -176,6 +160,43 @@ func ValidateDirectory(ctx context.Context, directory, expected string) (Manifes
 		if info.Mode().Perm()&0111 == 0 {
 			return m, manifestError("QEMU runtime executable is not runnable", directory, errors.New(name))
 		}
+	}
+	return m, nil
+}
+
+func readManifest(directory, expected string) (Manifest, error) {
+	m, err := readManifestFile(directory)
+	if err != nil {
+		return m, err
+	}
+	return m, m.validateIdentity(directory, expected)
+}
+
+func (m Manifest) validateIdentity(directory, expected string) error {
+	if !validDigest(m.BuildID) || m.Version == "" || m.HostArchitecture != runtime.GOARCH || (expected != "" && m.BuildID != expected) {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "QEMU runtime identity does not match", Fields: []diagnostic.Field{{Label: "runtime directory", Value: directory}, {Label: "expected build ID", Value: expected}, {Label: "actual build ID", Value: m.BuildID}, {Label: "expected host architecture", Value: runtime.GOARCH}, {Label: "actual host architecture", Value: m.HostArchitecture}}}
+	}
+	return nil
+}
+
+// readManifestFile only decodes metadata. A runtime is usable only after
+// ValidateDirectory has checked its identity and file inventory.
+func readManifestFile(directory string) (Manifest, error) {
+	var m Manifest
+	manifestPath := filepath.Join(directory, ManifestName)
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
+	}
+	if !info.Mode().IsRegular() {
+		return m, manifestError("QEMU runtime manifest is not a regular file", directory, nil)
+	}
+	data, err := readRuntimeFile(directory, ManifestName)
+	if err != nil {
+		return m, manifestError("QEMU runtime manifest is unavailable", directory, err)
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return m, manifestError("QEMU runtime manifest is invalid", directory, err)
 	}
 	return m, nil
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/registryhost"
+	"github.com/NVIDIA/vmctl/internal/vmm"
 )
 
 // Upper bounds of the BMC virtual media settings: the largest image a BMC may
@@ -33,6 +34,7 @@ const (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
+	VMMBuildID         string `json:"vmm_build_id,omitempty"`
 	QEMURuntimePath    string `json:"qemu_runtime_path,omitempty"`
 	QEMURuntimeBuildID string `json:"qemu_runtime_build_id,omitempty"`
 	QEMUPrebuiltURL    string `json:"qemu_prebuilt_url,omitempty"`
@@ -131,6 +133,11 @@ func DefaultVirtualMediaImportTimeout(action time.Duration) time.Duration {
 // Validate rejects incomplete snapshots and budgets that escape their owning
 // action or request ceiling.
 func (c VMDConfig) Validate() error {
+	if c.VMMBuildID != "" {
+		if err := vmm.ValidateBuildID(c.VMMBuildID); err != nil {
+			return err
+		}
+	}
 	for _, setting := range []struct{ name, value string }{
 		{"qemu_runtime_build_id", c.QEMURuntimeBuildID},
 		{"native-qemu.prebuilt-sha256", c.QEMUPrebuiltSHA256},

@@ -17,6 +17,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/machineview"
 	"github.com/NVIDIA/vmctl/internal/registryhost"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
+	"github.com/NVIDIA/vmctl/internal/vmm"
 	"gopkg.in/yaml.v3"
 )
 
@@ -91,6 +92,7 @@ type fileConfig struct {
 	QEMURuntimePath    string `yaml:"qemu_runtime_path,omitempty"`
 	QEMURuntimeBuildID string `yaml:"qemu_runtime_build_id,omitempty"`
 
+	VMM             yaml.Node                 `yaml:"vmm,omitempty"`
 	NativeQEMU      *fileNativeQEMUConfig     `yaml:"native-qemu,omitempty"`
 	Snapshot        *fileSnapshotConfig       `yaml:"snapshot,omitempty"`
 	Compression     *fileCompressionConfig    `yaml:"compression,omitempty"`
@@ -179,6 +181,13 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.VMM.Kind != 0 {
+		id, err := parseVMMBuildID(path, &raw.VMM)
+		if err != nil {
+			return Config{}, err
+		}
+		config.VMDConfig.VMMBuildID = id
+	}
 	if raw.Reconciliation != nil && raw.Reconciliation.Interval.Kind != 0 {
 		var value string
 		if err := raw.Reconciliation.Interval.Decode(&value); err != nil {
@@ -294,6 +303,34 @@ func Load(path string) (_ Config, returnErr error) {
 		return Config{}, invalidConfig(path, "timeout settings are inconsistent", err)
 	}
 	return config, nil
+}
+
+// Inspect the original nodes so that null, aliases and implicit scalar
+// conversions cannot silently turn a project pin into a different selection.
+func parseVMMBuildID(path string, node *yaml.Node) (string, error) {
+	if node.Kind != yaml.MappingNode || node.Tag != "!!map" {
+		return "", invalidConfig(path, "vmm must be a mapping containing build-id", nil)
+	}
+	if len(node.Content) == 0 {
+		return "", invalidConfig(path, "vmm.build-id is required", nil)
+	}
+	for i := 0; i < len(node.Content); i += 2 {
+		key := node.Content[i]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" || key.Value != "build-id" {
+			return "", invalidConfig(path, fmt.Sprintf("field %q is not supported in vmm", key.Value), nil)
+		}
+		if i > 0 {
+			return "", invalidConfig(path, "vmm.build-id is duplicated", nil)
+		}
+	}
+	id := node.Content[1]
+	if id.Kind != yaml.ScalarNode || id.Tag != "!!str" || id.Style&yaml.TaggedStyle != 0 {
+		return "", invalidConfig(path, "vmm.build-id must be a string without aliases or explicit tags", nil)
+	}
+	if err := vmm.ValidateBuildID(id.Value); err != nil {
+		return "", invalidConfig(path, "vmm.build-id is invalid", err)
+	}
+	return id.Value, nil
 }
 
 func setTimeout(config *vmdconfig.VMDConfig, name string, duration time.Duration) bool {

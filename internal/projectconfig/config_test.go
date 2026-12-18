@@ -457,6 +457,69 @@ func TestVirtualMediaLimits(t *testing.T) {
 	}
 }
 
+func TestProjectVMMBuildID(t *testing.T) {
+	id := strings.Repeat("0123456789abcdef", 4)
+	digits := strings.Repeat("0", 64)
+	for _, tc := range []struct{ name, body, want string }{
+		{"unset", "", ""},
+		{"block", "vmm:\n  build-id: " + id + "\n", id},
+		{"quoted digits", "vmm: {build-id: \"" + digits + "\"}\n", digits},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			legacyID := strings.Repeat("a", 64)
+			writeConfig(t, dir, "qemu_runtime_path: /opt/qemu\nqemu_runtime_build_id: "+legacyID+"\n"+tc.body)
+			cfg, err := Discover(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.VMDConfig.VMMBuildID != tc.want || cfg.VMDConfig.QEMURuntimeBuildID != legacyID || cfg.VMDConfig.QEMURuntimePath != "/opt/qemu" {
+				t.Fatalf("unexpected runtime settings: %+v", cfg.VMDConfig)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidVMMBuildID(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	const (
+		mapping   = "vmm must be a mapping containing build-id"
+		stringID  = "vmm.build-id must be a string without aliases or explicit tags"
+		invalidID = "vmm.build-id is invalid\n  system error: VMM build ID must contain exactly 64 lowercase hexadecimal characters"
+	)
+	for _, tc := range []struct{ name, body, problem string }{
+		{"null mapping", "vmm: null", mapping},
+		{"sequence", "vmm: [build-id]", mapping},
+		{"scalar", "vmm: " + id, mapping},
+		{"mapping alias", "native-qemu: &q {}\nvmm: *q", mapping},
+		{"empty mapping", "vmm: {}", "vmm.build-id is required"},
+		{"unknown", "vmm: {build-id: " + id + ", other: true}", `field "other" is not supported in vmm`},
+		{"duplicate", "vmm: {build-id: " + id + ", build-id: " + id + "}", "vmm.build-id is duplicated"},
+		{"missing value", "vmm:\n  build-id:", stringID},
+		{"null", "vmm: {build-id: null}", stringID},
+		{"boolean", "vmm: {build-id: true}", stringID},
+		{"numeric", "vmm: {build-id: " + strings.Repeat("0", 64) + "}", stringID},
+		{"tagged", "vmm: {build-id: !!str " + strings.Repeat("0", 64) + "}", stringID},
+		{"alias", "state-dir: &id " + id + "\nvmm: {build-id: *id}", stringID},
+		{"empty", `vmm: {build-id: ""}`, invalidID},
+		{"whitespace", "vmm: {build-id: \" " + id + "\"}", invalidID},
+		{"uppercase", "vmm: {build-id: " + strings.ToUpper(id) + "}", invalidID},
+		{"short", "vmm: {build-id: " + id[1:] + "}", invalidID},
+		{"nonhex", "vmm: {build-id: " + id[1:] + "g}", invalidID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, dir, tc.body+"\n")
+			path := filepath.Join(dir, Filename)
+			_, err := Load(path)
+			want := "project configuration is invalid\n  source: " + path + "\n  problem: " + tc.problem
+			if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) || err.Error() != want {
+				t.Fatalf("Load() error = %v, want %s", err, want)
+			}
+		})
+	}
+}
+
 func TestNativeQEMUDownloadConfiguration(t *testing.T) {
 	for _, contents := range []string{
 		"native-qemu: {}\n",

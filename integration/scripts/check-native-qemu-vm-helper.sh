@@ -51,3 +51,30 @@ if ! rg -Fq 'GUEST_VM_BINARY=${VM_INTEGRATION_GUEST_VM_BINARY:-$VM_BINARY}' \
 fi
 
 printf 'Container host-dependency command checks passed.\n'
+
+# The helper and container export must use the ID supplied by the runtime,
+# even when the workstation and build host use different architectures.
+# shellcheck source=../../scripts/build-native-qemu-container.sh
+. "$NATIVE_BUILD_SCRIPT"
+artifacts=$(mktemp -d)
+trap 'rm -f -- "$output"; rm -rf -- "$artifacts"' EXIT
+id=$(printf 'ab%.0s' {1..32})
+mkdir -p "$artifacts/$id/bin"
+for isa in x86_64 aarch64; do
+  touch "$artifacts/$id/bin/qemu-system-$isa"
+  chmod 0700 "$artifacts/$id/bin/qemu-system-$isa"
+done
+printf '{"build_id":"%s"}\n' "$id" > "$artifacts/$id/vmctl-runtime.json"
+actual=$(native_qemu_artifact_id "$artifacts")
+if [[ "$actual" != "$id" ]]; then
+  printf 'Unexpected exported QEMU build ID.\n  expected: %s\n  actual: %s\n' "$id" "$actual" >&2
+  exit 1
+fi
+printf '{"build_id":"%s"}\n' "${id//a/c}" > "$artifacts/$id/vmctl-runtime.json"
+if native_qemu_artifact_id "$artifacts" > "$output" 2>&1 ||
+    ! grep -Fqx 'QEMU runtime manifest and directory must identify the same valid build.' "$output"; then
+  cat "$output" >&2
+  printf 'Expected an error for a mismatched runtime manifest.\n' >&2
+  exit 1
+fi
+printf 'Native QEMU artifact identity checks passed.\n'

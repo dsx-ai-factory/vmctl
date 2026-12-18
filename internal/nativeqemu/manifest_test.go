@@ -29,11 +29,12 @@ func runtimeFixture(t *testing.T, root, id, version string) string {
 }
 
 func TestValidateCompleteRuntimeInventory(t *testing.T) {
-	for _, change := range []string{"added", "removed", "changed", "permissions", "symlink", "manifest-link", "identity"} {
+	for _, change := range []string{"added", "removed", "changed", "replaced", "permissions", "symlink", "manifest-link", "identity"} {
 		t.Run(change, func(t *testing.T) {
 			id := strings.Repeat("a", 64)
 			dir := runtimeFixture(t, t.TempDir(), id, "11.1.0")
-			if _, err := ValidateDirectory(t.Context(), dir, id); err != nil {
+			ctx := WithVerification(t.Context())
+			if _, err := ValidateDirectory(ctx, dir, id); err != nil {
 				t.Fatal(err)
 			}
 			binary := filepath.Join(dir, "bin", "qemu-system-x86_64")
@@ -45,6 +46,20 @@ func TestValidateCompleteRuntimeInventory(t *testing.T) {
 				err = os.Remove(binary)
 			case "changed":
 				err = os.WriteFile(binary, []byte("changed"), 0755)
+			case "replaced":
+				// Same path, mode, size and mtime, but a different file.
+				info, statErr := os.Stat(binary)
+				if statErr != nil {
+					t.Fatal(statErr)
+				}
+				replacement := binary + ".new"
+				if err := os.WriteFile(replacement, []byte("NOT EXECUTED"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+				err = os.Rename(replacement, binary)
 			case "permissions":
 				err = os.Chmod(binary, 0644)
 			case "symlink":
@@ -62,7 +77,7 @@ func TestValidateCompleteRuntimeInventory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ValidateDirectory(t.Context(), dir, id); err == nil {
+			if _, err := ValidateDirectory(ctx, dir, id); err == nil {
 				t.Fatal("accepted changed runtime")
 			}
 		})

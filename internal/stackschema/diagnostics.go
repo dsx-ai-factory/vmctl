@@ -55,6 +55,10 @@ func (d *Document) validationError(cause error) error {
 			}
 			return
 		}
+		if _, pattern := current.ErrorKind.(*kind.Pattern); pattern && pointer == "/vmm/build_id" {
+			issues = append(issues, validationIssue{pointer, "VMM build ID must contain exactly 64 lowercase hexadecimal characters"})
+			return
+		}
 		issues = append(issues, validationIssue{pointer, safeConstraint(current.ErrorKind)})
 	}
 	visit(validation, "")

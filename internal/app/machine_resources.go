@@ -18,12 +18,21 @@ import (
 
 func newMachineResources(store *state.Store, disk lifecycle.MachineDisk, runtime backend.VM, networks network.Manager, config vmdconfig.VMDConfig, devices *device.Service, version device.QEMUVersionReader, firmware *firmwarepackage.Service, media lifecycle.MediaCleaner, emit EmitEvent) lifecycle.MachineService {
 	deps := lifecycle.MachineDependencies{Store: store, Disk: disk, Backend: runtime, Network: networks, Config: config, Media: media}
-	deps.BeforeStart = func(ctx context.Context, machine domain.Machine) error {
-		if err := firmware.CheckMachine(ctx, machine); err != nil {
+	deps.BeforeStart = func(ctx context.Context, machine *domain.Machine) error {
+		if err := firmware.CheckMachine(ctx, *machine); err != nil {
 			return err
 		}
-		if version != nil {
-			return deviceStartCheck(devices, version, emit)(ctx, machine)
+		if err := applyLaunchPin(ctx, machine, store.Dir(), config); err != nil {
+			return err
+		}
+		readVersion := version
+		if machine.QEMU != nil && machine.QEMU.VMMPinned {
+			readVersion = func(context.Context, string) (string, error) {
+				return machine.QEMU.Version, nil
+			}
+		}
+		if readVersion != nil {
+			return deviceStartCheck(devices, readVersion, emit)(ctx, *machine)
 		}
 		return nil
 	}

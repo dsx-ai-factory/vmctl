@@ -289,7 +289,11 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	yaml := []byte("version: '0.6'\nname: cluster\nvms:\n  one:\n    firmware: /stack/firmware.fd\n")
+	registration.VMMBuildID = strings.Repeat("b", 64)
+	if err := s.Store.UpsertStackRegistration(t.Context(), registration); err != nil {
+		t.Fatal(err)
+	}
+	yaml := []byte("version: '0.6'\nname: cluster\nvmm: {build_id: " + registration.VMMBuildID + "}\nvms:\n  one:\n    firmware: /stack/firmware.fd\n")
 	if err := os.WriteFile(registration.Source, yaml, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -313,6 +317,9 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		if m.StackVMMBuildID != registration.VMMBuildID {
+			t.Fatalf("restored machine lost its stack VMM pin: %q", m.StackVMMBuildID)
+		}
 		if id == "one" && m.Firmware != "/stack/firmware.fd" {
 			t.Fatalf("firmware reference changed: %q", m.Firmware)
 		}
@@ -326,7 +333,7 @@ func TestBundleRetainsStackYAMLAndFirmwareReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.Source != filepath.Join(path, "stack.yaml") || restored.SourceDigest == "" {
+	if restored.Source != filepath.Join(path, "stack.yaml") || restored.SourceDigest == "" || restored.VMMBuildID != registration.VMMBuildID {
 		t.Fatalf("restored registration: %+v", restored)
 	}
 }
@@ -459,6 +466,19 @@ func (r *selectingRuntime) LaunchVersion(_ context.Context, m domain.Machine) (s
 func TestRestoreSelectsAndPersistsCheckpointBuild(t *testing.T) {
 	s, path, r := fixture(t)
 	id := strings.Repeat("a", 64)
+	// The stack was repinned after these guests booted. Their execution
+	// state still needs the original build, even on the destination host.
+	reg, err := s.Store.StackRegistration(t.Context(), "cluster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.VMMBuildID = strings.Repeat("b", 64)
+	if err := s.Store.UpsertStackRegistration(t.Context(), reg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(reg.Source, []byte("version: '0.6'\nname: cluster\nvmm: {build_id: "+reg.VMMBuildID+"}\nvms: {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"one", "two", "three"} {
 		if _, err := s.Store.Update(t.Context(), name, func(m *domain.Machine) error {
 			m.Runtime.QEMU = &domain.QEMURuntime{BuildID: id, Version: "test-qemu", Directory: "/source/runtime"}
@@ -479,6 +499,9 @@ func TestRestoreSelectsAndPersistsCheckpointBuild(t *testing.T) {
 		m, err := destination.Resolve(ctx, name)
 		if err != nil {
 			return err
+		}
+		if m.StackVMMBuildID != reg.VMMBuildID {
+			return errors.New("stack pin for subsequent boots was lost during restore")
 		}
 		if m.QEMU == nil || m.QEMU.BuildID != id || m.QEMU.Directory != "/destination/runtime" {
 			return errors.New("selected identity was lost before restore")

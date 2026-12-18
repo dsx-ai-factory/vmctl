@@ -74,6 +74,11 @@ func decodeV1(source string, data []byte) (Config, error) {
 		}
 		root["name"] = c.Name
 	}
+	if pin, exists := root["vmm"]; exists {
+		if err := v1Decode(pin, &c.VMM); err != nil {
+			return Config{}, document.Diagnostic("/vmm", "VMM settings cannot be decoded", err)
+		}
+	}
 	base := filepath.Dir(source)
 	for _, name := range SortedKeys(v1Map(root["networks"])) {
 		wire := v1Object(v1Map(root["networks"])[name])
@@ -500,6 +505,9 @@ func marshalV1(c Config) ([]byte, error) {
 func (c Config) validateV1() error {
 	if c.v1Document == nil {
 		return c.v1Problem("", "format 1.0 validation requires a schema-validated declaration", nil)
+	}
+	if err := c.validateVMM(); err != nil {
+		return err
 	}
 	links, volumes, ports, controllers, devicePorts := map[string]string{}, map[string]string{}, map[int]string{}, map[string]string{}, map[string]string{}
 	builds := map[string]ImageBuildDefinition{}

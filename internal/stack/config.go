@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Version      string                   `yaml:"version"`
 	Name         string                   `yaml:"name,omitempty"`
+	VMM          *VMMConfig               `yaml:"vmm,omitempty"`
 	Images       map[string]ImageConfig   `yaml:"images,omitempty"`
 	Networks     map[string]NetworkConfig `yaml:"networks,omitempty"`
 	Devices      map[string]DeviceConfig  `yaml:"devices,omitempty"`
@@ -39,6 +40,19 @@ const (
 	FormatVersionV7 = "0.7"
 	FormatVersionV1 = "1.0"
 )
+
+type VMMConfig struct {
+	BuildID string `yaml:"build_id"`
+}
+
+// VMMBuildID returns the stack's explicit pin, or an empty string to inherit
+// the project's managed QEMU selection.
+func (c Config) VMMBuildID() string {
+	if c.VMM == nil {
+		return ""
+	}
+	return c.VMM.BuildID
+}
 
 type ImageConfig struct {
 	Build string `yaml:"build"`

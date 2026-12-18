@@ -31,7 +31,7 @@ func TestMachineStartCheckCoversEveryLaunch(t *testing.T) {
 			})
 			var events []string
 			disk := startCheckDisk{creationDisk: creationDisk{events: &events, path: "/unused/disk.qcow2"}}
-			service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Disk: disk, Backend: orderedBackend{events: &events}, Network: orderedNetwork{events: &events}, BeforeStart: func(_ context.Context, m domain.Machine) error {
+			service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Disk: disk, Backend: orderedBackend{events: &events}, Network: orderedNetwork{events: &events}, BeforeStart: func(_ context.Context, m *domain.Machine) error {
 				if m.Name != "node" {
 					t.Fatalf("checked wrong machine: %q", m.Name)
 				}
@@ -119,7 +119,7 @@ func TestMachineStartCheckFailurePreventsLaunch(t *testing.T) {
 	}
 	var events []string
 	cause := errors.New("version inspection failed")
-	service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Backend: orderedBackend{events: &events}, Network: orderedNetwork{events: &events}, BeforeStart: func(context.Context, domain.Machine) error { return cause }})
+	service := NewMachineServiceWithDependencies(MachineDependencies{Store: store, Backend: orderedBackend{events: &events}, Network: orderedNetwork{events: &events}, BeforeStart: func(context.Context, *domain.Machine) error { return cause }})
 	if _, err := service.Start(t.Context(), machine.ID); !errors.Is(err, cause) {
 		t.Fatalf("start error = %v", err)
 	}

@@ -321,6 +321,9 @@ func Marshal(config Config) ([]byte, error) {
 	if config.Version == "" {
 		config.Version = FormatVersion
 	}
+	if err := config.validateVMM(); err != nil {
+		return nil, err
+	}
 	config.Source = ""
 	return yaml.Marshal(config)
 }

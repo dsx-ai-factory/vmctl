@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/NVIDIA/vmctl/internal/backend"
+	qemubackend "github.com/NVIDIA/vmctl/internal/backend/qemu"
 	"github.com/NVIDIA/vmctl/internal/clients/stackregistry"
 	"github.com/NVIDIA/vmctl/internal/commandlog"
 	"github.com/NVIDIA/vmctl/internal/device"
@@ -306,6 +307,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			resolvePlatform = resolver.ResolvePlatform
 		}
 		stacks := NewStackService(StackServiceConfig{
+			StateDir:                  store.Dir(),
 			ResolvePlatform:           resolvePlatform,
 			StackSSHKey:               store.PrepareStackKey,
 			StackSSHIdentity:          store.StackSSHIdentity,
@@ -342,6 +344,15 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		stacks.PushBundle = stackRegistry.Push
 		stacks.PullBundle = stackRegistry.Pull
 		if checkpointRuntime, ok := dependencies.Backend.(stackbundle.Runtime); ok {
+			if shared, ok := checkpointRuntime.(*qemubackend.Backend); ok {
+				// The daemon shares the backend across projects. Give restore
+				// preflight the request's directory, but let the checkpoint
+				// decide which build and guest platform are required.
+				scoped := *shared
+				scoped.Config.QEMURuntimePath = config.QEMURuntimePath
+				scoped.Config.QEMURuntimeBuildID = config.QEMURuntimeBuildID
+				checkpointRuntime = &scoped
+			}
 			bundles := stackbundle.Service{ResolveFirmwarePackage: firmwarePackages.Prepare, ResolveDevicePackage: devicePackages.Resolve, MigrationBandwidthMiB: config.SnapshotMigrationBandwidthMiB, CaptureWorkers: config.SnapshotCaptureWorkers, Compression: config.Compression, Store: store, Runtime: checkpointRuntime, WithFrozen: resourceService.WithFrozenMachines, WithClaims: resourceService.WithMachineClaims, RestoreMachine: resourceService.RestoreFrozen, UnfreezeMachine: resourceService.Unfreeze}
 			stacks.RepairCheckpoint = bundles.RepairCheckpoint
 			stacks.Relayer = bundles.Relayer

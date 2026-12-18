@@ -5,16 +5,19 @@ package vmd
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/NVIDIA/vmctl/internal/diagnostic"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 )
 
 func TestConfigurationSnapshotRoundTripsInRequest(t *testing.T) {
 	config := vmdconfig.Default()
+	config.VMMBuildID = strings.Repeat("a", 64)
 	config.DefaultImageRegistry = "registry.example.com"
 	config.ImageValidationTimeout = 47 * time.Minute
 	config.ReconciliationInterval = 2 * time.Minute
@@ -38,17 +41,22 @@ func TestConfigurationSnapshotRoundTripsInRequest(t *testing.T) {
 	if err := decoded.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.Value != config {
-		t.Fatalf("request configuration = %#v, want %#v", decoded.Value, config)
+	if decoded.Version != 8 || decoded.Value != config {
+		t.Fatalf("request configuration = %#v, want version 8 with %#v", decoded, config)
 	}
 }
 
-func TestConfigurationSnapshotRejectsPreviousIntervalVersion(t *testing.T) {
-	snapshot := configurationSnapshot{Version: 5, Value: vmdconfig.Default()}
-	err := snapshot.validate()
-	want := "vm daemon configuration version does not match\n  received version: 5\n  expected version: 7\n  hint: restart vm-daemon.service so it uses the same vm executable"
-	if err == nil || err.Error() != want {
-		t.Fatalf("validate() error = %v, want %s", err, want)
+func TestValidateRequestRejectsPreviousConfigurationVersions(t *testing.T) {
+	for _, version := range []int{5, 6, 7} {
+		err := validateRequest(request{
+			Version: protocolVersion, Directory: t.TempDir(), StateDir: t.TempDir(),
+			Configuration: configurationSnapshot{Version: version, Value: vmdconfig.Default()},
+		})
+		want := "vm daemon configuration version does not match\n  received version: " + strconv.Itoa(version) +
+			"\n  expected version: 8\n  hint: restart vm-daemon.service so it uses the same vm executable"
+		if !diagnostic.IsCode(err, diagnostic.CodeConflict) || err.Error() != want {
+			t.Fatalf("validateRequest() error = %v, want %s", err, want)
+		}
 	}
 }
 

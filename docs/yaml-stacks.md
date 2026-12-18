@@ -26,6 +26,11 @@ publishing and deployment without VM build sources. Existing formats 0.1–0.6
 and unversioned legacy 0.1 files remain accepted throughout the 1.x
 release line, and `vm stack config` emits the effective explicit quoted marker.
 
+Use a [top-level VMM pin](stack-file-specification.md#pin-a-vmm-build) to
+select an installed QEMU build for native-device VMs. Stack formats 0.5–0.7
+support this during deployment. The upcoming 1.0 format accepts the same
+field for validation and normalized output.
+
 ```sh
 vm stack validate -f path/to/vm.yaml
 vm stack config -f path/to/vm.yaml

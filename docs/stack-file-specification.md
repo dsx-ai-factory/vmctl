@@ -136,6 +136,7 @@ vms:
 | --- | --- | --- | --- | --- |
 | `version` | string | yes for 0.2, 0.3, 0.4, 0.5, 0.6, and 0.7; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, `"0.4"`, `"0.5"`, `"0.6"`, and `"0.7"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
+| `vmm` | mapping | no | inherit project selection | Pin the managed QEMU build for native-device VMs in formats 0.5, 0.6, 0.7 and 1.0. |
 | `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, 0.4, 0.5, 0.6, and 0.7. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
 | `volumes` | mapping of local name to volume | no; 0.4, 0.5, 0.6, and 0.7 only | empty | Persistent stack-owned raw block volumes. |
@@ -144,6 +145,37 @@ vms:
 
 The source path is not a YAML field. Relative paths are resolved from the
 directory containing the stack file, not from the caller's working directory.
+
+## Pin a VMM build
+
+In formats `0.5`, `0.6`, `0.7` and `1.0`, place `vmm` alongside `version`
+and `name` at the root of the stack. This excerpt pins one build for all
+native-device VMs in the stack.
+
+```yaml
+version: "0.7"
+name: lab
+vmm:
+  build_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+```
+
+If present, `vmm` must contain exactly one field, `build_id`, a string of 64
+lowercase hexadecimal characters. Use the ID from the runtime manifest.
+It identifies the QEMU source and build recipe. Even on one architecture,
+different toolchains or system libraries can produce different binaries for
+that ID. The [archive SHA-256](vmm-packaging.md#publish-the-archive)
+identifies the exact packaged bytes.
+
+The pin overrides [the project default](project-config.md#pin-a-native-device-qemu-build).
+It applies to new starts, including later direct starts of a registered stack
+VM. Changing the pin alone leaves running guests on their original builds.
+Applying a stack without the pin clears its previous override.
+
+`vm stack validate` checks the declaration offline. `vm stack config` preserves
+an explicit pin and omits an inherited one. Format `1.0` currently supports
+these two commands only. Formats `0.1` through `0.4`, including files without
+a version, reject `vmm`. Existing files require no edits. Older clients that
+do not recognize the field reject a pinned file.
 
 ## Images and builds
 
