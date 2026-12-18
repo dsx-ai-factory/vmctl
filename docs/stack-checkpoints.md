@@ -91,6 +91,11 @@ was running at capture time. If the stack pin changed while a VM was running,
 restore uses the captured build and the new pin applies at the next fresh
 start. Keep both builds installed. The bundle does not include QEMU binaries.
 
+If the requesting project's `.vm.cfg` sets `qemu_runtime_build_id` to the
+captured build ID, restore checks its `qemu_runtime_path` before searching
+the user and host registries. The QEMU version and guest machine type must
+still match the checkpoint.
+
 Capture records the running process executable version, even if the installed
 runtime has changed since launch. Upgrading the managed native runtime from 10.2.4
 to 11.1.0 enables NVMe execution-state capture, but does not convert existing

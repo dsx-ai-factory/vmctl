@@ -58,7 +58,15 @@ entry order allow repeated packaging of the same runtime with the same
 toolchain to produce identical bytes.
 
 The JSON report contains `archive`, `build_id`, `version` (QEMU release),
-`host_architecture` and `sha256` (the compressed archive's checksum).
+`host_architecture` and `sha256`. The `build_id` identifies the QEMU source
+and build recipe. Different toolchains or system libraries can produce
+different binaries under the same ID, even on the same architecture.
+The `sha256` identifies the exact bytes of the compressed archive.
+
+Publishing a new checksum under an existing ID does not force a reinstall.
+`vm vmm install` can reuse a locally verified installation for that ID
+without comparing it with the new archive checksum.
+
 Publish one archive per host distribution and architecture under its build ID.
 Record the distribution and vmctl revision alongside the report and distribute
 the checksum through a trusted channel. Only update your mirror's default

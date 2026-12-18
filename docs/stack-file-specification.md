@@ -160,9 +160,13 @@ vmm:
 ```
 
 If present, `vmm` must contain exactly one field, `build_id`, a string of 64
-lowercase hexadecimal characters. Use the logical build ID from the runtime
-manifest. Artifact checksums are specific to each host platform. The pin
-overrides [the project default](project-config.md#pin-a-native-device-qemu-build).
+lowercase hexadecimal characters. Use the ID from the runtime manifest.
+It identifies the QEMU source and build recipe. Even on one architecture,
+different toolchains or system libraries can produce different binaries for
+that ID. The [archive SHA-256](vmm-packaging.md#publish-the-archive)
+identifies the exact packaged bytes.
+
+The pin overrides [the project default](project-config.md#pin-a-native-device-qemu-build).
 It applies to new starts, including later direct starts of a registered stack
 VM. Changing the pin alone leaves running guests on their original builds.
 Applying a stack without the pin clears its previous override.

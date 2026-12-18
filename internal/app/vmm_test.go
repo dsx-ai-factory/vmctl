@@ -22,7 +22,11 @@ import (
 
 func installTestVMM(t *testing.T, root, id, version string) {
 	t.Helper()
-	path := filepath.Join(root, "vm", "vmm", runtime.GOARCH, id)
+	writeTestVMM(t, filepath.Join(root, "vm", "vmm", runtime.GOARCH, id), id, version)
+}
+
+func writeTestVMM(t *testing.T, path, id, version string) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(path, "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}

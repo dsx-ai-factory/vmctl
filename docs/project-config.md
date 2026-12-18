@@ -448,9 +448,10 @@ settings are preserved. This changes `.vm.cfg`, not the stack YAML or bundle for
 ## Pin a native-device QEMU build
 
 A VMM is the virtual machine monitor. For a VM that uses native devices,
-`vm` can launch a specific managed QEMU build. To install one from your
-team's mirror, use the build ID and the SHA-256 checksum for your host's
-archive. These are two different values.
+`vm` can launch a specific managed QEMU build. Its build ID identifies the
+QEMU source and build recipe. Different toolchains or system libraries can
+produce different binaries for the same ID, even on the same architecture.
+The archive SHA-256 identifies the exact bytes packaged for your host.
 
 ```sh
 vm vmm install "$BUILD_ID" --mirror "$ARCHIVE_URL" --sha256 "$ARCHIVE_SHA256"
@@ -459,12 +460,15 @@ vm vmm use "$BUILD_ID"
 vm describe lab/host0
 ```
 
-Installation works as the state directory owner. It checks the archive
-checksum before extraction, then verifies the build ID, host architecture,
-file inventory and presence of both guest emulators. It uses only the
-supplied archive. A retry verifies an existing installation locally without
-downloading again. The installation is shared across the user's state
-directories. `vm vmm use` changes the selection for one state directory.
+Run `vm vmm install` as the state directory owner. If your user registry
+already contains that ID, the command verifies the installed files against
+their manifest and reuses them without downloading the archive or comparing
+the installation with the new checksum. For a new installation, it checks
+the supplied archive's checksum before extraction, then verifies the build
+ID, host architecture, file inventory and presence of both guest emulators.
+
+The installation is shared across the user's state directories.
+`vm vmm use` changes the selection for one state directory.
 Use `vm --state-dir /path/to/state vmm use default` to clear that selection.
 
 The client sends the project pin in request configuration version 8.
@@ -473,7 +477,7 @@ registrations keep their settings and start without a project pin. After
 editing `.vm.cfg`, run a command such as `vm ps` for that state directory
 to refresh the configuration used by BMC and recovery starts.
 
-For a reproducible project, set the optional root `vmm` mapping in `.vm.cfg`.
+To pin the recipe for a project, set the optional root `vmm` mapping in `.vm.cfg`.
 Its only field, `build-id`, requires 64 lowercase hexadecimal characters.
 Replace the example values with your team's build ID, URL and archive digest.
 
@@ -491,7 +495,7 @@ together to replace the archive settings. Use an HTTPS, HTTP or absolute
 `file://` URL. HTTP redirects must keep the original scheme, host and
 effective port. An explicit default port, such as `:443` for HTTPS, is allowed.
 HTTP downloads have a 30-minute limit, including redirects and the archive transfer.
-The prebuilt options are optional for an already installed pin.
+Launching an already installed build requires no archive settings.
 
 New starts of native-device VMs choose the first applicable setting below.
 
