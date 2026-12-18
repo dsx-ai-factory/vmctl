@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -98,7 +99,7 @@ func TestVMMCIWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(run(first, 0, "install", "--format", "json")), &result); err != nil {
 		t.Fatal(err)
 	}
-	wantPath := filepath.Join(data, "vm", "vmm", id)
+	wantPath := filepath.Join(data, "vm", "vmm", runtime.GOARCH, id)
 	if result["build_id"] != id || result["directory"] != wantPath {
 		t.Fatalf("install: %v", result)
 	}
@@ -146,6 +147,40 @@ func TestVMMCIWorkflow(t *testing.T) {
 	if got := run(second, 0, "use", "default", "--format", "json"); !strings.Contains(got, `"active_build_id": ""`) || load(second, true)[id].Active {
 		t.Fatalf("use default: %s", got)
 	}
+
+	broken := strings.Repeat("c", 64)
+	badDir := filepath.Join(filepath.Dir(wantPath), broken)
+	if err := os.Mkdir(badDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(wantPath, nativeqemu.ManifestName), filepath.Join(badDir, nativeqemu.ManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		ID        string `json:"build_id"`
+		Installed bool   `json:"installed"`
+		Problem   string `json:"problem"`
+	}
+	if err := json.Unmarshal([]byte(run(second, 0, "list", "--format", "json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	wantProblem := "QEMU runtime manifest is not a regular file\n  runtime directory: " + badDir
+	found := false
+	for _, row := range rows {
+		if row.ID == broken {
+			found = !row.Installed && row.Problem == wantProblem
+		}
+	}
+	if !found {
+		t.Fatalf("missing problem in JSON rows: %+v", rows)
+	}
+	if got := run(second, 0, "list"); !strings.Contains(got, "PROBLEM") || !strings.Contains(got, broken) || !strings.Contains(got, strings.ReplaceAll(wantProblem, "\n  ", ", ")) {
+		t.Fatalf("missing problem in list: %q", got)
+	}
+	installed := load(second, true)
+	if _, ok := installed[broken]; ok || !installed[id].Installed {
+		t.Fatalf("unexpected installed list: %+v", installed)
+	}
 }
 
 func TestVMMDescribeReportsRunningBuild(t *testing.T) {
@@ -171,7 +206,7 @@ func TestVMMBuildUsesPersonalRegistry(t *testing.T) {
 			t.Fatal("build opened a state directory")
 		}
 		return app.Runtime{Host: app.HostService{BuildQEMU: func(_ context.Context, root string) (string, error) {
-			if root != filepath.Join(data, "vm", "vmm") {
+			if root != filepath.Join(data, "vm", "vmm", runtime.GOARCH) {
 				t.Fatalf("root %s", root)
 			}
 			return filepath.Join(root, id), nil

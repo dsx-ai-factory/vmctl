@@ -105,5 +105,6 @@ func (c *CLI) qemuUse(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	c.printStdoutf("%s\n", path)
+	c.printStderr("Native-device VMs prefer the installed default build over the host selection. Use 'vm vmm use BUILD_ID' to select a build for a state directory. Stack and project pins take precedence.")
 	return 0
 }

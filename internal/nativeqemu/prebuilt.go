@@ -55,14 +55,15 @@ func InstallUserArchive(ctx context.Context, id, mirror, digest string) (_ strin
 	if err := lockRegistry(ctx, lock); err != nil {
 		return "", archiveError("VMM installation directory cannot be locked", root, err)
 	}
-	installed := filepath.Join(root, id)
-	if _, err := os.Lstat(installed); err == nil {
+	installed, err := userBuildPath(root, id)
+	if err != nil {
+		return "", err
+	}
+	if installed != "" {
 		if _, err := ValidateDirectory(ctx, installed, id); err != nil {
 			return "", err
 		}
 		return installed, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", archiveError("installed VMM build cannot be inspected", installed, err)
 	}
 	return storeArchive(ctx, root, mirror, digest, id, runtimearchive.OpenMirror)
 }

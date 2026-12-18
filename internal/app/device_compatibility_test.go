@@ -33,6 +33,11 @@ func (b versionWarningBackend) Start(_ context.Context, m domain.Machine, _ doma
 	return &domain.Runtime{QMPPath: "/unused/qmp.sock", QEMU: m.QEMU}, nil
 }
 
+func (b versionWarningBackend) Kill(context.Context, domain.Machine) error {
+	*b.events = append(*b.events, "kill")
+	return nil
+}
+
 func TestRuntimeDeviceQEMUVersionWarningBeforeLaunch(t *testing.T) {
 	server := httptest.NewServer(registry.New(registry.Logger(log.New(io.Discard, "", 0))))
 	t.Cleanup(server.Close)

@@ -20,6 +20,25 @@ import (
 	"github.com/NVIDIA/vmctl/internal/vmd"
 )
 
+func TestHostQEMUUseExplainsNativeDeviceSelection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	id := strings.Repeat("a", 64)
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, func(context.Context, app.Scope) (app.Runtime, error) {
+		return app.Runtime{Host: app.HostService{UseQEMU: func(_ context.Context, path, buildID string) (string, error) {
+			if path != "/opt/runtime" || buildID != id {
+				t.Fatalf("unexpected runtime %q, build %q", path, buildID)
+			}
+			return path, nil
+		}}}, nil
+	})
+	code := command.Run(t.Context(), []string{"host", "qemu-use", "/opt/runtime", id})
+	want := "Native-device VMs prefer the installed default build over the host selection. Use 'vm vmm use BUILD_ID' to select a build for a state directory. Stack and project pins take precedence.\n"
+	if code != 0 || stdout.String() != "/opt/runtime\n" || stderr.String() != want {
+		t.Fatalf("qemu-use: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestImageExportCLIForwardsFlattenIntent(t *testing.T) {
 	stateDir := t.TempDir()
 	var received app.ExportImageRequest

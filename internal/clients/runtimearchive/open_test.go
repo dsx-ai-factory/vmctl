@@ -44,13 +44,25 @@ func TestVMMAvoidsRequestsOutsideMirror(t *testing.T) {
 			http.Redirect(w, r, "/archive", http.StatusTemporaryRedirect)
 			return
 		}
-		http.Redirect(w, r, upstream.URL, http.StatusFound)
+		http.Redirect(w, r, upstream.URL+"/archive?token=private", http.StatusFound)
 	}))
 	defer mirror.Close()
 	_, err := OpenMirror(t.Context(), mirror.URL+"/start?token=secret")
-	want := "QEMU archive server rejected the download\n  HTTP status: 302"
+	want := "QEMU archive server rejected the download\n  HTTP status: 302\n  hint: use the final archive URL because the mirror redirected to another host or scheme"
 	if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want || upstreamRequests.Load() != 0 {
 		t.Fatalf("redirect error = %v, upstream requests = %d", err, upstreamRequests.Load())
+	}
+}
+
+func TestVMMMirrorRedirectLimit(t *testing.T) {
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/loop?token=private", http.StatusTemporaryRedirect)
+	}))
+	defer mirror.Close()
+	_, err := OpenMirror(t.Context(), mirror.URL)
+	want := "QEMU archive server rejected the download\n  HTTP status: 307\n  hint: use the final archive URL because the mirror redirected too many times"
+	if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("redirect limit error = %v", err)
 	}
 }
 

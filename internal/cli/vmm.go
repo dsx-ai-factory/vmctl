@@ -7,6 +7,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
@@ -56,12 +57,31 @@ func (c *CLI) vmmList(_ context.Context, cmd *urfavecli.Command) int {
 		rows = slices.DeleteFunc(rows, func(row nativeqemu.Build) bool { return !row.Installed })
 	}
 	if format == "json" {
-		return c.writeJSON(rows)
+		type buildRow struct {
+			nativeqemu.Build
+			Problem string `json:"problem,omitempty"`
+		}
+		out := make([]buildRow, len(rows))
+		for i, row := range rows {
+			out[i].Build = row
+			if row.Problem != nil {
+				out[i].Problem = row.Problem.Error()
+			}
+		}
+		return c.writeJSON(out)
 	}
 	table := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(table, "BUILD ID\tQEMU\tINSTALLED\tDEFAULT\tACTIVE\tPROJECT")
+	header := "BUILD ID\tQEMU\tINSTALLED\tDEFAULT\tACTIVE\tPROJECT"
+	if slices.ContainsFunc(rows, func(row nativeqemu.Build) bool { return row.Problem != nil }) {
+		header += "\tPROBLEM"
+	}
+	c.printTable(table, header)
 	for _, row := range rows {
-		c.printTablef(table, "%s\t%s\t%t\t%t\t%t\t%t\n", row.ID, row.Version, row.Installed, row.Default, row.Active, row.Project)
+		problem := ""
+		if row.Problem != nil {
+			problem = "\t" + strings.ReplaceAll(row.Problem.Error(), "\n  ", ", ")
+		}
+		c.printTablef(table, "%s\t%s\t%t\t%t\t%t\t%t%s\n", row.ID, row.Version, row.Installed, row.Default, row.Active, row.Project, problem)
 	}
 	if err := table.Flush(); err != nil {
 		return c.fail(outputWriteError("standard output", err))

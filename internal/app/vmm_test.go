@@ -6,6 +6,8 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,13 +15,14 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
+	"github.com/NVIDIA/vmctl/internal/state"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
 	"github.com/NVIDIA/vmctl/pkg/device"
 )
 
 func installTestVMM(t *testing.T, root, id, version string) {
 	t.Helper()
-	path := filepath.Join(root, "vm", "vmm", id)
+	path := filepath.Join(root, "vm", "vmm", runtime.GOARCH, id)
 	if err := os.MkdirAll(filepath.Join(path, "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +33,66 @@ func installTestVMM(t *testing.T, root, id, version string) {
 	}
 	if err := nativeqemu.WriteManifest(t.Context(), path, id, version); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestVMMStackPinChangesOnBMCPowerCycle(t *testing.T) {
+	ctx := t.Context()
+	root, dir := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_DATA_HOME", root)
+	initial := nativeqemu.DefaultBuildID()
+	first, second := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, id := range []string{initial, first, second} {
+		installTestVMM(t, root, id, "11.1.0")
+	}
+	store := state.MustNew(dir)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	d := domain.VirtualDevice{ID: "device-id", Name: "lab/device", Stack: "lab",
+		Descriptor: device.Descriptor{ABI: 2, Name: "device", Ports: map[string]device.PCIInterface{"pci": {}}},
+		Ports:      []domain.DevicePort{{Name: "pci", BindingID: "binding"}}}
+	if err := store.AddDevice(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	m := domain.Machine{ID: "machine-id", Name: "lab/host", Arch: "x86_64", Stack: d.Stack, State: domain.MachineStopped,
+		Devices: []domain.DeviceAttachment{{Name: "device", DeviceID: d.ID, Source: d.Name, Port: "pci", Descriptor: d.Descriptor}}}
+	if err := store.Add(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	executor := powerExecutor{factory: NewRuntimeFactory(RuntimeDependencies{
+		HostArchitecture: "amd64", Backend: versionWarningBackend{events: &events},
+	})}
+	assertRunning := func(id string) {
+		t.Helper()
+		current, err := store.Resolve(ctx, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if current.State != domain.MachineRunning || current.Runtime == nil || current.Runtime.QEMU == nil || current.Runtime.QEMU.BuildID != id {
+			t.Fatalf("expected running build %q, got state %s, runtime %+v", id, current.State, current.Runtime)
+		}
+	}
+	if err := executor.Apply(ctx, dir, m.ID, "On", vmdconfig.Default()); err != nil {
+		t.Fatal(err)
+	}
+	prior := initial
+	for _, id := range []string{first, second} {
+		if err := store.UpsertStackRegistration(ctx, domain.StackRegistration{Name: d.Stack, VMMBuildID: id}); err != nil {
+			t.Fatal(err)
+		}
+		assertRunning(prior)
+		if err := executor.Apply(ctx, dir, m.ID, "PowerCycle", vmdconfig.Default()); err != nil {
+			t.Fatal(err)
+		}
+		assertRunning(id)
+		prior = id
+	}
+	if !slices.Equal(events, []string{"start", "kill", "start", "kill", "start"}) {
+		t.Fatalf("unexpected backend calls: %v", events)
 	}
 }
 
@@ -88,7 +151,7 @@ func TestVMMPinPrecedenceAndUnpin(t *testing.T) {
 	configured := t.TempDir()
 	config.QEMURuntimeBuildID = strings.Repeat("e", 64)
 	installTestVMM(t, configured, config.QEMURuntimeBuildID, "11.0.1")
-	config.QEMURuntimePath = filepath.Join(configured, "vm", "vmm", config.QEMURuntimeBuildID)
+	config.QEMURuntimePath = filepath.Join(configured, "vm", "vmm", runtime.GOARCH, config.QEMURuntimeBuildID)
 	for _, saved := range []*domain.QEMURuntime{machine.QEMU, nil} {
 		machine.QEMU = saved
 		if err := applyLaunchPin(t.Context(), &machine, stateDir, config); err != nil ||

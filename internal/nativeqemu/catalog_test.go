@@ -4,14 +4,17 @@
 package nativeqemu
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"golang.org/x/sys/unix"
 )
 
 func TestVMMCatalog(t *testing.T) {
@@ -20,9 +23,10 @@ func TestVMMCatalog(t *testing.T) {
 	runtimeFixture(t, host, a, "10.1")
 	preferred := runtimeFixture(t, user, a, "10.1")
 	registered := runtimeFixture(t, host, b, "10.2")
-	legacy := filepath.Join(host, strings.Repeat("d", 64))
-	if err := os.Mkdir(legacy, 0700); err != nil {
-		t.Fatal(err)
+	for _, root := range []string{host, user} {
+		if err := os.Mkdir(filepath.Join(root, strings.Repeat("d", 64)), 0700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Symlink(b, filepath.Join(host, "current")); err != nil {
 		t.Fatal(err)
@@ -48,6 +52,95 @@ func TestVMMCatalog(t *testing.T) {
 	}
 	if !slices.Contains(rows, Build{ID: a, Version: "10.1", Directory: configured, Installed: true, Active: true, Project: true}) {
 		t.Fatalf("configured = %+v", rows)
+	}
+}
+
+func TestVMMCatalogIsolatesInvalidRegistrations(t *testing.T) {
+	user := filepath.Join(t.TempDir(), runtime.GOARCH)
+	host := t.TempDir()
+	good, broken := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	foreign, linked := strings.Repeat("c", 64), strings.Repeat("d", 64)
+	healthy := runtimeFixture(t, host, good, "11.1.0")
+	invalid := runtimeFixture(t, user, broken, "11.1.0")
+	if err := os.WriteFile(filepath.Join(invalid, ManifestName), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	foreignDir := runtimeFixture(t, filepath.Dir(user), foreign, "11.1.0")
+	setForeignArchitecture(t, foreignDir, foreign)
+	linkedDir := filepath.Join(host, linked)
+	if err := os.Mkdir(linkedDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(healthy, ManifestName), filepath.Join(linkedDir, ManifestName)); err != nil {
+		t.Fatal(err)
+	}
+	loop := strings.Repeat("e", 64)
+	if err := os.Symlink(loop, filepath.Join(user, loop)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := listBuilds(user, host, broken, linked, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]Build)
+	for _, row := range rows {
+		got[row.ID] = row
+	}
+	if !got[good].Installed || got[good].Directory != healthy || !got[broken].Project || !got[linked].Active {
+		t.Fatalf("missing healthy build or selections: %+v", rows)
+	}
+	for id, want := range map[string]string{
+		broken:  "QEMU runtime manifest is invalid\n  runtime directory: " + invalid + "\n  system error: unexpected end of JSON input",
+		foreign: "QEMU runtime identity does not match\n  runtime directory: " + foreignDir + "\n  expected build ID: " + foreign + "\n  actual build ID: " + foreign + "\n  expected host architecture: " + runtime.GOARCH + "\n  actual host architecture: other",
+		linked:  "QEMU runtime manifest is not a regular file\n  runtime directory: " + linkedDir,
+	} {
+		row := got[id]
+		if row.Installed || row.Problem == nil || row.Problem.Error() != want {
+			t.Errorf("row for %s = %+v, want uninstalled with problem %q", id, row, want)
+		}
+		if _, _, err := lookupPin(t.Context(), id, user, host); err == nil {
+			t.Errorf("invalid build %s was selectable", id)
+		}
+	}
+	var syntax *json.SyntaxError
+	if !errors.As(got[broken].Problem, &syntax) {
+		t.Fatalf("manifest cause lost: %v", got[broken].Problem)
+	}
+	if got[loop].Installed || !errors.Is(got[loop].Problem, unix.ELOOP) {
+		t.Fatalf("broken registration cause lost: %+v", got[loop])
+	}
+}
+
+func TestVMMCatalogManifestReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		fatal bool
+	}{
+		{os.ErrPermission, false},
+		{unix.ENOTDIR, false},
+		{unix.ELOOP, false},
+		{unix.EIO, true},
+	} {
+		err := manifestError("QEMU runtime manifest is unavailable", "/registry", &os.PathError{Op: "open", Path: ManifestName, Err: tc.cause})
+		if registryIOFailure(err) != tc.fatal {
+			t.Errorf("fatal classification for %v, want %v", tc.cause, tc.fatal)
+		}
+	}
+}
+
+func setForeignArchitecture(t *testing.T, dir, id string) {
+	t.Helper()
+	m, err := readManifest(dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.HostArchitecture = "other"
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ManifestName), data, 0600); err != nil {
+		t.Fatal(err)
 	}
 }
 

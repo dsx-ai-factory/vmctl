@@ -13,6 +13,7 @@ import (
 
 	"github.com/NVIDIA/vmctl/internal/clients/qemu/native"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
+	"golang.org/x/sys/unix"
 )
 
 // DefaultBuildID identifies the recipe shipped by this vm revision, without
@@ -24,16 +25,8 @@ func DefaultInstalled() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, base := range []string{root, Root} {
-		path := filepath.Join(base, DefaultBuildID())
-		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return false, registryError(path, err)
-		}
-		return true, nil
-	}
-	return false, nil
+	path, err := registeredBuild(root, Root, DefaultBuildID())
+	return path != "", err
 }
 
 type Build struct {
@@ -44,6 +37,8 @@ type Build struct {
 	Default   bool   `json:"default"`
 	Active    bool   `json:"active"`
 	Project   bool   `json:"project"`
+	// Keep the diagnostic intact until the CLI renders this row.
+	Problem error `json:"-"`
 }
 
 // ListBuilds reads registration metadata only. Selection always verifies the
@@ -62,13 +57,14 @@ func ListBuilds(stateDir, projectID, configuredPath, configuredID string) ([]Bui
 
 func listBuilds(userRoot, hostRoot, projectID, active, configuredPath, configuredID string) ([]Build, error) {
 	defaultID := DefaultBuildID()
-	paths := map[string]string{defaultID: ""}
+	builds := map[string]Build{defaultID: {}}
 	for _, id := range []string{active, projectID} {
 		if id != "" {
-			paths[id] = ""
+			builds[id] = Build{}
 		}
 	}
-	for _, root := range []string{hostRoot, userRoot} {
+	legacy := filepath.Dir(userRoot)
+	for _, root := range []string{hostRoot, legacy, userRoot} {
 		entries, err := os.ReadDir(root)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -82,35 +78,57 @@ func listBuilds(userRoot, hostRoot, projectID, active, configuredPath, configure
 				continue
 			}
 			dir := filepath.Join(root, id)
-			// Host directories from before runtime manifests were introduced
-			// cannot be selected by ID.
-			if _, err := os.Lstat(filepath.Join(dir, ManifestName)); errors.Is(err, os.ErrNotExist) && root == hostRoot {
+			manifest, err := readManifestFile(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				// Pre-manifest builds are not registry entries.
 				continue
-			} else if err != nil {
-				return nil, registryError(dir, err)
 			}
-			paths[id] = dir
+			if registryIOFailure(err) {
+				return nil, err
+			}
+			if err == nil {
+				// A flat registration for a different host must not obscure
+				// the host build that pin selection would use.
+				if root == legacy && manifest.foreignBuild(id) && builds[id].Directory != "" {
+					continue
+				}
+				err = manifest.validateIdentity(dir, id)
+			}
+			builds[id] = catalogBuild(dir, manifest, err)
 		}
 	}
 	if configuredPath != "" {
-		paths[configuredID] = configuredPath
+		manifest, err := readManifest(configuredPath, configuredID)
+		if registryIOFailure(err) {
+			return nil, err
+		}
+		builds[configuredID] = catalogBuild(configuredPath, manifest, err)
 	}
-	rows := make([]Build, 0, len(paths))
-	for _, id := range slices.Sorted(maps.Keys(paths)) {
-		dir := paths[id]
-		row := Build{ID: id, Directory: dir, Installed: dir != "", Default: id == defaultID, Active: id == active, Project: id == projectID}
-		if dir != "" {
-			manifest, err := readManifest(dir, id)
-			if err != nil {
-				return nil, err
-			}
-			row.Version = manifest.Version
-		} else if row.Default {
+	rows := make([]Build, 0, len(builds))
+	for _, id := range slices.Sorted(maps.Keys(builds)) {
+		row := builds[id]
+		row.ID, row.Default, row.Active, row.Project = id, id == defaultID, id == active, id == projectID
+		if row.Directory == "" && row.Default {
 			row.Version = native.QEMUVersion
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// Unreadable registrations and malformed links belong to the affected row.
+// Propagate storage failures instead of presenting an incomplete catalog.
+func registryIOFailure(err error) bool {
+	var pathErr *os.PathError
+	return errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) &&
+		!errors.Is(err, os.ErrPermission) && !errors.Is(err, unix.ENOTDIR) && !errors.Is(err, unix.ELOOP)
+}
+
+func catalogBuild(directory string, m Manifest, problem error) Build {
+	if problem != nil {
+		return Build{Directory: directory, Problem: problem}
+	}
+	return Build{Directory: directory, Version: m.Version, Installed: true}
 }
 
 func registryError(path string, cause error) error {

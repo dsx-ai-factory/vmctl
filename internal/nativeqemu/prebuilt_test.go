@@ -223,6 +223,60 @@ func TestVMMInstallUserArchiveRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
+func TestVMMUserRegistrySharedAcrossHostArchitectures(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	base := filepath.Join(data, "vm", "vmm")
+	root, err := UserRoot()
+	if err != nil || root != filepath.Join(base, runtime.GOARCH) {
+		t.Fatalf("user root = %q, %v", root, err)
+	}
+	ctx, id := t.Context(), DefaultBuildID()
+	flat := runtimeFixture(t, base, id, "11.1.0")
+	archive, digest := runtimeArchiveFixture(t, flat)
+	if path, err := InstallUserArchive(ctx, id, "file:///missing", digest); err != nil || path != flat {
+		t.Fatalf("compatible flat installation was not reused: %q, %v", path, err)
+	}
+	if path, _, err := ResolvePin(ctx, id, "", ""); err != nil || path != flat {
+		t.Fatalf("compatible flat installation was not selected: %q, %v", path, err)
+	}
+	if installed, err := DefaultInstalled(); err != nil || !installed {
+		t.Fatalf("default flat installation: %t, %v", installed, err)
+	}
+
+	// A prior install on another machine must not displace this host's
+	// registration or prevent installation of its architecture's archive.
+	setForeignArchitecture(t, flat, id)
+	other := runtimeFixture(t, filepath.Join(base, "other"), id, "11.1.0")
+	setForeignArchitecture(t, other, id)
+	hostRoot := t.TempDir()
+	host := runtimeFixture(t, hostRoot, id, "11.1.0")
+	if path, _, err := lookupPin(ctx, id, root, hostRoot); err != nil || path != host {
+		t.Fatalf("foreign flat install masked host registration: %q, %v", path, err)
+	}
+	checkCatalog := func(want string) {
+		t.Helper()
+		rows, err := listBuilds(root, hostRoot, "", "", "", "")
+		if err != nil || len(rows) != 1 || rows[0].Directory != want || !rows[0].Installed || !rows[0].Default {
+			t.Fatalf("catalog = %+v, %v, want %q", rows, err, want)
+		}
+	}
+	checkCatalog(host)
+	want := filepath.Join(root, id)
+	if path, err := InstallUserArchive(ctx, id, "file://"+archive, digest); err != nil || path != want {
+		t.Fatalf("install = %q, %v, want %q", path, err, want)
+	}
+	checkCatalog(want)
+	if path, _, err := Find(ctx, "", id, "11.1.0"); err != nil || path != want {
+		t.Fatalf("restore = %q, %v, want %q", path, err, want)
+	}
+	for _, dir := range []string{flat, other} {
+		if m, err := readManifestFile(dir); err != nil || m.HostArchitecture != "other" {
+			t.Fatalf("foreign build changed at %q: %+v, %v", dir, m, err)
+		}
+	}
+}
+
 func TestVMMInstallUserArchiveWaitsForSourceBuild(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	root, err := UserRoot()

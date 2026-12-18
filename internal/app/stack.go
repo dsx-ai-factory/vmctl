@@ -24,6 +24,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/guestenv"
 	"github.com/NVIDIA/vmctl/internal/identifier"
 	"github.com/NVIDIA/vmctl/internal/machinespec"
+	"github.com/NVIDIA/vmctl/internal/nativeqemu"
 	"github.com/NVIDIA/vmctl/internal/network"
 	vmstack "github.com/NVIDIA/vmctl/internal/stack"
 	"github.com/NVIDIA/vmctl/internal/vmdconfig"
@@ -402,6 +403,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		}
 	}
 	plannedNetworks := plan.targets.Networks()
+	platformCtx := nativeqemu.WithVerification(ctx)
 	for _, name := range vmstack.SortedKeys(request.Config.VMs) {
 		vm := request.Config.VMs[name]
 		image, ok := resolvedImages[vm.Image]
@@ -434,11 +436,11 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			} else {
 				runtime = nil
 			}
-			runtime, err = selectVMMRuntime(ctx, s.config.StateDir, s.config.VMDConfig, request.Config.VMMBuildID(), stackUsesNativeDevice(vm, devices), runtime)
+			runtime, err = selectVMMRuntime(platformCtx, s.config.StateDir, s.config.VMDConfig, request.Config.VMMBuildID(), stackUsesNativeDevice(vm, devices), runtime)
 			if err != nil {
 				return plan, err
 			}
-			platform, err := s.config.ResolvePlatform(ctx, selection, runtime)
+			platform, err := s.config.ResolvePlatform(platformCtx, selection, runtime)
 			if err != nil {
 				return plan, err
 			}

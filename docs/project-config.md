@@ -496,21 +496,30 @@ New starts of native-device VMs choose the first applicable setting below.
 1. The [stack's `vmm.build_id`](stack-file-specification.md#pin-a-vmm-build).
 2. The project's `vmm.build-id`.
 3. The state directory's active build from `vm vmm use`.
-4. An explicitly configured `qemu_runtime_path`, otherwise the installed
-   default recipe shipped with this revision of `vm`. Existing installations
-   without that recipe retain their previous runtime selection.
+4. An explicitly configured `qemu_runtime_path`.
+5. The default build for this version of `vm`, if installed. It takes
+   precedence over the host's `current` link even after `vm host qemu-use`.
+   Without this build, existing installations retain their previous runtime
+   selection.
 
 For each explicit ID, `vm` checks a configured `qemu_runtime_path` whose
-`qemu_runtime_build_id` matches, then
-`$XDG_DATA_HOME/vm/vmm/<build-id>` (default `~/.local/share/vm/vmm/<build-id>`)
-and finally `/usr/local/lib/vm/qemu/<build-id>`. A missing selection or
-damaged installation stops launch. Launch never downloads or builds QEMU.
+`qemu_runtime_build_id` matches, then the user's registry, then
+`/usr/local/lib/vm/qemu/<build-id>`. New user installations go under
+`$XDG_DATA_HOME/vm/vmm/<arch>/<build-id>`, where the data directory defaults
+to `~/.local/share` and `<arch>` is the host architecture, such as `amd64` or
+`arm64`. Hosts sharing a home directory can install the same ID independently.
+Compatible builds in the older `vm/vmm/<build-id>` layout remain usable.
+
+A missing selection or damaged installation stops launch. Launch never
+downloads or builds QEMU.
 Changing the selection leaves running VMs, VMs without native devices and
 power-only bindings alone. Checkpoint restore uses its captured identity.
 
 `vm vmm list` shows the default recipe, installed versions, the state
 selection and the project pin, including missing selections. It reads local
-metadata. Use a `vm` built from the head of `main` for the current default.
+metadata. Invalid or incompatible manifests appear with a problem description
+and `installed: false` in JSON. Use `vm vmm list --installed` to omit those
+rows. Use a `vm` built from the head of `main` for the current default.
 
 If `vm vmm list --installed` shows no builds after an upgrade, check
 `/usr/local/lib/vm/qemu/` on the host. Older QEMU builds may still be on

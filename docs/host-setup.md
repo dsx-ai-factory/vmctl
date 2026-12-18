@@ -192,8 +192,13 @@ the QEMU release, source inputs, frontend, patches and build recipes across
 host platforms. Use a separate archive and checksum for each host platform.
 The manifest records the host architecture and verifies the installed files.
 Existing installations and checkpoints retain their original build IDs.
-For native-device VMs, a [project or stack pin](project-config.md#pin-a-native-device-qemu-build)
-can select a build independently of the active host default.
+
+`vm host qemu-use` changes the host's `/usr/local/lib/vm/qemu/current` link.
+For new native-device starts, the installed default build for this version
+of `vm` takes precedence over that link. To choose another build, use
+`vm vmm use BUILD_ID` as the state directory owner or set a
+[project or stack pin](project-config.md#pin-a-native-device-qemu-build).
+These selections leave running guests and VMs without native devices alone.
 
 To use a preinstalled directory, set these daemon options in `.vm.cfg`:
 

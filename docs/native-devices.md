@@ -320,10 +320,12 @@ vm setup
 
 Host setup builds the pinned QEMU release with the frontend embedded in `vm`,
 verifies both guest-architecture emulators, and activates it under
-`/usr/local/lib/vm/qemu/current`. Native-device VMs automatically use that runtime;
-no manual PATH change or source checkout is required. Reapplying setup reuses an
-unchanged build. See [host setup](host-setup.md#native-pci-device-runtime) for
-prerequisites and installation behavior.
+`/usr/local/lib/vm/qemu/current`. Unless you
+[select a different build](project-config.md#pin-a-native-device-qemu-build),
+native-device VMs prefer this version's installed default build even if
+`vm host qemu-use` later changes the link. Reapplying setup reuses an
+unchanged build. See [host setup](host-setup.md#native-pci-device-runtime)
+for prerequisites and installation behavior.
 
 On BlueField-3, the AST2600 I²C target supports IPMB replies in packet-buffer
 mode with RX DMA disabled. When the receiver parks, firmware must arm its RX
