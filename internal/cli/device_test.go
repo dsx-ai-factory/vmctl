@@ -60,7 +60,7 @@ func TestDeviceInstanceOutput(t *testing.T) {
 	}
 }
 
-func TestDeviceInspectReportsFilesDirectory(t *testing.T) {
+func TestDeviceInspectReportsStorageDirectory(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	defer closeTestStore(t, store)
 	for _, dev := range []domain.VirtualDevice{
@@ -87,42 +87,42 @@ func TestDeviceInspectReportsFilesDirectory(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("inspect", "lab/plain")), &plain); err != nil {
 		t.Fatal(err)
 	}
-	if _, present := plain["files_directory"]; present || plain["id"] != "ab-plain" {
+	if _, present := plain["storage_directory"]; present || plain["id"] != "ab-plain" {
 		t.Fatalf("device without storage = %v", plain)
 	}
 	if err := json.Unmarshal([]byte(run("inspect", "lab/files")), &files); err != nil {
 		t.Fatal(err)
 	}
-	if files["files_directory"] != directory || files["id"] != "cd-files" {
-		t.Fatalf("device with storage = %v, want files_directory %q", files, directory)
+	if files["storage_directory"] != directory || files["id"] != "cd-files" {
+		t.Fatalf("device with storage = %v, want storage_directory %q", files, directory)
 	}
 	var both []map[string]any
 	if err := json.Unmarshal([]byte(run("inspect", "lab/plain", "lab/files")), &both); err != nil || len(both) != 2 {
 		t.Fatalf("devices = %v, %v", both, err)
 	}
-	if _, present := both[0]["files_directory"]; present || both[1]["files_directory"] != directory {
-		t.Fatalf("devices = %v, want files_directory %q only on the second", both, directory)
+	if _, present := both[0]["storage_directory"]; present || both[1]["storage_directory"] != directory {
+		t.Fatalf("devices = %v, want storage_directory %q only on the second", both, directory)
 	}
-	want := "ID               ab-plain\n" +
-		"NAME             lab/plain\n" +
-		"STACK            lab\n" +
-		"STATE            ready\n" +
-		"IMAGE            -\n" +
-		"BUILD            ./plain\n" +
-		"FILES DIRECTORY  -\n" +
+	want := "ID                 ab-plain\n" +
+		"NAME               lab/plain\n" +
+		"STACK              lab\n" +
+		"STATE              ready\n" +
+		"IMAGE              -\n" +
+		"BUILD              ./plain\n" +
+		"STORAGE DIRECTORY  -\n" +
 		"\n" +
-		"ID               cd-files\n" +
-		"NAME             lab/files\n" +
-		"STACK            lab\n" +
-		"STATE            ready\n" +
-		"IMAGE            -\n" +
-		"BUILD            ./files\n" +
-		"FILES DIRECTORY  " + directory + "\n"
+		"ID                 cd-files\n" +
+		"NAME               lab/files\n" +
+		"STACK              lab\n" +
+		"STATE              ready\n" +
+		"IMAGE              -\n" +
+		"BUILD              ./files\n" +
+		"STORAGE DIRECTORY  " + directory + "\n"
 	if got := run("inspect", "--format", "text", "lab/plain", "lab/files"); got != want {
 		t.Fatalf("text inspection = %q, want %q", got, want)
 	}
 	// Listing keeps the catalog shape, and inspection never creates storage.
-	if output := run("list"); strings.Contains(output, "files_directory") {
+	if output := run("list"); strings.Contains(output, "storage_directory") {
 		t.Fatalf("list output = %s", output)
 	}
 	if _, err := os.Stat(filepath.Join(store.Dir(), "devices")); !errors.Is(err, fs.ErrNotExist) {

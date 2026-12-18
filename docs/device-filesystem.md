@@ -117,7 +117,7 @@ host filename directly needs an adapter or a different persistence format.
 Storage for a device is the directory
 `<state directory>/devices/<device ID>/files`, owned by the user who runs the
 daemon and created with mode `0700`. `vm device inspect <stack>/<device>` reports
-it as the absolute path `files_directory` (`FILES DIRECTORY` with
+it as the absolute path `storage_directory` (`STORAGE DIRECTORY` with
 `--format text`). The field is present only for devices that declare a
 filesystem. Read it from `vm device inspect` rather than deriving it; it differs
 between state directories and hosts.

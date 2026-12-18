@@ -124,13 +124,13 @@ func TestFilesystemIsIndependentOfSharedImagePackage(t *testing.T) {
 	}
 }
 
-func TestInspectReportsFilesDirectoryOnlyForDeclaredStorage(t *testing.T) {
+func TestInspectReportsStorageDirectoryOnlyForDeclaredStorage(t *testing.T) {
 	s, stateless := testService(t)
 	inspection, err := s.Inspect(t.Context(), stateless.Name)
-	if err != nil || inspection.ID != stateless.ID || inspection.FilesDirectory != "" {
-		t.Fatalf("stateless inspection = %q %q, %v", inspection.ID, inspection.FilesDirectory, err)
+	if err != nil || inspection.ID != stateless.ID || inspection.StorageDirectory != "" {
+		t.Fatalf("stateless inspection = %q %q, %v", inspection.ID, inspection.StorageDirectory, err)
 	}
-	if data, err := json.Marshal(inspection); err != nil || strings.Contains(string(data), "files_directory") {
+	if data, err := json.Marshal(inspection); err != nil || strings.Contains(string(data), "storage_directory") {
 		t.Fatalf("stateless inspection JSON = %s, %v", data, err)
 	}
 	descriptor := stateless.Descriptor
@@ -142,30 +142,30 @@ func TestInspectReportsFilesDirectoryOnlyForDeclaredStorage(t *testing.T) {
 	}
 	want := filepath.Join(s.Store.Dir(), "devices", persistent.ID, "files")
 	inspection, err = s.Inspect(t.Context(), persistent.ID)
-	if err != nil || inspection.FilesDirectory != want || !filepath.IsAbs(inspection.FilesDirectory) {
-		t.Fatalf("persistent inspection = %q, %v; want %q", inspection.FilesDirectory, err, want)
+	if err != nil || inspection.StorageDirectory != want || !filepath.IsAbs(inspection.StorageDirectory) {
+		t.Fatalf("persistent inspection = %q, %v; want %q", inspection.StorageDirectory, err, want)
 	}
 	// Storage exists from device creation, before any attachment.
 	if info, err := os.Stat(want); err != nil || info.Mode().Perm() != 0700 {
 		t.Fatalf("storage before attachment: %v", err)
 	}
 	var encoded struct {
-		ID             string `json:"id"`
-		FilesDirectory string `json:"files_directory"`
+		ID               string `json:"id"`
+		StorageDirectory string `json:"storage_directory"`
 	}
 	data, err := json.Marshal(inspection)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(data, &encoded); err != nil || encoded.ID != persistent.ID || encoded.FilesDirectory != want {
+	if err := json.Unmarshal(data, &encoded); err != nil || encoded.ID != persistent.ID || encoded.StorageDirectory != want {
 		t.Fatalf("persistent inspection JSON = %s, %v", data, err)
 	}
 	// Inspection reports the location without creating or repairing storage.
 	if err := os.RemoveAll(want); err != nil {
 		t.Fatal(err)
 	}
-	if inspection, err = s.Inspect(t.Context(), persistent.Name); err != nil || inspection.FilesDirectory != want {
-		t.Fatalf("inspection without storage = %q, %v", inspection.FilesDirectory, err)
+	if inspection, err = s.Inspect(t.Context(), persistent.Name); err != nil || inspection.StorageDirectory != want {
+		t.Fatalf("inspection without storage = %q, %v", inspection.StorageDirectory, err)
 	}
 	if _, err := os.Stat(want); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("inspection created storage: %v", err)

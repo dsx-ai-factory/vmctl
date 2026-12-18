@@ -38,11 +38,11 @@ func (s Service) Resolve(ctx context.Context, name string) (domain.VirtualDevice
 	return s.Store.ResolveDevice(ctx, name)
 }
 
-// Inspection is one device as `vm device inspect` reports it. FilesDirectory is
+// Inspection is one device as `vm device inspect` reports it. StorageDirectory is
 // derived from the catalog location on every request and is never stored.
 type Inspection struct {
 	domain.VirtualDevice
-	FilesDirectory string `json:"files_directory,omitempty"`
+	StorageDirectory string `json:"storage_directory,omitempty"`
 }
 
 // Inspect adds the storage location of a device that declares a filesystem.
@@ -54,7 +54,7 @@ func (s Service) Inspect(ctx context.Context, name string) (Inspection, error) {
 	}
 	inspection := Inspection{VirtualDevice: d}
 	if d.Descriptor.Filesystem {
-		if inspection.FilesDirectory, err = devicefs.Path(s.Store.Dir(), d.ID); err != nil {
+		if inspection.StorageDirectory, err = devicefs.Path(s.Store.Dir(), d.ID); err != nil {
 			return Inspection{}, err
 		}
 	}

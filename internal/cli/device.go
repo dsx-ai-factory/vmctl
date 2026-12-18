@@ -80,8 +80,8 @@ func (c *CLI) deviceInspect(ctx context.Context, args []string, format string) i
 		if i > 0 {
 			c.printTable(w, "")
 		}
-		c.printTablef(w, "ID\t%s\nNAME\t%s\nSTACK\t%s\nSTATE\t%s\nIMAGE\t%s\nBUILD\t%s\nFILES DIRECTORY\t%s\n",
-			dev.ID, oneLine(dev.Name), dashIfBlank(dev.Stack), dev.Phase, dashIfBlank(dev.Image), dashIfBlank(dev.Build), dashIfBlank(dev.FilesDirectory))
+		c.printTablef(w, "ID\t%s\nNAME\t%s\nSTACK\t%s\nSTATE\t%s\nIMAGE\t%s\nBUILD\t%s\nSTORAGE DIRECTORY\t%s\n",
+			dev.ID, oneLine(dev.Name), dashIfBlank(dev.Stack), dev.Phase, dashIfBlank(dev.Image), dashIfBlank(dev.Build), dashIfBlank(dev.StorageDirectory))
 		for _, port := range dev.Ports {
 			c.printTablef(w, "PORT\t%s\tBINDING\t%s\tMACHINE\t%s\n", oneLine(port.Name), dashIfBlank(port.BindingID), dashIfBlank(port.MachineID))
 		}
