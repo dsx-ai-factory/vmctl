@@ -55,6 +55,70 @@ func TestVMMCatalog(t *testing.T) {
 	}
 }
 
+func TestVMMCatalogDanglingDefaultRegistration(t *testing.T) {
+	for _, source := range []string{"host", "user"} {
+		t.Run(source, func(t *testing.T) {
+			user, host := filepath.Join(t.TempDir(), runtime.GOARCH), t.TempDir()
+			id := DefaultBuildID()
+			root := host
+			if source == "user" {
+				if err := os.Mkdir(user, 0700); err != nil {
+					t.Fatal(err)
+				}
+				root = user
+				runtimeFixture(t, host, id, "11.1.0")
+			}
+			target := runtimeFixture(t, t.TempDir(), id, "11.1.0")
+			link := filepath.Join(root, id)
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			if installed, err := defaultInstalled(user, host); err != nil || !installed {
+				t.Fatalf("valid default: %t, %v", installed, err)
+			}
+			if err := os.Rename(target, target+"-moved"); err != nil {
+				t.Fatal(err)
+			}
+			if installed, err := defaultInstalled(user, host); err != nil || installed {
+				t.Fatalf("dangling default: %t, %v", installed, err)
+			}
+			if _, _, err := lookupPin(t.Context(), id, user, host); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("explicit pin did not fail closed: %v", err)
+			}
+			rows, err := listBuilds(user, host, "", "", "", "")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("catalog = %+v, %v", rows, err)
+			}
+			row := rows[0]
+			if !row.Default || row.Installed || row.Directory != link || !errors.Is(row.Problem, os.ErrNotExist) {
+				t.Fatalf("dangling registration = %+v", row)
+			}
+			want := "QEMU runtime registration target is unavailable\n  runtime registration: " + link +
+				"\n  system error: stat " + link + ": " + unix.ENOENT.Error()
+			if row.Problem.Error() != want {
+				t.Fatalf("problem = %q, want %q", row.Problem, want)
+			}
+		})
+	}
+}
+
+func TestVMMCatalogDanglingFlatRegistrationAllowsHostFallback(t *testing.T) {
+	legacy, host := t.TempDir(), t.TempDir()
+	user := filepath.Join(legacy, runtime.GOARCH)
+	id := DefaultBuildID()
+	path := runtimeFixture(t, host, id, "11.1.0")
+	if err := os.Symlink("missing", filepath.Join(legacy, id)); err != nil {
+		t.Fatal(err)
+	}
+	if installed, err := defaultInstalled(user, host); err != nil || !installed {
+		t.Fatalf("host default unavailable: %t, %v", installed, err)
+	}
+	rows, err := listBuilds(user, host, "", "", "", "")
+	if err != nil || len(rows) != 1 || !rows[0].Installed || rows[0].Directory != path {
+		t.Fatalf("host registration = %+v, %v", rows, err)
+	}
+}
+
 func TestVMMCatalogMissingManifestBlocksLowerPriorityBuild(t *testing.T) {
 	for _, source := range []string{"host", "flat user"} {
 		t.Run(source, func(t *testing.T) {

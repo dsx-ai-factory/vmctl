@@ -30,6 +30,7 @@ type Check struct {
 
 type Inspector struct {
 	ManagedQEMU func(context.Context, string) (string, error)
+	nativeQEMU  func(context.Context) (string, error)
 	Commands    hostcheck.Client
 	// ManagedGo returns the managed Go toolchain, or "" when none is installed.
 	ManagedGo func() (string, error)
@@ -80,7 +81,9 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 }
 
 func NewInspector() Inspector {
-	return Inspector{ManagedQEMU: QEMUInspector("", ""), Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, ReadFile: os.ReadFile, Access: syscall.Access, GOOS: runtime.GOOS}
+	i := Inspector{Commands: hostcheck.NewLive(), ManagedGo: gotoolchain.Resolve, GoVersion: godevice.Version, Stat: os.Stat, ReadFile: os.ReadFile, Access: syscall.Access, GOOS: runtime.GOOS}
+	i.ConfigureQEMU("", "", "")
+	return i
 }
 
 func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
@@ -112,9 +115,12 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 		}
 		checks = append(checks, check)
 	}
+	// Both guest architectures and the native-device selection can refer to
+	// the same files. Share hashes for this inspection only.
+	qemuCtx := nativeqemu.WithVerification(ctx)
 	for _, command := range commands {
 		if (command.Name == "qemu" || command.Name == "qemu-arm64") && i.ManagedQEMU != nil {
-			path, err := i.ManagedQEMU(ctx, command.Executable)
+			path, err := i.ManagedQEMU(qemuCtx, command.Executable)
 			if err != nil {
 				return nil, err
 			}
@@ -161,6 +167,15 @@ func (i Inspector) Checks(ctx context.Context) ([]Check, error) {
 		}
 		checks = append(checks, Check{Name: command.Name, Required: command.Required, OK: command.Available, Detail: detail})
 	}
+	if i.nativeQEMU != nil {
+		path, err := i.nativeQEMU(qemuCtx)
+		if err != nil {
+			return nil, err
+		}
+		if path != "" {
+			checks = append(checks, Check{Name: "native-vmm", Required: true, OK: true, Detail: path})
+		}
+	}
 	return checks, nil
 }
 
@@ -190,6 +205,28 @@ func Ready(checks []Check) bool {
 		}
 	}
 	return true
+}
+
+// ConfigureQEMU keeps the ordinary host check and also verifies the runtime
+// preferred by native devices. Doctor runs without a state directory or stack.
+func (i *Inspector) ConfigureQEMU(directory, expected, projectID string) {
+	i.ManagedQEMU = QEMUInspector(directory, expected)
+	i.nativeQEMU = func(ctx context.Context) (string, error) {
+		if directory != "" && (projectID == "" || projectID == expected) {
+			// The explicit directory was already checked above.
+			return "", nil
+		}
+		id := projectID
+		if id == "" {
+			installed, err := nativeqemu.DefaultInstalled()
+			if err != nil || !installed {
+				return "", err
+			}
+			id = nativeqemu.DefaultBuildID()
+		}
+		path, _, err := nativeqemu.ResolvePin(ctx, id, directory, expected)
+		return path, err
+	}
 }
 
 // QEMUInspector checks the directory selected by this request, including its

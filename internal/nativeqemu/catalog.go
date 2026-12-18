@@ -25,8 +25,30 @@ func DefaultInstalled() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	path, err := registeredBuild(root, Root, DefaultBuildID())
-	return path != "", err
+	return defaultInstalled(root, Root)
+}
+
+func defaultInstalled(userRoot, hostRoot string) (bool, error) {
+	path, err := registeredBuild(userRoot, hostRoot, DefaultBuildID())
+	if err != nil || path == "" {
+		return false, err
+	}
+	// Explicit pins must report a dangling registration. An implicit
+	// default, however, must leave the prior runtime selection available.
+	if err := checkRegistrationTarget(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func checkRegistrationTarget(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU runtime registration target is unavailable",
+			Fields: []diagnostic.Field{{Label: "runtime registration", Value: path}}, Cause: err}
+	}
+	return nil
 }
 
 type Build struct {
@@ -78,6 +100,18 @@ func listBuilds(userRoot, hostRoot, projectID, active, configuredPath, configure
 				continue
 			}
 			dir := filepath.Join(root, id)
+			if entry.Type()&os.ModeSymlink != 0 {
+				if targetErr := checkRegistrationTarget(dir); targetErr != nil {
+					if registryIOFailure(targetErr) {
+						return nil, targetErr
+					}
+					// A missing flat registration falls through to the host.
+					if root != legacy || builds[id].Directory == "" || !errors.Is(targetErr, os.ErrNotExist) {
+						builds[id] = Build{Directory: dir, Problem: targetErr}
+					}
+					continue
+				}
+			}
 			manifest, err := readManifestFile(dir)
 			// Ignore pre-manifest builds unless the architecture-specific
 			// user directory blocks a lower-priority copy. Pin lookup selects

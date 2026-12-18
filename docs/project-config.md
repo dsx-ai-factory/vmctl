@@ -488,7 +488,8 @@ native-qemu:
 With this file, `vm vmm install` reads the project ID and archive settings.
 An explicit build ID takes precedence for that install. Pass both flags
 together to replace the archive settings. Use an HTTPS, HTTP or absolute
-`file://` URL. HTTP redirects must stay on the original scheme and host.
+`file://` URL. HTTP redirects must keep the original scheme, host and
+effective port. An explicit default port, such as `:443` for HTTPS, is allowed.
 HTTP downloads have a 30-minute limit, including redirects and the archive transfer.
 The prebuilt options are optional for an already installed pin.
 
@@ -500,8 +501,8 @@ New starts of native-device VMs choose the first applicable setting below.
 4. An explicitly configured `qemu_runtime_path`.
 5. The default build for this version of `vm`, if installed. It takes
    precedence over the host's `current` link even after `vm host qemu-use`.
-   Without this build, existing installations retain their previous runtime
-   selection.
+6. The host's `current` link for new VMs. Existing VMs can retain a saved
+   runtime when no build is selected.
 
 For each explicit ID, `vm` checks a configured `qemu_runtime_path` whose
 `qemu_runtime_build_id` matches, then the user's registry, then

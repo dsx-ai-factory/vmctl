@@ -165,7 +165,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			setup.QEMUPrebuiltSHA256 = scope.VMDConfig.QEMUPrebuiltSHA256
 			setup.Stdin = scope.Stdin
 			readiness := host.NewReadinessService()
-			readiness.Inspector.ManagedQEMU = host.QEMUInspector(scope.VMDConfig.QEMURuntimePath, scope.VMDConfig.QEMURuntimeBuildID)
+			readiness.Inspector.ConfigureQEMU(scope.VMDConfig.QEMURuntimePath, scope.VMDConfig.QEMURuntimeBuildID, scope.VMDConfig.VMMBuildID)
 			return NewHostService(HostServiceConfig{
 				DependenciesResolved: setup.DependenciesWithNativeDevices,
 				BuildQEMU:            setup.BuildQEMU, UseQEMU: setup.UseQEMU,

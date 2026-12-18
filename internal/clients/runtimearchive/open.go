@@ -54,7 +54,7 @@ func open(ctx context.Context, source string, mirrorOnly bool) (io.ReadCloser, e
 		// including redirects and response body reads after Do returns.
 		client = &http.Client{Timeout: 30 * time.Minute, CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			switch {
-			case next.URL.Scheme != parsed.Scheme || !strings.EqualFold(next.URL.Host, parsed.Host):
+			case next.URL.Scheme != parsed.Scheme || !strings.EqualFold(next.URL.Hostname(), parsed.Hostname()) || mirrorPort(next.URL) != mirrorPort(parsed):
 				redirectHint = "use the final archive URL because the mirror redirected to another host or scheme"
 			case len(via) >= 10:
 				redirectHint = "use the final archive URL because the mirror redirected too many times"
@@ -75,4 +75,15 @@ func open(ctx context.Context, source string, mirrorOnly bool) (io.ReadCloser, e
 			Hint:   redirectHint, Cause: response.Body.Close()}
 	}
 	return response.Body, nil
+}
+
+// HTTP redirects can spell out a port that the original URL left implicit.
+func mirrorPort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if u.Scheme == "https" {
+		return "443"
+	}
+	return "80"
 }

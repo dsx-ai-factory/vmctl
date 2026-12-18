@@ -195,10 +195,16 @@ Existing installations and checkpoints retain their original build IDs.
 
 `vm host qemu-use` changes the host's `/usr/local/lib/vm/qemu/current` link.
 For new native-device starts, the installed default build for this version
-of `vm` takes precedence over that link. To choose another build, use
+of `vm` takes precedence over that link. If the default build is absent and
+there is no override, new native-device VMs follow `current`. To choose another build, use
 `vm vmm use BUILD_ID` as the state directory owner or set a
 [project or stack pin](project-config.md#pin-a-native-device-qemu-build).
 These selections leave running guests and VMs without native devices alone.
+
+`vm doctor` checks the configured QEMU directory or `current`. It also checks
+the project's pinned build or, without a pin or configured directory, the
+installed default for native devices. It does not load a stack or a state
+directory selection.
 
 To use a preinstalled directory, set these daemon options in `.vm.cfg`:
 

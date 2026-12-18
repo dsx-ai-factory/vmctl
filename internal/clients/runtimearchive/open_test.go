@@ -74,6 +74,53 @@ func TestVMMLimitsStalledMirrorBody(t *testing.T) {
 	})
 }
 
+type redirectMirror struct {
+	target   string
+	requests int
+}
+
+func (m *redirectMirror) RoundTrip(r *http.Request) (*http.Response, error) {
+	m.requests++
+	response := &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}
+	if m.requests == 1 {
+		response.StatusCode = http.StatusFound
+		response.Header = http.Header{"Location": {m.target}}
+	}
+	return response, nil
+}
+
+func TestVMMMirrorRedirectEffectivePort(t *testing.T) {
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	for _, tc := range []struct {
+		source, target string
+		allow          bool
+	}{
+		{"https://MIRROR.example", "https://mirror.example:443/archive", true},
+		{"https://mirror.example:443", "https://mirror.example/archive", true},
+		{"http://[::1]", "http://[::1]:80/archive", true},
+		{"https://mirror.example", "https://mirror.example:8443/archive", false},
+		{"https://mirror.example", "http://mirror.example:443/archive", false},
+		{"https://mirror.example", "https://other.example:443/archive", false},
+	} {
+		mirror := &redirectMirror{target: tc.target}
+		http.DefaultTransport = mirror
+		body, err := OpenMirror(t.Context(), tc.source)
+		if body != nil {
+			if closeErr := body.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+		}
+		if tc.allow {
+			if err != nil || mirror.requests != 2 {
+				t.Errorf("%s -> %s: expected redirect, got %d requests and %v", tc.source, tc.target, mirror.requests, err)
+			}
+		} else if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || mirror.requests != 1 {
+			t.Errorf("%s -> %s: expected refusal, got %d requests and %v", tc.source, tc.target, mirror.requests, err)
+		}
+	}
+}
+
 func TestVMMAvoidsRequestsOutsideMirror(t *testing.T) {
 	var upstreamRequests atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
