@@ -17,7 +17,7 @@ support contract.
 ### Added
 
 - Stack checkpoint restore checks the captured CPU model for KVM guests
-  using host passthrough, including KVM selected by `auto`. A mismatch
+  using `host` or `max`, including KVM selected by `auto`. A mismatch
   stops restore before registration and reports both CPUs. Older checkpoints
   without CPU metadata remain readable.
 

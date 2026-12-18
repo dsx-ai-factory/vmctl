@@ -53,7 +53,7 @@ func (s Service) captureMachines(ctx context.Context, stack, staging string, bun
 			continue
 		}
 		if hostCPU == "" {
-			hostCPU, err = readHostCPU()
+			hostCPU, err = s.readHostCPU()
 			if err != nil {
 				return err
 			}

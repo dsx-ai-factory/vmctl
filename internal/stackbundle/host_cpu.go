@@ -13,14 +13,17 @@ import (
 	"github.com/NVIDIA/vmctl/internal/logging"
 )
 
-// KVM defaults to host when the model is omitted. QEMU options may follow
-// the model (for example host,sve=off).
+// KVM defaults to host. Both host and max expose host-dependent features.
+// Ignore model options when deciding whether to compare CPU identities.
 func hostCPUModel(model string) bool {
 	name, _, _ := strings.Cut(model, ",")
-	return model == "" || name == "host"
+	return model == "" || name == "host" || name == "max"
 }
 
-func readHostCPU() (string, error) {
+func (s Service) readHostCPU() (string, error) {
+	if s.hostCPUReader != nil {
+		return s.hostCPUReader()
+	}
 	data, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
 		return "", failure("Cannot read host CPU identity", err)
@@ -70,7 +73,7 @@ func cpuIdentity(info string) (string, error) {
 func checkHostCPUs(ctx context.Context, b Bundle, read func() (string, error)) error {
 	var current string
 	for _, m := range b.Machines {
-		// For auto, the recorded identity itself signals KVM passthrough.
+		// For auto, the recorded identity itself signals a host-dependent KVM guest.
 		// Preserve the requested accelerator policy for restore and restart.
 		if !hostCPUModel(m.Spec.CPUModel) || m.Accelerator == "tcg" || (m.Accelerator != "kvm" && m.HostCPU == "") {
 			continue

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/NVIDIA/vmctl/internal/domain"
@@ -25,6 +26,26 @@ func TestHostCPUIdentity(t *testing.T) {
 			t.Fatalf("identity %q, %v", got, err)
 		}
 	}
+	// A changed stepping, variant or revision can affect guest-visible
+	// behavior. Do not silently accept it based on the model alone.
+	for _, tc := range []struct{ info, from, to string }{
+		{x86, "stepping : 8", "stepping : 9"},
+		{arm, "CPU variant : 0x1", "CPU variant : 0x2"},
+		{arm, "CPU revision : 2", "CPU revision : 3"},
+	} {
+		expected, err := cpuIdentity(tc.info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current, err := cpuIdentity(strings.Replace(tc.info, tc.from, tc.to, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := Bundle{Machines: map[string]Machine{"vm": {Accelerator: "kvm", HostCPU: expected, Spec: domain.Machine{CPUModel: "max"}}}}
+		if err := checkHostCPUs(t.Context(), b, func() (string, error) { return current, nil }); err == nil {
+			t.Errorf("accepted %s -> %s", tc.from, tc.to)
+		}
+	}
 	for _, info := range []string{"", "processor : 0\nCPU implementer : 0x41"} {
 		if _, err := cpuIdentity(info); err == nil {
 			t.Fatal("accepted incomplete processor")
@@ -38,6 +59,12 @@ func TestHostCPUSelection(t *testing.T) {
 		check             bool
 	}{
 		{"kvm", "host", "A", true},
+		{"kvm", "max", "A", true},
+		{"kvm", "max,sve=off", "A", true},
+		{"auto", "max", "A", true},
+		{"auto", "max", "", false},
+		{"tcg", "max", "A", false},
+		{"kvm", "max-v8", "A", false},
 		{"kvm", "host,sve=off", "A", true},
 		{"kvm", "", "A", true},
 		{"kvm", "host", "", false},
@@ -53,8 +80,11 @@ func TestHostCPUSelection(t *testing.T) {
 	}
 }
 
+func fixtureCPU() (string, error) { return "fixture CPU", nil }
+
 func TestHostCPUPreflight(t *testing.T) {
 	s, path, _ := fixture(t)
+	s.hostCPUReader = fixtureCPU
 	freeze := s.WithFrozen
 	s.WithFrozen = func(ctx context.Context, ids []string, fn func([]domain.Machine) error) error {
 		return freeze(ctx, ids, func(ms []domain.Machine) error {
@@ -77,10 +107,7 @@ func TestHostCPUPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cpu, err := readHostCPU()
-	if err != nil {
-		t.Fatal(err)
-	}
+	const cpu = "fixture CPU"
 	if b.Machines["one"].HostCPU != cpu || b.Machines["two"].HostCPU != "" || b.Machines["three"].HostCPU != cpu {
 		t.Fatal("wrong CPU metadata")
 	}
@@ -95,7 +122,7 @@ func TestHostCPUPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A mismatched member must stop the entire restore before touching the store.
-	err = (Service{}).Restore(t.Context(), path)
+	err = (Service{hostCPUReader: fixtureCPU}).Restore(t.Context(), path)
 	want := "Snapshot restore failed: host CPU mismatch\n  Expected CPU: different CPU\n  Current CPU: " + cpu + "\n  hint: Restoring host-passthrough snapshots requires a matching CPU."
 	if err == nil || err.Error() != want {
 		t.Fatalf("got %v, want %q", err, want)
@@ -114,13 +141,14 @@ func (r autoRuntime) KVMEnabled(_ context.Context, m domain.Machine) (bool, erro
 func TestHostCPUAutoCapture(t *testing.T) {
 	s, path, r := fixture(t)
 	s.Runtime = autoRuntime{testRuntime: r}
+	s.hostCPUReader = fixtureCPU
 	freeze := s.WithFrozen
 	s.WithFrozen = func(ctx context.Context, ids []string, fn func([]domain.Machine) error) error {
 		return freeze(ctx, ids, func(ms []domain.Machine) error {
 			for i := range ms {
 				ms[i].Runtime.Accelerator = "auto"
-				if ms[i].Name == "three" {
-					ms[i].CPUModel = "host,sve=off"
+				if ms[i].Name != "one" {
+					ms[i].CPUModel = "max,sve=off"
 				}
 			}
 			return fn(ms)

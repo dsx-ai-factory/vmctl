@@ -74,6 +74,7 @@ type capturedBundle struct {
 }
 
 type Service struct {
+	hostCPUReader          func() (string, error)
 	ResolveFirmwarePackage func(context.Context, string, string, string, string) (firmwareartifact.Entry, error)
 	ResolveDevicePackage   func(context.Context, string) (deviceartifact.Entry, error)
 	captured               *capturedBundle
@@ -498,7 +499,7 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, verifie
 	if b.Protection != nil {
 		return failure("stack bundle restore failed", failure("snapshot requires a password", nil))
 	}
-	if err := checkHostCPUs(ctx, b, readHostCPU); err != nil {
+	if err := checkHostCPUs(ctx, b, s.readHostCPU); err != nil {
 		return err
 	}
 	defer func() {
