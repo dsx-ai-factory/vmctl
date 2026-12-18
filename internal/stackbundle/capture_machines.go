@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/NVIDIA/vmctl/internal/acceleration"
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/logging"
 	"github.com/NVIDIA/vmctl/internal/tpmclear"
@@ -31,8 +32,33 @@ func (s Service) captureMachines(ctx context.Context, stack, staging string, bun
 		return failure("snapshot capture workers must be between 1 and 8", nil)
 	}
 	chunks := make([]Machine, len(machines))
+	var hostCPU string
 	for i, m := range machines {
 		chunks[i] = bundle.Machines[m.Name]
+		if !hostCPUModel(m.CPUModel) {
+			continue
+		}
+		policy, err := acceleration.Parse(string(m.Runtime.Accelerator))
+		if err != nil {
+			return failure("invalid checkpoint accelerator policy", err)
+		}
+		kvm := policy == acceleration.KVM
+		if policy == acceleration.Auto {
+			kvm, err = s.Runtime.KVMEnabled(ctx, m)
+			if err != nil {
+				return err
+			}
+		}
+		if !kvm {
+			continue
+		}
+		if hostCPU == "" {
+			hostCPU, err = s.readHostCPU()
+			if err != nil {
+				return err
+			}
+		}
+		chunks[i].HostCPU = hostCPU
 	}
 	group, workerCtx := errgroup.WithContext(ctx)
 	group.SetLimit(workers)

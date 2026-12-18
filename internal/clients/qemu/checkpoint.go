@@ -192,3 +192,61 @@ func (m qmpMonitor) SetDeviceFrozen(ctx context.Context, socket string, index in
 	_, err = m.execute(ctx, socket, "qom-set", map[string]any{"path": "/machine/peripheral/" + nativeDeviceID(index), "property": "checkpoint-frozen", "value": frozen})
 	return err
 }
+
+// KVMEnabled checks the actual accelerator after any startup fallback.
+func (c *Live) KVMEnabled(ctx context.Context, target Target) (bool, error) {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
+		return false, err
+	}
+	monitor, ok := c.monitor().(interface {
+		KVMEnabled(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU accelerator inspection is unavailable"}
+	}
+	enabled, err := monitor.KVMEnabled(ctx, target.Runtime.QMPPath)
+	if err != nil {
+		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "QEMU accelerator inspection failed", Fields: []diagnostic.Field{{Label: "machine", Value: target.Name}}, Cause: err}
+	}
+	return enabled, nil
+}
+
+func (m qmpMonitor) KVMEnabled(ctx context.Context, socket string) (bool, error) {
+	data, err := m.execute(ctx, socket, "query-accelerators", nil)
+	var commandErr *QMPCommandError
+	if errors.As(err, &commandErr) && commandErr.Class == "CommandNotFound" {
+		// QEMU before 10.2 reports KVM separately. "present" only indicates
+		// build support and can be true for a guest running under TCG.
+		data, err = m.execute(ctx, socket, "query-kvm", nil)
+		if err != nil {
+			return false, err
+		}
+		var result struct {
+			Enabled *bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(data, &result); err != nil {
+			return false, fmt.Errorf("decode query-kvm: %w", err)
+		}
+		if result.Enabled == nil {
+			return false, errors.New("query-kvm omitted enabled")
+		}
+		return *result.Enabled, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var result struct {
+		Enabled string `json:"enabled"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return false, fmt.Errorf("decode query-accelerators: %w", err)
+	}
+	switch result.Enabled {
+	case "kvm":
+		return true, nil
+	case "tcg":
+		return false, nil
+	default:
+		return false, fmt.Errorf("unexpected QEMU accelerator %q", result.Enabled)
+	}
+}

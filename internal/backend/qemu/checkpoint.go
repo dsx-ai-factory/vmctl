@@ -60,3 +60,18 @@ func (b *Backend) setDevicesFrozen(ctx context.Context, machine domain.Machine, 
 	}
 	return nil
 }
+
+// KVMEnabled resolves auto against the running VM, not host capabilities.
+func (b *Backend) KVMEnabled(ctx context.Context, machine domain.Machine) (bool, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return false, err
+	}
+	client, ok := b.tool().(interface {
+		KVMEnabled(context.Context, toolqemu.Target) (bool, error)
+	})
+	if !ok {
+		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine backend does not support accelerator inspection"}
+	}
+	return client.KVMEnabled(ctx, target)
+}

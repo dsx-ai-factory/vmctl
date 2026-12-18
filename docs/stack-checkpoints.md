@@ -102,6 +102,27 @@ to 11.1.0 enables NVMe execution-state capture, but does not convert existing
 checkpoints: a checkpoint captured with 10.2.4 still requires 10.2.4 to restore.
 Restore and resume needed older checkpoints before upgrading, then capture new
 checkpoints after restarting those machines on the upgraded runtime.
+
+KVM guests using `host` or `max` expose host-dependent CPU features. Capture
+records the Linux host CPU identity for both models, including options such
+as `host,sve=off` or `max,sve=off`. KVM defaults to `host` when `cpu_model`
+is omitted. With `accelerator: auto`, capture queries the running QEMU process
+to distinguish active KVM from TCG fallback. If the query fails, capture
+stops. The saved restart policy remains `auto`.
+
+Restore compares the set of CPU models before registering any resources.
+One mismatch rejects the whole stack and reports the expected and current
+CPUs. The comparison requires an exact match on x86 vendor, family, model,
+stepping and model name, or ARM64 implementer, part, variant and revision.
+Even a difference in stepping or revision alone blocks restore. Core count
+and CPU enumeration order do not matter.
+
+Older checkpoints without a recorded CPU continue through the existing
+checks. Explicit KVM with `host` or `max` produces a warning in that case.
+For older `auto` checkpoints the actual accelerator is unknown. TCG and
+other named CPU models skip this comparison. Matching CPU models alone
+cannot guarantee that firmware, microcode and KVM expose identical features.
+
 Use the same host and CPU configuration for this initial implementation; this
 is not a cross-host migration contract. All machines load paused before any
 are resumed. If restore fails, retained resources belong to the registered

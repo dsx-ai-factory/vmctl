@@ -36,6 +36,7 @@ func SupportsVersion(version int) bool {
 }
 
 type Machine struct {
+	HostCPU     string          `json:"host_cpu,omitempty"`
 	BaseImage   string          `json:"base_image,omitempty"`
 	Spec        domain.Machine  `json:"spec"`
 	Accelerator string          `json:"accelerator"`
@@ -58,6 +59,7 @@ type Bundle struct {
 }
 
 type Runtime interface {
+	KVMEnabled(context.Context, domain.Machine) (bool, error)
 	CaptureDisk(context.Context, domain.Machine, string, string) error
 	SaveExecution(context.Context, domain.Machine, string, uint64) error
 	LaunchVersion(context.Context, domain.Machine) (string, error)
@@ -72,6 +74,7 @@ type capturedBundle struct {
 }
 
 type Service struct {
+	hostCPUReader          func() (string, error)
 	ResolveFirmwarePackage func(context.Context, string, string, string, string) (firmwareartifact.Entry, error)
 	ResolveDevicePackage   func(context.Context, string) (deviceartifact.Entry, error)
 	captured               *capturedBundle
@@ -479,14 +482,9 @@ func (s Service) Restore(ctx context.Context, directory string) error {
 }
 
 func (s Service) restoreDirectory(ctx context.Context, directory string, verifiedStaging *Bundle) (resultErr error) {
-	defer func() {
-		if resultErr != nil {
-			resultErr = failure("stack bundle restore failed", resultErr)
-		}
-	}()
 	directory, err := filepath.Abs(directory)
 	if err != nil {
-		return err
+		return failure("stack bundle restore failed", err)
 	}
 	privateStaging := verifiedStaging != nil
 	var b Bundle
@@ -495,12 +493,20 @@ func (s Service) restoreDirectory(ctx context.Context, directory string, verifie
 	} else {
 		b, err = Read(ctx, directory)
 		if err != nil {
-			return err
+			return failure("stack bundle restore failed", err)
 		}
 	}
 	if b.Protection != nil {
-		return failure("snapshot requires a password", nil)
+		return failure("stack bundle restore failed", failure("snapshot requires a password", nil))
 	}
+	if err := checkHostCPUs(ctx, b, s.readHostCPU); err != nil {
+		return err
+	}
+	defer func() {
+		if resultErr != nil {
+			resultErr = failure("stack bundle restore failed", resultErr)
+		}
+	}()
 	release, err := s.Store.ClaimStackOperation(ctx, b.Stack.Name)
 	if err != nil {
 		return err
