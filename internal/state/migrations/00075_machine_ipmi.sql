@@ -1,8 +1,8 @@
 -- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 -- SPDX-License-Identifier: MIT
-
 -- +goose Up
-ALTER TABLE stack_registrations ADD COLUMN vmm_build_id TEXT;
-
+CREATE TABLE machine_ipmi (
+ machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE
+);
 -- +goose Down
-ALTER TABLE stack_registrations DROP COLUMN vmm_build_id;
+DROP TABLE machine_ipmi;

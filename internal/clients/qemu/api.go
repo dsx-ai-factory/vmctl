@@ -124,6 +124,7 @@ type StartRequest struct {
 	CPUs                int
 	MemoryMergeDisabled bool
 	HugetlbBacked       bool
+	IPMI                bool
 	MemoryMiB           int
 	DiskPath            string
 	ConfigDrivePath     string

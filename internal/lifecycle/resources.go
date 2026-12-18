@@ -22,6 +22,7 @@ type StackMachineResources struct {
 	MemoryMergeDisabled bool
 	HugetlbBacked       bool
 	TPM                 bool
+	IPMI                bool
 	MemoryMiB           int
 }
 
@@ -60,7 +61,7 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 	if domain.MachineTypeMatches(desired.MachineType, machine.MachineType, machine.Arch) {
 		desired.MachineType = machine.MachineType
 	}
-	current := StackMachineResources{QEMU: machine.QEMU, MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, TPM: machine.TPM}
+	current := StackMachineResources{QEMU: machine.QEMU, MachineType: machine.MachineType, CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, HugetlbBacked: machine.HugetlbBacked, MemoryMergeDisabled: machine.MemoryMergeDisabled, TPM: machine.TPM, IPMI: machine.IPMI}
 	if reflect.DeepEqual(current, desired) {
 		return machine, nil
 	}
@@ -68,7 +69,7 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 		return domain.Machine{}, stackResourceChangeError(machine, stack, expected, "saved machine type, CPU, or memory configuration changed")
 	}
 	return s.store.Update(ctx, machine.ID, func(latest *domain.Machine) error {
-		latestResources := StackMachineResources{QEMU: latest.QEMU, MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB, HugetlbBacked: latest.HugetlbBacked, MemoryMergeDisabled: latest.MemoryMergeDisabled, TPM: latest.TPM}
+		latestResources := StackMachineResources{QEMU: latest.QEMU, MachineType: latest.MachineType, CPUs: latest.CPUs, MemoryMiB: latest.MemoryMiB, HugetlbBacked: latest.HugetlbBacked, MemoryMergeDisabled: latest.MemoryMergeDisabled, TPM: latest.TPM, IPMI: latest.IPMI}
 		if latest.Stack != stack || latest.State != domain.MachineStopped || latest.Runtime != nil || !reflect.DeepEqual(latestResources, expected) {
 			return stackResourceChangeError(*latest, stack, expected, "saved machine state or resources changed")
 		}
@@ -79,6 +80,7 @@ func (s MachineService) updateStackResources(ctx context.Context, target, stack 
 		latest.HugetlbBacked = desired.HugetlbBacked
 		latest.MemoryMergeDisabled = desired.MemoryMergeDisabled
 		latest.TPM = desired.TPM
+		latest.IPMI = desired.IPMI
 		return nil
 	})
 }

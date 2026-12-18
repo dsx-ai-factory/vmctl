@@ -26,6 +26,10 @@ or table removal belongs in a later migration after the replacement has been
 exercised and verified. Tests must cover both a fresh database and an upgrade
 fixture from the preceding accepted version.
 
+When a migration must distinguish released and preview schemas with the same
+version, register a transactional Go migration in `stateMigrationProvider`
+and test both upgrade paths.
+
 The repository predates Goose migration 1. On first open, a database carrying
 the former `schema_migrations` version 1 marker is validated, backed up,
 baselined, and upgraded. Any other legacy version fails closed. After adoption,
@@ -283,7 +287,16 @@ maintain it. Existing machines start at zero, whether running or stopped, and
 their runtimes are unchanged; the first transition after the upgrade is
 counted. See [power generation](operations.md#power-generation).
 
-Migration 75 adds the optional VMM build ID to each stack registration.
-Existing stacks have no pin. Updating or clearing the pin affects future
-native-device launches and preserves the recorded QEMU identity and power
-generation of each VM.
+Migration 75 adds `machine_ipmi`, recording which machines have a simulated BMC
+with an in-band IPMI interface. Existing machines default to no IPMI interface.
+
+Migration 76 adds the optional VMM build ID to each stack registration and
+preserves existing IPMI settings. Stacks without a pin continue to inherit the
+default selection. Updating or clearing a pin affects future native-device
+launches and preserves each VM's recorded QEMU identity and power generation.
+
+Earlier VMM preview builds used migration 75 for the stack pin. Migration 76
+preserves those pins and creates the missing IPMI table. IPMI remains disabled
+on existing preview machines. Older binaries refuse the upgraded database.
+To roll back, use the [pre-migration backup](#automatic-migration-rollback-points)
+with a binary compatible with the original schema.

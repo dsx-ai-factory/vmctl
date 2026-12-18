@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"text/tabwriter"
 
+	"github.com/NVIDIA/vmctl/internal/device"
 	"github.com/NVIDIA/vmctl/internal/diagnostic"
-	"github.com/NVIDIA/vmctl/internal/domain"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -61,9 +61,9 @@ func (c *CLI) deviceInspect(ctx context.Context, args []string, format string) i
 	if c.application.Devices == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "device management is unavailable"})
 	}
-	devices := make([]domain.VirtualDevice, 0, len(args))
+	devices := make([]device.Inspection, 0, len(args))
 	for _, target := range args {
-		dev, err := c.application.Devices.Resolve(ctx, target)
+		dev, err := c.application.Devices.Inspect(ctx, target)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -80,8 +80,8 @@ func (c *CLI) deviceInspect(ctx context.Context, args []string, format string) i
 		if i > 0 {
 			c.printTable(w, "")
 		}
-		c.printTablef(w, "ID\t%s\nNAME\t%s\nSTACK\t%s\nSTATE\t%s\nIMAGE\t%s\nBUILD\t%s\n",
-			dev.ID, oneLine(dev.Name), dashIfBlank(dev.Stack), dev.Phase, dashIfBlank(dev.Image), dashIfBlank(dev.Build))
+		c.printTablef(w, "ID\t%s\nNAME\t%s\nSTACK\t%s\nSTATE\t%s\nIMAGE\t%s\nBUILD\t%s\nSTORAGE DIRECTORY\t%s\n",
+			dev.ID, oneLine(dev.Name), dashIfBlank(dev.Stack), dev.Phase, dashIfBlank(dev.Image), dashIfBlank(dev.Build), dashIfBlank(dev.StorageDirectory))
 		for _, port := range dev.Ports {
 			c.printTablef(w, "PORT\t%s\tBINDING\t%s\tMACHINE\t%s\n", oneLine(port.Name), dashIfBlank(port.BindingID), dashIfBlank(port.MachineID))
 		}

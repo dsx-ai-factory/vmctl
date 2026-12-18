@@ -155,22 +155,41 @@ func TestStackVMMBuildIDInvalidRegistration(t *testing.T) {
 }
 
 func TestStackVMMBuildIDMigration(t *testing.T) {
-	dir := t.TempDir()
-	db := openStoreAtMigrationVersion(t, dir, 74)
-	execMediaSQL(t, db, `INSERT INTO stack_registrations
+	for _, test := range []struct {
+		name string
+		pin  string
+		ipmi bool
+	}{
+		{name: "released IPMI schema 75", ipmi: true},
+		{name: "VMM preview schema 75", pin: strings.Repeat("a", 64)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			db := openStoreAtMigrationVersion(t, dir, 75)
+			execMediaSQL(t, db, `INSERT INTO stack_registrations
 (name, source_path, source_digest, machine_order_json, created_at, updated_at)
 VALUES ('lab', 'lab.yaml', 'digest', '["node"]', '2026-11-04T00:00:00Z', '2026-11-04T00:00:00Z')`)
-	insertPreBoardMachine(t, db, domain.Machine{ID: "node", Name: "node", State: domain.MachineStopped})
-	execMediaSQL(t, db, `UPDATE machines SET stack = 'lab', power_generation = 7 WHERE id = 'node'`)
-	closeTestResource(t, db)
-	store := MustNew(dir)
-	t.Cleanup(func() { closeTestResource(t, store) })
-	reg, err := store.StackRegistration(t.Context(), "lab")
-	if err != nil || reg.VMMBuildID != "" || reg.SourceDigest != "digest" || !reflect.DeepEqual(reg.MachineOrder, []string{"node"}) {
-		t.Fatalf("upgraded stack = %+v, error = %v", reg, err)
-	}
-	machine, err := store.Resolve(t.Context(), "node")
-	if err != nil || machine.Stack != "lab" || machine.StackVMMBuildID != "" || machine.PowerGeneration != 7 {
-		t.Fatalf("upgraded machine = %+v, error = %v", machine, err)
+			insertPreBoardMachine(t, db, domain.Machine{ID: "node", Name: "node", State: domain.MachineStopped})
+			execMediaSQL(t, db, `UPDATE machines SET stack = 'lab', power_generation = 7 WHERE id = 'node'`)
+			if test.ipmi {
+				execMediaSQL(t, db, `INSERT INTO machine_ipmi (machine_id) VALUES ('node')`)
+			} else {
+				// Reproduce preview version 75 with its original Goose history.
+				execMediaSQL(t, db, `DROP TABLE machine_ipmi`)
+				execMediaSQL(t, db, `ALTER TABLE stack_registrations ADD COLUMN vmm_build_id TEXT`)
+				execMediaSQL(t, db, `UPDATE stack_registrations SET vmm_build_id = ? WHERE name = 'lab'`, test.pin)
+			}
+			closeTestResource(t, db)
+			store := MustNew(dir)
+			t.Cleanup(func() { closeTestResource(t, store) })
+			reg, err := store.StackRegistration(t.Context(), "lab")
+			if err != nil || reg.VMMBuildID != test.pin || reg.SourceDigest != "digest" || !reflect.DeepEqual(reg.MachineOrder, []string{"node"}) {
+				t.Fatalf("upgraded stack = %+v, error = %v", reg, err)
+			}
+			machine, err := store.Resolve(t.Context(), "node")
+			if err != nil || machine.Stack != "lab" || machine.StackVMMBuildID != test.pin || machine.IPMI != test.ipmi || machine.PowerGeneration != 7 {
+				t.Fatalf("upgraded machine = %+v, error = %v", machine, err)
+			}
+		})
 	}
 }

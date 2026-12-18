@@ -22,14 +22,59 @@ support contract.
   the running VM's QEMU version and build ID.
 - Native-device VMs can use a QEMU build pinned in `.vm.cfg` or the stack.
   Stack formats 0.5–0.7 honor `vmm.build_id` on new starts. Format 1.0
-  validates and preserves it in normalized output. State migration 75
-  records the stack pin independently of each running VM's build.
-  Request configuration version 8 carries the project pin. Upgrade the
-  client and daemon together.
-- New native QEMU builds share a logical ID across host platforms. Each
-  host still needs its own compatible artifact and checksum. Existing build
-  IDs remain valid for installed runtimes and checkpoints.
+  validates and preserves it in normalized output. [Migration 76](docs/state-migrations.md)
+  stores the stack pin separately from each running VM's build and preserves
+  IPMI settings. Older binaries refuse the upgraded database.
+  Upgrade the client and daemon together for request configuration version 8,
+  then restart the daemon. After editing `.vm.cfg`, run `vm ps` for each
+  affected state directory to refresh settings for BMC and recovery starts.
+- QEMU build IDs now identify the same recipe across host architectures.
+  This changes the default ID on **every host**, even when the recipe is
+  unchanged. The next `sudo vm host setup --apply --native-devices` rebuilds
+  the default runtime from source if the new build is missing. If you publish
+  prebuilt runtimes, [publish a new archive and checksum](docs/vmm-packaging.md)
+  for each platform under the new ID. Keep older builds for existing pins
+  and checkpoints.
   [#392](https://github.com/dsx-ai-factory/vmctl/pull/392)
+
+- `vm device inspect` reports `storage_directory`, the absolute host path of a
+  device's storage, for devices that declare a filesystem. Other devices omit
+  the field. The stack's owner can create and remove the control files a device
+  documents there without knowing the state directory layout. See
+  [host location and control files](docs/device-filesystem.md#host-location-and-control-files).
+  [#396](https://github.com/dsx-ai-factory/vmctl/pull/396)
+
+## [0.1.0] - 2026-12-16
+
+This is the first regular release of vmctl. For a new installation, follow
+[host setup](docs/user/installation.md). The changes below cover upgrades
+from [0.1.0-alpha.2](#010-alpha2).
+
+### Added
+
+- Set `ipmi: {}` on a stack machine to enable [in-band IPMI](docs/yaml-stacks.md#in-band-ipmi)
+  through QEMU's simulated BMC over PCI KCS. Linux guests need `ipmi_si` and
+  `ipmi_devintf` to expose `/dev/ipmi0`.
+  Migration 75 persists the setting. Changing it restarts the VM, and simulated
+  BMC state resets on restart. Adding AArch64 IPMI support changes the managed
+  QEMU build ID. [#391](https://github.com/dsx-ai-factory/vmctl/pull/391)
+
+### Changed
+
+- Core library image builds now default to the `host` CPU model. Accelerator
+  defaults are unchanged. Set `qemu_cpu_model` and `qemu_accelerator` through
+  `image.build.args` or `vm image build --arg`. For [ARM64 emulation](library/README.md),
+  pass `--arg qemu_accelerator=tcg --arg qemu_cpu_model=cortex-a72` on each build.
+  [#393](https://github.com/dsx-ai-factory/vmctl/pull/393)
+
+### Fixed
+
+- Run `sudo vm host setup --apply` again to install host-wide udev rules
+  that preserve access to `/dev/kvm` during VM creation and teardown.
+  Device permissions and group membership stay unchanged. On systemd 255,
+  hosts with extra udev tags on `/dev/kvm` may still encounter an access
+  race after a rules reload. See [KVM access during VM startup](docs/host-setup.md#keep-kvm-access-during-vm-startup).
+  [#394](https://github.com/dsx-ai-factory/vmctl/pull/394)
 
 ## [0.1.0-alpha.2]
 

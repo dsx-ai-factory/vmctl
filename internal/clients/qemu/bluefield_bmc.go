@@ -28,6 +28,8 @@ func blueFieldBMCCommand(r StartRequest, rt Runtime) (string, []string, error) {
 		problem = "one-shot boot overrides are unsupported"
 	case r.TPMStateDir != "":
 		problem = "TPM attachment is unsupported"
+	case r.IPMI:
+		problem = "IPMI attachment is unsupported"
 	}
 	if problem != "" {
 		return "", nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invalid BlueField BMC launch configuration",

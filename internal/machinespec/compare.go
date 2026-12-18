@@ -70,6 +70,9 @@ func MachineDifferences(spec ResolvedMachineSpec, machine domain.Machine) []Fiel
 	if spec.TPM != machine.TPM {
 		differences = append(differences, FieldTPM)
 	}
+	if spec.IPMI != machine.IPMI {
+		differences = append(differences, FieldIPMI)
+	}
 	if spec.MemoryMiB != machine.MemoryMiB {
 		differences = append(differences, FieldMemory)
 	}

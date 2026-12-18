@@ -23,6 +23,7 @@ machines:
       x-metadata: {owner: _team}
     arch: amd64
     tpm: {x-metadata: {version: "notes"}}
+    ipmi: {x-metadata: {purpose: in-band}}
     firmware: ./firmware.fd
     netboot: {protocols: [http], x-metadata: {purpose: boot}}
     nics:

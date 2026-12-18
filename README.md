@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: MIT
 -->
 
-> **Alpha release — APIs may change.**
+> **0.x release** — APIs may change before 1.0. See the [compatibility policy](docs/compatibility.md).
 
 <p align="center">
   <img src="docs/images/vmctl-logo.png" alt="vmctl logo" width="180">

@@ -696,3 +696,39 @@ TPM state directory without vmctl's manufacturing record is treated as
 unfinished and manufactured again. If the record exists but is damaged, the VM
 does not start; remove the TPM state directory to manufacture a new TPM, which
 changes the machine's TPM identity.
+
+## In-band IPMI
+
+Set `vms.<name>.ipmi: {}` to give a VM a simulated BMC that the guest reaches
+in-band, as a server's host OS reaches its BMC through the KCS interface. Omit
+`ipmi` for a VM without one. Like `tpm`, `ipmi` is a mapping; booleans and
+unknown keys are rejected.
+
+```yaml
+vms:
+  host:
+    image: ubuntu
+    ipmi: {}
+```
+
+`vm` attaches QEMU's `ipmi-bmc-sim` behind a `pci-ipmi-kcs` device. Linux guests
+need both `ipmi_si` to bind to the KCS interface and `ipmi_devintf` to expose
+`/dev/ipmi0` to tools such as `ipmitool`. Each driver can be built into the
+kernel or loaded as a module. In the guest, load any modules that did not
+load automatically:
+
+```sh
+sudo modprobe ipmi_si
+sudo modprobe ipmi_devintf
+```
+
+Check the interface with `sudo ipmitool mc info` or `sudo ipmitool chassis
+power status`. The simulated BMC keeps no state across restarts. It answers
+the guest from inside QEMU, not from a BMC configured in the stack, so its
+values are QEMU's own, not that BMC's. An in-band chassis control request,
+such as `ipmitool chassis power reset` or `power off`, makes QEMU reset or
+shut down that guest directly. The request never reaches a network BMC and
+does not go through its `board_power` path, so that BMC's power state and
+counters do not see it. Use the stack's network BMCs for power and boot
+control.
+Adding or removing `ipmi` restarts the VM while preserving its identity and disk.

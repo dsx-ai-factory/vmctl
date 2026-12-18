@@ -19,6 +19,9 @@ class ReleaseBuildTest(unittest.TestCase):
             misc.mkdir(parents=True)
             (source / "VERSION").write_text(version + "\n")
             (misc / "meson.build").write_text("")
+            devices = source / "configs" / "devices" / "aarch64-softmmu"
+            devices.mkdir(parents=True)
+            (devices / "default.mak").write_text("CONFIG_VMAPPLE=n\n")
             configure = source / "configure"
             configure.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > configure.args\n')
             configure.chmod(0o755)
@@ -50,6 +53,8 @@ class ReleaseBuildTest(unittest.TestCase):
             self.assertEqual((misc / "vmctl-pci.c").read_bytes(),
                              recipe.with_name("vmctl-pci.c").read_bytes())
             self.assertIn("files('vmctl-pci.c')", (misc / "meson.build").read_text())
+            self.assertEqual((devices / "default.mak").read_text(),
+                             "CONFIG_VMAPPLE=n\nCONFIG_PCI_IPMI_KCS=y\n")
             build = source / "build-vmctl"
             arguments = (build / "configure.args").read_text().splitlines()
             self.assertIn("--target-list=x86_64-softmmu,aarch64-softmmu", arguments)

@@ -27,7 +27,9 @@ func stateMigrationProvider(db *sql.DB, migrationFS fs.FS) (*goose.Provider, err
 	disk.Source = "00059_disk_attachments.go"
 	checkpoint := goose.NewGoMigration(60, &goose.GoFunc{RunTx: migrateCheckpointCompatibility}, nil)
 	checkpoint.Source = "00060_checkpoint_boot.go"
-	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration, media, legacyKeys, defaultKey, disk, checkpoint))
+	stackVMM := goose.NewGoMigration(76, &goose.GoFunc{RunTx: migrateStackVMMBuildID}, nil)
+	stackVMM.Source = "00076_stack_vmm_build_id.go"
+	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration, media, legacyKeys, defaultKey, disk, checkpoint, stackVMM))
 }
 
 // addNetworkPairProtocolVersion repairs state created while migration 10 was
