@@ -117,7 +117,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		return 0
 	}
 	switch args[0] {
-	case "start", "stop", "restart", "kill", "pause", "unpause", "rm", "clone", "shell", "health", "inspect", "logs", "console", "detach-config-drive":
+	case "start", "stop", "restart", "kill", "pause", "unpause", "rm", "clone", "shell", "health", "inspect", "logs", "console", "detach-config-drive", "equipment-bridge":
 		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)

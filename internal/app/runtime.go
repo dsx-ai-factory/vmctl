@@ -22,6 +22,7 @@ import (
 	"github.com/NVIDIA/vmctl/internal/domain"
 	"github.com/NVIDIA/vmctl/internal/firmwarepackage"
 	vmimage "github.com/NVIDIA/vmctl/internal/image"
+	"github.com/NVIDIA/vmctl/internal/lifecycle"
 	vmmedia "github.com/NVIDIA/vmctl/internal/media"
 	"github.com/NVIDIA/vmctl/internal/network"
 	"github.com/NVIDIA/vmctl/internal/ociregistry"
@@ -204,6 +205,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			Now:                        dependencies.Now,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
+		if observer, ok := dependencies.Backend.(lifecycle.RuntimeIdentityObserver); ok {
+			machines.ObserveRuntime = observer.RuntimeIdentity
+		}
 		images := NewImageService(ImageServiceConfig{
 			VMDConfig:       config,
 			CaptureResolved: imageResourceService.Capture,

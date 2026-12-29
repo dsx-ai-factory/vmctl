@@ -44,6 +44,17 @@ func (e powerExecutor) Inspect(ctx context.Context, directory, target string, co
 }
 
 func (e powerExecutor) Apply(ctx context.Context, directory, target, action string, config vmdconfig.VMDConfig) error {
+	change, err := machinePowerAction(target, action)
+	if err != nil {
+		return err
+	}
+	_, err = e.withRuntime(ctx, directory, config, change)
+	return err
+}
+
+// The authenticated BMC service and EquipmentBridge must use the same
+// synchronous lifecycle operations, including forced restart semantics.
+func machinePowerAction(target, action string) (func(context.Context, MachineService) (MachineResponse, error), error) {
 	var change func(context.Context, MachineService) (MachineResponse, error)
 	switch action {
 	case "On", "ForceOn":
@@ -77,10 +88,9 @@ func (e powerExecutor) Apply(ctx context.Context, directory, target, action stri
 			})
 		}
 	default:
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
 	}
-	_, err := e.withRuntime(ctx, directory, config, change)
-	return err
+	return change, nil
 }
 
 func (e powerExecutor) EnsureDeviceOn(ctx context.Context, directory, target string, authorize func(context.Context) error, config vmdconfig.VMDConfig) error {

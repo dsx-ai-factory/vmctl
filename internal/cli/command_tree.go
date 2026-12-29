@@ -401,6 +401,7 @@ func (c *CLI) shellCommand() *urfavecli.Command {
 func (c *CLI) machineCommand() *urfavecli.Command {
 	commands := append(c.machineCommands("list"),
 		c.daemonActions(leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole)),
+		c.equipmentBridgeCommand(),
 		c.daemonActions(leaf("detach-config-drive", "detach the configuration drive from a stopped machine", "<machine>", c.detachConfigDrive)),
 	)
 	return &urfavecli.Command{

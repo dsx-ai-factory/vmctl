@@ -37,6 +37,7 @@ type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (dom
 
 // MachineService groups machine application capabilities.
 type MachineService struct {
+	ObserveRuntime    func(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
 	Wait              WaitMachine
 	SetMachineType    func(context.Context, string, string) (domain.Machine, error)
 	Create            CreateMachine
